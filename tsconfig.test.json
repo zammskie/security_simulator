@@ -1,0 +1,25 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": ".next/test-dist",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "jsx": "react-jsx",
+    "incremental": false
+  },
+  "include": [
+    "src/types/**/*.ts",
+    "src/features/simulator/contracts/**/*.ts",
+    "src/features/simulator/modules/**/*.ts",
+    "src/features/simulator/providers/**/*.ts",
+    "src/features/simulator/engine/**/*.ts",
+    "src/features/simulator/runtime/**/*.ts",
+    "src/features/simulator/scenarios/**/*.ts",
+    "src/features/simulator/components/attachment-trap-card.tsx",
+    "src/features/simulator/__tests__/**/*.ts",
+    "src/features/sim/**/*.ts",
+    "src/features/sim/apk-trap-modal.tsx",
+    "src/features/sim/incoming-call-banner.tsx"
+  ]
+}

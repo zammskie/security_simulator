@@ -1,0 +1,12 @@
+import type { ReactNode } from "react";
+import { AppShell } from "@/components/layout";
+import { requireRoleSession } from "@/features/auth/session";
+
+export default async function AdminLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const user = await requireRoleSession("admin");
+  return <AppShell user={user}>{children}</AppShell>;
+}

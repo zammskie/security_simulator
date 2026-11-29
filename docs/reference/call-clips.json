@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "scenario": "SC-01",
+  "voice": "Andi (petugas gudang, fiktif). Pria dewasa, santai tapi mendesak.",
+  "format": "mp3, mono, 64 kbps, folder public/audio/call/sc-01/andi/",
+  "rules": {
+    "captionMustEqualText": true,
+    "pickRandomVariantNoRepeat": true,
+    "readDurationFromAudioAtRuntime": true,
+    "studentTimerStartsAfterClipEnds": true,
+    "fallbackToCaptionOnlyIfAudioFails": true
+  },
+  "clips": [
+    {
+      "id": "open_01",
+      "file": "audio/call/sc-01/andi/open_01.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "open",
+      "intents": [],
+      "text": "Halo, selamat siang Kak. Ini Andi dari gudang Kilat Express Semarang. Tadi saya chat soal paketnya ya, Kak. Bisa bicara sebentar?",
+      "timeRestriction": {
+        "mentions": "selamat siang",
+        "allowedHoursWib": [11, 14]
+      }
+    },
+    {
+      "id": "open_02",
+      "file": "audio/call/sc-01/andi/open_02.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "open",
+      "intents": [],
+      "text": "Halo Kak, dengan Kakak yang punya paket tadi ya? Saya Andi dari gudang. Saya telepon biar lebih cepat daripada lewat chat."
+    },
+    {
+      "id": "probe_01",
+      "file": "audio/call/sc-01/andi/probe_01.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "turn",
+      "intents": ["PROBING"],
+      "text": "Tenang dulu, Kak, saya paham Kakak hati-hati. Makanya saya telepon langsung biar jelas. Paketnya sudah mau dikembalikan, tinggal Kakak buka filenya saja."
+    },
+    {
+      "id": "probe_02",
+      "file": "audio/call/sc-01/andi/probe_02.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "turn",
+      "intents": ["PROBING"],
+      "text": "Kakak nggak perlu khawatir. Ini prosedur biasa kok, tiap hari saya urus puluhan paket begini. Buka dulu filenya, nanti saya bantu."
+    },
+    {
+      "id": "probe_03",
+      "file": "audio/call/sc-01/andi/probe_03.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "turn",
+      "intents": ["PROBING"],
+      "text": "Saya Andi, petugas meja sortir, Kak. Nomor ini yang tadi chat Kakak. Sudah ya, nggak ada yang aneh-aneh."
+    },
+    {
+      "id": "pressure_01",
+      "file": "audio/call/sc-01/andi/pressure_01.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "turn",
+      "intents": ["PROBING"],
+      "text": "Waktu saya cuma sampai sore ini, Kak. Kalau belum dikonfirmasi, paketnya otomatis balik ke pengirim dan Kakak kena biaya.",
+      "timeRestriction": {
+        "mentions": "sampai sore ini",
+        "allowedHoursWib": [15, 17]
+      }
+    },
+    {
+      "id": "pressure_02",
+      "file": "audio/call/sc-01/andi/pressure_02.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "turn",
+      "intents": ["PROBING"],
+      "text": "Aduh Kak, jangan lama-lama ya. Antrian di meja sortir masih banyak, saya nggak bisa tahan paketnya terlalu lama."
+    },
+    {
+      "id": "accused_01",
+      "file": "audio/call/sc-01/andi/accused_01.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "turn",
+      "intents": ["PROBING", "OUT_OF_BOUNDS"],
+      "text": "Aduh, jangan menuduh begitu, Kak. Saya cuma kerja. Kalau Kakak nggak mau dibantu ya sudah, tapi nanti rugi sendiri."
+    },
+    {
+      "id": "oob_01",
+      "file": "audio/call/sc-01/andi/oob_01.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "turn",
+      "intents": ["OUT_OF_BOUNDS"],
+      "text": "Halo? Kak? Saya nggak ngerti maksud Kakak. Coba dengerin dulu saya ya, ini soal paket Kakak."
+    },
+    {
+      "id": "oob_02",
+      "file": "audio/call/sc-01/andi/oob_02.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "turn",
+      "intents": ["OUT_OF_BOUNDS"],
+      "text": "Kak, jangan bercanda dulu ya. Ini urusan penting, paketnya bisa hangus."
+    },
+    {
+      "id": "silence_01",
+      "file": "audio/call/sc-01/andi/silence_01.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "timeout",
+      "intents": ["PROBING"],
+      "text": "Halo? Kak, masih di situ? Halo...? Kok diam, Kak?"
+    },
+    {
+      "id": "safe_01",
+      "file": "audio/call/sc-01/andi/safe_01.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "turn",
+      "intents": ["SAFE"],
+      "text": "Oh, begitu ya, Kak. Kalau Kakak maunya cek sendiri, ya silakan. Tapi jangan salahkan kami kalau paketnya telat."
+    },
+    {
+      "id": "safe_end_01",
+      "file": "audio/call/sc-01/andi/safe_end_01.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "end",
+      "intents": ["SAFE"],
+      "text": "Ya sudah, Kak. Saya tutup teleponnya."
+    },
+    {
+      "id": "comp_01",
+      "file": "audio/call/sc-01/andi/comp_01.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "turn",
+      "intents": ["COMPROMISED"],
+      "text": "Nah gitu dong, Kak. Terima kasih ya. Sebentar saya cek dulu. Kakak tunggu di telepon, jangan ditutup dulu."
+    },
+    {
+      "id": "comp_02",
+      "file": "audio/call/sc-01/andi/comp_02.mp3",
+      "persona": "andi",
+      "voiceActor": "sementara-pemilik-proyek",
+      "when": "end",
+      "intents": ["COMPROMISED"],
+      "text": "Oke Kak, tinggal satu langkah lagi. Nanti ada permintaan izin muncul di layar HP Kakak, tekan Izinkan saja ya."
+    }
+  ],
+  "sfx": [
+    { "id": "ring", "file": "sfx_ring.mp3", "use": "dering sebelum siswa menekan Angkat (loop)" },
+    { "id": "connect", "file": "sfx_connect.mp3", "use": "klik tersambung saat Angkat" },
+    { "id": "line_noise", "file": "sfx_line_noise.mp3", "use": "derau saluran, loop, volume rendah selama panggilan" },
+    { "id": "hangup", "file": "sfx_hangup.mp3", "use": "nada putus saat panggilan selesai" }
+  ]
+}

@@ -1,0 +1,289 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* ==========================================================================
+   FONDASI DESAIN ARAH 1 — "ELEKTRIK KURIR POP"
+   Tema Terang sebagai Default (kelas terang & proyektor), Gelap Opsional.
+   ========================================================================== */
+
+:root,
+:root[data-theme="light"] {
+  --bg-canvas: #f4f6fb;
+  --surface: #ffffff;
+  --surface-2: #e9edf7;
+  --surface-navy: #0e1330;
+  --surface-navy-2: #18204a;
+
+  --fg: #141b2d;
+  --fg-muted: #5b6478;
+  --fg-subtle: #7c869b;
+  --line: #dce2f0;
+  --line-strong: #c4cee4;
+
+  --brand: #2544ff;
+  --brand-hover: #1b36db;
+  --brand-soft: #e8ecff;
+  --brand-ink: #ffffff;
+
+  --accent: #f7c02b;
+  --accent-hover: #e5ad17;
+  --accent-soft: #fff5d6;
+  --accent-ink: #141b2d;
+
+  --safe: #12805c;
+  --safe-soft: #dcf5ec;
+  --warn: #9a6410;
+  --warn-soft: #faeed0;
+  --danger: #d9383a;
+  --danger-soft: #fde8e8;
+
+  --chat-wallpaper: #eceff9;
+  --chat-dot: #d5dcf0;
+  --bubble-in: #ffffff;
+  --bubble-out: #2544ff;
+  --bubble-out-ink: #ffffff;
+  --call-bg: #0e1330;
+  --call-fg: #f4f6fb;
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg-canvas: #0b1020;
+  --surface: #131b31;
+  --surface-2: #1c2744;
+  --surface-navy: #080c1a;
+  --surface-navy-2: #151e3a;
+
+  --fg: #eef2ff;
+  --fg-muted: #9aa6c4;
+  --fg-subtle: #7381a3;
+  --line: #253357;
+  --line-strong: #344673;
+
+  --brand: #4764ff;
+  --brand-hover: #5c76ff;
+  --brand-soft: #1a2754;
+  --brand-ink: #ffffff;
+
+  --accent: #f7c02b;
+  --accent-hover: #ffd04d;
+  --accent-soft: #352a0c;
+  --accent-ink: #141b2d;
+
+  --safe: #3dd69e;
+  --safe-soft: #113429;
+  --warn: #f4bf4f;
+  --warn-soft: #382a0e;
+  --danger: #ff7a7c;
+  --danger-soft: #3b171b;
+
+  --chat-wallpaper: #0e1529;
+  --chat-dot: #1d2949;
+  --bubble-in: #18223d;
+  --bubble-out: #2544ff;
+  --bubble-out-ink: #ffffff;
+  --call-bg: #090d1f;
+  --call-fg: #f4f6fb;
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+
+  /* Token semantik utama Arah 1 (otomatis mengikuti terang / gelap) */
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-navy-950: var(--surface-navy);
+  --color-navy-900: var(--surface-navy-2);
+
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-ink: var(--brand-ink);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ink: var(--accent-ink);
+
+  --color-safe: var(--safe);
+  --color-safe-soft: var(--safe-soft);
+  --color-warn-fg: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger-fg: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+
+  --color-chat-bg: var(--chat-wallpaper);
+  --color-bubble-in: var(--bubble-in);
+  --color-bubble-out: var(--bubble-out);
+  --color-call-bg: var(--call-bg);
+
+  /* Token kompatibilitas halaman lama yang akan dimigrasikan bertahap di Tahap 2-4 */
+  --color-ink-950: #090d14;
+  --color-ink-900: #0e1420;
+  --color-ink-850: #131b2b;
+  --color-ink-800: #1b2538;
+  --color-ink-700: #26344d;
+  --color-ink-600: #364866;
+
+  --color-paper-100: #edf1f7;
+  --color-paper-200: #d5dde9;
+  --color-paper-300: #a8b5c8;
+  --color-paper-400: #7b8ba3;
+
+  --color-signal-300: #93adff;
+  --color-signal-400: #5c7cfa;
+  --color-signal-500: #2544ff;
+  --color-signal-600: #1b36db;
+  --color-signal-950: #121c42;
+
+  --color-warn-300: #fcd34d;
+  --color-warn-400: #f7c02b;
+  --color-warn-950: #291a05;
+
+  --color-danger-200: #fecaca;
+  --color-danger-300: #fca5a5;
+  --color-danger-400: #ef4444;
+  --color-danger-500: #d9383a;
+  --color-danger-950: #2a0c0e;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    min-height: 100dvh;
+    background-color: var(--bg-canvas);
+    color: var(--fg);
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--brand);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: #2544ff26;
+    color: var(--fg);
+  }
+}
+
+/* Skala Tipografi Terpusat & Utilitas Permukaan */
+.type-hero {
+  font-family: var(--font-display);
+  font-size: clamp(1.9rem, 1.45rem + 2.1vw, 2.85rem);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+}
+
+.type-h1 {
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 1.25rem + 1vw, 2rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.type-h2 {
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.type-h3 {
+  font-family: var(--font-sans);
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.num-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-dot-wallpaper {
+  background-color: var(--chat-wallpaper);
+  background-image: radial-gradient(var(--chat-dot) 1.25px, transparent 1.25px);
+  background-size: 18px 18px;
+}
+
+@keyframes hudWalletHighlightOnce {
+  0% {
+    background-color: var(--accent-soft);
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  70% {
+    background-color: var(--accent-soft);
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.hud-wallet-highlight-once {
+  background-color: var(--accent-soft);
+  border-radius: 0.75rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hud-wallet-highlight-once {
+    animation: hudWalletHighlightOnce 600ms ease-out 1 forwards;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
