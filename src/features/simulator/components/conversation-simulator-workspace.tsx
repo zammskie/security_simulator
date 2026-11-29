@@ -173,10 +173,24 @@ export function ConversationSimulatorWorkspace({
       scenarioId,
       timestamp: startTimestampIso,
     });
-    setSession(started);
-    setApkTrap((prev) =>
-      createApkTrapSessionModel(prev.mode, scenarioInitialWallet),
+    const nextApkTrap = createApkTrapSessionModel(
+      apkTrap.mode,
+      scenarioInitialWallet,
     );
+    try {
+      const snapshot: PersistedActiveSimulatorSnapshot = {
+        session: started,
+        apkTrap: nextApkTrap,
+      };
+      window.sessionStorage.setItem(
+        getActiveSessionStorageKey(scenarioId),
+        JSON.stringify(snapshot),
+      );
+    } catch {
+      // Abaikan bila sessionStorage dibatasi
+    }
+    setSession(started);
+    setApkTrap(nextApkTrap);
     triggerInitialWalletHighlight();
   }
 

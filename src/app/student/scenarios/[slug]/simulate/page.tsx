@@ -4,11 +4,11 @@ import { ArrowLeft } from "lucide-react";
 import { ButtonLink, Callout, PageHeader } from "@/components/ui";
 import { requireRoleSession } from "@/features/auth/session";
 import { readServerVoiceConfig } from "@/features/sim/voice-service";
-import { ConversationSimulatorWorkspace } from "@/features/simulator/components";
 import {
   isScenarioPlayable,
   resolveScenarioPackage,
 } from "@/features/simulator/scenarios/registry";
+import { SimulateRouteClient } from "./simulate-client";
 
 export const metadata: Metadata = {
   title: "Latihan Chat",
@@ -35,7 +35,7 @@ export default async function StudentScenarioSimulatePage({
 
   if (playable) {
     return (
-      <ConversationSimulatorWorkspace
+      <SimulateRouteClient
         scenarioId={pkg.scenarioId}
         voiceConfigured={readServerVoiceConfig().isConfigured}
         initialMode={initialMode}
