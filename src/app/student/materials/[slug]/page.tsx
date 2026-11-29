@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { getMaterialCardDeck } from "@/data/materials/cards";
 import {
   getCompletedMaterialIdsFromCookie,
   requireRoleSession,
 } from "@/features/auth/session";
 import { StudentMaterialReader } from "@/features/materials";
 import { getServices } from "@/lib/services";
+import { defaultMaterialProgressStore } from "@/lib/services/material-progress-store";
 
 export const metadata: Metadata = {
   title: "Baca Materi",
@@ -13,34 +15,38 @@ export const metadata: Metadata = {
 
 export default async function StudentMaterialDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ ulang?: string }>;
 }) {
-  const { slug } = await params;
+  const [{ slug }, query] = await Promise.all([params, searchParams]);
   const user = await requireRoleSession("student");
   const extraMaterialIds = await getCompletedMaterialIdsFromCookie();
-  const { materials, scenarios, progress } = getServices();
+  const { materials } = getServices();
 
-  const [material, allScenarios, studentProgress] = await Promise.all([
-    materials.getBySlug(slug),
-    scenarios.listAll(),
-    progress.getStudentProgress(user.id, extraMaterialIds),
-  ]);
-
+  const material = await materials.getBySlug(slug);
   if (!material) {
     notFound();
   }
 
-  const readAt = studentProgress?.materials.find((m) => m.material.id === material.id)?.readAt;
-  const relatedScenarios = allScenarios.filter((s) =>
-    material.relatedScenarioIds.includes(s.id),
+  const deck = getMaterialCardDeck(material.id);
+  if (!deck) {
+    notFound();
+  }
+
+  const initialSummary = defaultMaterialProgressStore.getMaterialSummary(
+    user.id,
+    material.id,
+    extraMaterialIds,
   );
 
   return (
     <StudentMaterialReader
       material={material}
-      readAt={readAt}
-      relatedScenarios={relatedScenarios}
+      deck={deck}
+      initialSummary={initialSummary}
+      restartFromFirst={query.ulang === "1"}
     />
   );
 }

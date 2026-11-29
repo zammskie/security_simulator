@@ -21,5 +21,10 @@ export default async function StudentMaterialsPage() {
     notFound();
   }
 
-  return <StudentMaterialsList items={progress.materials} />;
+  return (
+    <StudentMaterialsList
+      items={progress.materials}
+      materialPointsTotal={progress.materialPointsTotal ?? 0}
+    />
+  );
 }

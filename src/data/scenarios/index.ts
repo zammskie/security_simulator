@@ -1,7 +1,7 @@
-import { SCENARIO_REGISTRY } from "@/features/simulator/scenarios/registry";
-import type { EndingClassification, ScenarioPackage } from "@/features/simulator/engine/types";
-import { THREAT_CATEGORY_LABEL } from "@/lib/format";
-import type { EndingKeyEvent, Outcome, Scenario } from "@/types";
+import { SCENARIO_REGISTRY } from "../../features/simulator/scenarios/registry";
+import type { EndingClassification, ScenarioPackage } from "../../features/simulator/engine/types";
+import { THREAT_CATEGORY_LABEL } from "../../lib/format";
+import type { EndingKeyEvent, Outcome, Scenario } from "../../types";
 
 const CLASSIFICATION_TO_OUTCOME: Record<EndingClassification, Outcome> = {
   SAFE: "aman",

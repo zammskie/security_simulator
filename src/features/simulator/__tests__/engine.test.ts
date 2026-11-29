@@ -3250,3 +3250,349 @@ describe("GAP REPORT STEP 1 — BRIEF 6-NODE & 4-INTENT CONVERSATION ENGINE SUIT
     );
   });
 });
+
+describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", () => {
+  it("TEST 59: All 6 material decks obey <= 3 sentences per text card, <= 4 items per list card, zero emojis, and end with a flip summary card", async () => {
+    const { MATERIAL_CARD_DECKS, flattenMaterialDeck } = await import(
+      "../../../data/materials/cards"
+    );
+    const { MATERIALS } = await import("../../../data/materials");
+
+    assert.equal(MATERIAL_CARD_DECKS.length, 6);
+    assert.equal(MATERIALS.length, 6);
+
+    const emojiPattern = /\p{Extended_Pictographic}/u;
+
+    for (const deck of MATERIAL_CARD_DECKS) {
+      assert.ok(deck.bagian.length >= 3, `${deck.id} must have sequential sections`);
+      const flat = flattenMaterialDeck(deck);
+      assert.ok(flat.length >= 6, `${deck.id} must have multiple sequential cards`);
+
+      for (const entry of flat) {
+        const serialized = JSON.stringify(entry.card);
+        assert.equal(
+          emojiPattern.test(serialized),
+          false,
+          `Card ${entry.card.id} must not contain emojis`,
+        );
+
+        if (entry.card.tipe === "teks") {
+          const sentenceCount = entry.card.isi
+            .replace(/\.apk/gi, "apk")
+            .replace(/Rp\d+(?:\.\d+)*/g, "RpX")
+            .split(/[.!?]+/)
+            .map((s) => s.trim())
+            .filter(Boolean).length;
+          assert.ok(
+            sentenceCount <= 3,
+            `Card ${entry.card.id} exceeds 3 sentences (got ${sentenceCount})`,
+          );
+        }
+
+        if (entry.card.tipe === "daftar") {
+          assert.ok(
+            entry.card.item.length <= 4,
+            `Card ${entry.card.id} exceeds 4 list items (got ${entry.card.item.length})`,
+          );
+        }
+      }
+
+      const lastEntry = flat[flat.length - 1]!;
+      assert.equal(
+        lastEntry.card.tipe,
+        "balik",
+        `${deck.id} last card must be interactive flip summary ('balik')`,
+      );
+    }
+  });
+
+  it("TEST 60 (a): Completing a section or material twice never awards Detective Points a second time", async () => {
+    const {
+      LocalMaterialProgressStore,
+      MATERIAL_COMPLETION_BONUS_POINTS,
+      MATERIAL_SECTION_POINTS,
+    } = await import("../../../lib/services/material-progress-store");
+
+    const store = new LocalMaterialProgressStore({
+      persistPath: null,
+      seedFromMockReads: false,
+    });
+
+    // Bagian 1 pertama kali -> +10 poin
+    const firstB1 = store.completeSectionFromClient("student-idem", {
+      materialId: "mat-01",
+      sectionId: "b1",
+      nextCardIndex: 3,
+    });
+    assert.ok(firstB1);
+    assert.equal(firstB1.pointsJustAwarded, MATERIAL_SECTION_POINTS);
+    assert.equal(firstB1.alreadyCompleted, false);
+    assert.equal(store.getTotalMaterialPoints("student-idem"), 10);
+
+    // Bagian 1 diulang -> 0 poin tambahan
+    const repeatB1 = store.completeSectionFromClient("student-idem", {
+      materialId: "mat-01",
+      sectionId: "b1",
+      nextCardIndex: 3,
+    });
+    assert.ok(repeatB1);
+    assert.equal(repeatB1.pointsJustAwarded, 0);
+    assert.equal(repeatB1.alreadyCompleted, true);
+    assert.equal(store.getTotalMaterialPoints("student-idem"), 10);
+
+    // Bagian 2 (+10) lalu Bagian 3 (+10 + 20 bonus selesai materi = +30) -> total 50
+    const firstB2 = store.completeSectionFromClient("student-idem", {
+      materialId: "mat-01",
+      sectionId: "b2",
+      nextCardIndex: 5,
+    });
+    assert.equal(firstB2?.pointsJustAwarded, MATERIAL_SECTION_POINTS);
+
+    const firstB3 = store.completeSectionFromClient("student-idem", {
+      materialId: "mat-01",
+      sectionId: "b3",
+      nextCardIndex: 6,
+    });
+    assert.ok(firstB3);
+    assert.equal(
+      firstB3.pointsJustAwarded,
+      MATERIAL_SECTION_POINTS + MATERIAL_COMPLETION_BONUS_POINTS,
+    );
+    assert.equal(firstB3.materialJustCompleted, true);
+    assert.equal(firstB3.summary.status, "selesai");
+    assert.equal(store.getTotalMaterialPoints("student-idem"), 50);
+
+    // Mengulang materi yang sudah selesai -> 0 poin tambahan
+    const repeatB3 = store.completeSectionFromClient("student-idem", {
+      materialId: "mat-01",
+      sectionId: "b3",
+      nextCardIndex: 6,
+    });
+    assert.equal(repeatB3?.pointsJustAwarded, 0);
+    assert.equal(repeatB3?.bonusPointsAwarded, 0);
+    assert.equal(store.getTotalMaterialPoints("student-idem"), 50);
+  });
+
+  it("TEST 61 (b): Client payloads cannot manipulate server Detective Points or spoof another userId", async () => {
+    const { LocalMaterialProgressStore } = await import(
+      "../../../lib/services/material-progress-store"
+    );
+    const { deriveDetectiveRank } = await import(
+      "../../progress/detective-level-card"
+    );
+
+    const store = new LocalMaterialProgressStore({
+      persistPath: null,
+      seedFromMockReads: false,
+    });
+
+    // Klien mencoba menyuntikkan nilai poin palsu pada checkpoint & complete_section
+    store.saveCheckpointFromClient("student-real", {
+      materialId: "mat-02",
+      lastCardIndex: 1,
+      points: 999999,
+      pointsAwarded: 50000,
+      userId: "victim-student",
+    });
+    assert.equal(store.getTotalMaterialPoints("student-real"), 0);
+    assert.equal(store.getTotalMaterialPoints("victim-student"), 0);
+
+    const res = store.completeSectionFromClient("student-real", {
+      materialId: "mat-02",
+      sectionId: "b1",
+      points: 999999,
+      pointsAwarded: 50000,
+      bonusPointsAwarded: 50000,
+      totalMaterialPoints: 999999,
+      userId: "victim-student",
+    });
+    assert.ok(res);
+    assert.equal(res.pointsJustAwarded, 10);
+    assert.equal(store.getTotalMaterialPoints("student-real"), 10);
+    assert.equal(store.getTotalMaterialPoints("victim-student"), 0);
+
+    // Section tidak valid ditolak penuh
+    const invalidSec = store.completeSectionFromClient("student-real", {
+      materialId: "mat-02",
+      sectionId: "b-hack-99",
+    });
+    assert.equal(invalidSec, null);
+    assert.equal(store.getTotalMaterialPoints("student-real"), 10);
+
+    // Satu penghitung Poin Detektif yang sama di Beranda membaca materialPointsTotal dari server
+    const rank = deriveDetectiveRank({
+      student: {
+        id: "student-real",
+        nis: "1001",
+        fullName: "Siswa Uji",
+        nickname: "Siswa",
+        classId: "cls-1",
+      },
+      isSampleData: true,
+      scenarios: [],
+      completedScenarios: [],
+      incompleteScenarios: [],
+      materials: [],
+      attempts: [],
+      completedScenarioCount: 0,
+      blueprintReadyScenarioCount: 1,
+      materialsReadCount: 0,
+      materialPointsTotal: store.getTotalMaterialPoints("student-real"),
+    });
+    assert.equal(rank.points, 10);
+  });
+
+  it("TEST 62 (c): A student who has read ZERO materials can still start SC-01 with Rp1.000.000 wallet balance", async () => {
+    const { LocalMaterialProgressStore } = await import(
+      "../../../lib/services/material-progress-store"
+    );
+    const { SC01_INITIAL_WALLET_BALANCE } = await import(
+      "../scenarios/SC-01/pre-chat-config"
+    );
+    const { createApkTrapSessionModel } = await import("../../sim/apk-trap");
+
+    const store = new LocalMaterialProgressStore({
+      persistPath: null,
+      seedFromMockReads: false,
+    });
+    assert.equal(store.getTotalMaterialPoints("student-zero-mat"), 0);
+    assert.equal(
+      store.getMaterialSummary("student-zero-mat", "mat-05").status,
+      "belum",
+    );
+
+    const runtime = createIsolatedRuntime();
+    const engineSession = runtime.startSession({ scenarioId: "SC-01" });
+    assert.equal(engineSession.currentStage, "OPENING");
+
+    const simSession = createApkTrapSessionModel("edu", SC01_INITIAL_WALLET_BALANCE);
+    assert.equal(simSession.initialWallet, 1_000_000);
+    assert.equal(simSession.hud.wallet, 1_000_000);
+    assert.equal(simSession.hud.integ, 100);
+  });
+
+  it("TEST 63 (e): Refresh/reload restores exact lastCardIndex and renders catalog & flip cards accessibly", async () => {
+    const os = await import("node:os");
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { LocalMaterialProgressStore } = await import(
+      "../../../lib/services/material-progress-store"
+    );
+    const { MATERIALS, getMaterialCardDeck } = await import(
+      "../../../data/materials"
+    );
+    const { toMaterialSummary } = await import("../../../lib/services/mappers");
+    const { StudentMaterialReader } = await import(
+      "../../materials/student-material-reader"
+    );
+    const { StudentMaterialsList } = await import(
+      "../../materials/student-materials-list"
+    );
+    const { MaterialTakeawayFlipCard } = await import(
+      "../../materials/material-takeaway-flip-card"
+    );
+
+    const tempFile = path.join(
+      os.tmpdir(),
+      `mat-progress-test-${Date.now()}.json`,
+    );
+
+    try {
+      const writerStore = new LocalMaterialProgressStore({
+        persistPath: tempFile,
+        seedFromMockReads: false,
+      });
+      writerStore.completeSectionFromClient("student-refresh", {
+        materialId: "mat-01",
+        sectionId: "b1",
+        nextCardIndex: 3,
+      });
+      writerStore.saveCheckpointFromClient("student-refresh", {
+        materialId: "mat-01",
+        lastCardIndex: 4,
+        cardId: "mat-01-b2-k2",
+        dwellMs: 3400,
+      });
+
+      // Simulasikan refresh penuh dengan instance store baru yang membaca file lokal server
+      const reloadedStore = new LocalMaterialProgressStore({
+        persistPath: tempFile,
+        seedFromMockReads: false,
+      });
+      const summary = reloadedStore.getMaterialSummary("student-refresh", "mat-01");
+      assert.equal(summary.lastCardIndex, 4);
+      assert.equal(summary.status, "sedang");
+      assert.equal(summary.completedSectionCount, 1);
+
+      const mat01 = MATERIALS.find((m) => m.id === "mat-01")!;
+      const deck01 = getMaterialCardDeck("mat-01")!;
+
+      const readerHtml = renderToStaticMarkup(
+        React.createElement(StudentMaterialReader, {
+          material: mat01,
+          deck: deck01,
+          initialSummary: summary,
+        }),
+      );
+      assert.ok(
+        readerHtml.includes("5 dari 7"),
+        "Reader must resume directly at card 5 of 7 (index 4) after reload",
+      );
+      assert.ok(readerHtml.includes('data-active-card-id="mat-01-b2-k2"'));
+      assert.ok(readerHtml.includes("Kembali ke Materi"));
+
+      // Periksa aksesibilitas kartu balik terakhir
+      const lastCard = deck01.bagian[deck01.bagian.length - 1]!.kartu.find(
+        (k) => k.tipe === "balik",
+      );
+      assert.ok(lastCard && lastCard.tipe === "balik");
+      const flipHtml = renderToStaticMarkup(
+        React.createElement(MaterialTakeawayFlipCard, { card: lastCard }),
+      );
+      assert.ok(flipHtml.includes('aria-pressed="false"'));
+      assert.ok(flipHtml.includes("aria-label="));
+      assert.ok(flipHtml.includes("Coba di Latihan Chat"));
+
+      // Periksa katalog daftar materi baru (Hero Lanjutkan belajar, tanpa kotak "Yang bakal kamu pelajari")
+      const catalogItems = MATERIALS.map((m) => {
+        const s = reloadedStore.getMaterialSummary("student-refresh", m.id);
+        return {
+          material: toMaterialSummary(m),
+          status: s.status,
+          completedSectionCount: s.completedSectionCount,
+          totalSectionCount: s.totalSectionCount,
+          lastCardIndex: s.lastCardIndex,
+          totalCardCount: s.totalCardCount,
+          pointsEarned: s.pointsEarned,
+        };
+      });
+      const listHtml = renderToStaticMarkup(
+        React.createElement(StudentMaterialsList, {
+          items: catalogItems,
+          materialPointsTotal: reloadedStore.getTotalMaterialPoints("student-refresh"),
+        }),
+      );
+      assert.ok(listHtml.includes("Lanjutkan belajar"));
+      assert.ok(listHtml.includes("Bagian 2 dari 3"));
+      assert.ok(listHtml.includes("Kurir Kilat Express"));
+      assert.equal(
+        listHtml.includes("Yang bakal kamu pelajari"),
+        false,
+        "Catalog cards must not contain 'Yang bakal kamu pelajari' box",
+      );
+
+      // Saat Mode Asesmen dipilih, baris penghubung memakai nama netral 'Pesan dari kurir'
+      const examListHtml = renderToStaticMarkup(
+        React.createElement(StudentMaterialsList, {
+          items: catalogItems,
+          materialPointsTotal: 0,
+          initialScenarioMode: "exam",
+        }),
+      );
+      assert.ok(examListHtml.includes("Pesan dari kurir"));
+      assert.equal(examListHtml.includes("Kurir Kilat Express"), false);
+    } finally {
+      if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
+    }
+  });
+});

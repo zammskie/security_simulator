@@ -275,6 +275,20 @@
   .hud-wallet-highlight-once {
     animation: hudWalletHighlightOnce 600ms ease-out 1 forwards;
   }
+
+  .hero-progress-fill-500 {
+    transform-origin: left center;
+    animation: heroProgressFill 500ms ease-out 1 both;
+  }
+}
+
+@keyframes heroProgressFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

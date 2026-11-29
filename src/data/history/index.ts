@@ -1,4 +1,4 @@
-import type { MaterialRead, SimulationAttempt } from "@/types";
+import type { MaterialRead, SimulationAttempt } from "../../types";
 import { GENERATED_ATTEMPTS, GENERATED_MATERIAL_READS } from "./generator";
 import { PREVIEW_ATTEMPTS, PREVIEW_MATERIAL_READS } from "./preview-student";
 

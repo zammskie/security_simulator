@@ -34,6 +34,7 @@ import {
   toScenarioBriefing,
   toScenarioSummary,
 } from "./mappers";
+import { defaultMaterialProgressStore } from "./material-progress-store";
 
 const SEVEN_DAYS_MS = 7 * 86_400_000;
 const NOW_MS = Date.parse(MOCK_NOW);
@@ -108,11 +109,37 @@ function buildStudentProgressSync(
     const found = reads.find((r) => r.materialId === material.id);
     const markedViaSession =
       extraSet.has(material.id.toLowerCase()) || extraSet.has(material.slug.toLowerCase());
+    const interactive = defaultMaterialProgressStore.getMaterialSummary(
+      studentId,
+      material.id,
+      extraCompletedMaterialIds,
+    );
+    const resolvedReadAt =
+      interactive.readAt ??
+      found?.readAt ??
+      (markedViaSession ? MOCK_NOW : undefined);
+    const resolvedStatus =
+      interactive.status === "selesai" || Boolean(resolvedReadAt)
+        ? ("selesai" as const)
+        : interactive.status;
+
     return {
       material: toMaterialSummary(material),
-      readAt: found?.readAt ?? (markedViaSession ? MOCK_NOW : undefined),
+      readAt: resolvedReadAt,
+      status: resolvedStatus,
+      completedSectionIds: interactive.completedSectionIds,
+      completedSectionCount: interactive.completedSectionCount,
+      totalSectionCount: interactive.totalSectionCount,
+      lastCardIndex: interactive.lastCardIndex,
+      totalCardCount: interactive.totalCardCount,
+      pointsEarned: interactive.pointsEarned,
     };
   });
+
+  const materialPointsTotal = defaultMaterialProgressStore.getTotalMaterialPoints(
+    studentId,
+    extraCompletedMaterialIds,
+  );
 
   const activityDates = [
     ...attemptViews.map((a) => a.endedAt ?? a.startedAt),
@@ -131,6 +158,7 @@ function buildStudentProgressSync(
     completedScenarioCount: completedScenarios.length,
     blueprintReadyScenarioCount: SCENARIOS.filter((s) => s.developmentStatus !== "PLANNED").length,
     materialsReadCount: materials.filter((m) => Boolean(m.readAt)).length,
+    materialPointsTotal,
     lastActivityAt,
   };
 }

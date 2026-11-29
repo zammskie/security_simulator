@@ -6,7 +6,7 @@ import type {
   ScenarioId,
   ScenarioSummary,
 } from "./content";
-import type { SimulatedPermissionType } from "@/features/simulator/modules/types";
+import type { SimulatedPermissionType } from "../features/simulator/modules/types";
 import type { ClassGroup, Student } from "./user";
 
 export type AttemptStatus = "selesai" | "berjalan" | "ditinggalkan";
@@ -80,9 +80,18 @@ export interface StudentScenarioState {
   latestClassification?: EndingClassification;
 }
 
+export type MaterialReadingStatus = "belum" | "sedang" | "selesai";
+
 export interface StudentMaterialState {
   material: MaterialSummary;
   readAt?: string;
+  status?: MaterialReadingStatus;
+  completedSectionIds?: string[];
+  completedSectionCount?: number;
+  totalSectionCount?: number;
+  lastCardIndex?: number;
+  totalCardCount?: number;
+  pointsEarned?: number;
 }
 
 export interface StudentProgress {
@@ -97,6 +106,8 @@ export interface StudentProgress {
   completedScenarioCount: number;
   blueprintReadyScenarioCount: number;
   materialsReadCount: number;
+  /** Total Poin Detektif yang berasal dari materi interaktif (dihitung murni di server). */
+  materialPointsTotal?: number;
   lastActivityAt?: string;
 }
 

@@ -4,13 +4,13 @@ import type {
   ScenarioIconKey,
   ScenarioId,
   ThreatCategory,
-} from "@/features/simulator/engine/types";
+} from "../features/simulator/engine/types";
 import type {
   EvidenceModuleKind,
   SimulatedPermissionDefinition,
   SimulationModuleKind,
   VoiceCallAvailabilityMode,
-} from "@/features/simulator/modules/types";
+} from "../features/simulator/modules/types";
 
 export type {
   EndingClassification,
@@ -49,6 +49,82 @@ export interface MaterialCaseExample {
   title: string;
   situation: string;
   analysis: string;
+}
+
+export interface MaterialTextCard {
+  id: string;
+  tipe: "teks";
+  label?: string;
+  isi: string;
+}
+
+export interface MaterialListCard {
+  id: string;
+  tipe: "daftar";
+  pengantar?: string;
+  item: string[];
+}
+
+export interface MaterialFlipItem {
+  id: string;
+  depan: string;
+  belakang: string;
+}
+
+export interface MaterialFlipSummaryCard {
+  id: string;
+  tipe: "balik";
+  instruksi: string;
+  keping: MaterialFlipItem[];
+}
+
+export interface MaterialQuizOption {
+  id: string;
+  teks: string;
+}
+
+export interface MaterialQuizCard {
+  id: string;
+  tipe: "kuis";
+  pertanyaan: string;
+  pilihan: MaterialQuizOption[];
+  jawabanBenarId: string;
+  penjelasan: string;
+}
+
+export interface MaterialScamPhraseSegment {
+  id: string;
+  teks: string;
+  tandaBahaya: boolean;
+  penjelasan: string;
+}
+
+export interface MaterialScamDissectCard {
+  id: string;
+  tipe: "bedah_pesan";
+  pengirim: string;
+  waktu: string;
+  instruksi: string;
+  segmen: MaterialScamPhraseSegment[];
+}
+
+export type MaterialInteractiveCard =
+  | MaterialTextCard
+  | MaterialListCard
+  | MaterialFlipSummaryCard
+  | MaterialQuizCard
+  | MaterialScamDissectCard;
+
+export interface MaterialInteractiveSection {
+  id: string;
+  judul: string;
+  kartu: MaterialInteractiveCard[];
+}
+
+export interface MaterialInteractiveDeck {
+  id: string;
+  judul: string;
+  bagian: MaterialInteractiveSection[];
 }
 
 export interface Material {

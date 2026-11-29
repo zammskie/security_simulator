@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { cn } from "@/lib/cn";
-import type { OutcomeCounts } from "@/types";
+import { cn } from "../../lib/cn";
+import type { OutcomeCounts } from "../../types";
 
 export function ProgressMeter({
   value,

@@ -18,6 +18,7 @@ import { EmptyState } from "../../components/ui/feedback";
 import { cn } from "../../lib/cn";
 import type { ScenarioId, StudentScenarioState } from "../../types";
 import {
+  SCENARIO_MODE_STORAGE_KEY,
   ScenarioChatInboxList,
   type ScenarioListModeSelection,
   resolveScenarioCatalogCardView,
@@ -90,7 +91,14 @@ export function StudentScenariosCatalog({
                 key={option}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setSelectedMode(option)}
+                onClick={() => {
+                  setSelectedMode(option);
+                  try {
+                    sessionStorage.setItem(SCENARIO_MODE_STORAGE_KEY, option);
+                  } catch {
+                    // Abaikan jika penyimpanan sesi dibatasi
+                  }
+                }}
                 className={cn(
                   "inline-flex min-h-10 flex-1 cursor-pointer items-center justify-center rounded-xl px-4 py-1.5 text-sm font-semibold transition-colors",
                   active

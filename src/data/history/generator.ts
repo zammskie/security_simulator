@@ -1,4 +1,4 @@
-import type { InteractionEvent, MaterialRead, Scenario, ScenarioEnding, SimulationAttempt } from "@/types";
+import type { InteractionEvent, MaterialRead, Scenario, ScenarioEnding, SimulationAttempt } from "../../types";
 import { MOCK_NOW } from "../clock";
 import { MATERIALS } from "../materials";
 import { STUDENTS } from "../roster";

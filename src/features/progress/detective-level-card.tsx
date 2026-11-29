@@ -1,6 +1,6 @@
 import { Search } from "lucide-react";
-import { SurfaceCard } from "@/components/ui";
-import type { StudentProgress } from "@/types";
+import { SurfaceCard } from "../../components/ui";
+import type { StudentProgress } from "../../types";
 
 export interface DerivedDetectiveRank {
   level: number;
@@ -17,7 +17,10 @@ export interface DerivedDetectiveRank {
 export function deriveDetectiveRank(
   progress: StudentProgress,
 ): DerivedDetectiveRank {
-  const materialPts = progress.materialsReadCount * 20;
+  const materialPts =
+    typeof progress.materialPointsTotal === "number"
+      ? progress.materialPointsTotal
+      : progress.materialsReadCount * 20;
   const completedScenarioPts = progress.completedScenarioCount * 60;
   const totalEvidenceFound = progress.attempts.reduce(
     (sum, att) => sum + att.evidenceInspected,

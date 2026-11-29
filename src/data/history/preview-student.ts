@@ -1,4 +1,4 @@
-import type { Assignment, MaterialRead, SimulationAttempt } from "@/types";
+import type { Assignment, MaterialRead, SimulationAttempt } from "../../types";
 
 /**
  * Riwayat contoh terstruktur untuk siswa pratinjau (Alya, s-01).

@@ -1,4 +1,4 @@
-import type { Material } from "@/types";
+import type { Material } from "../../types";
 
 export const materialDasarKeamanan: Material = {
   id: "mat-01",

@@ -1,4 +1,4 @@
-import type { Material } from "@/types";
+import type { Material } from "../../types";
 import {
   materialDasarKeamanan,
   materialPhishingPenipuan,
@@ -9,6 +9,13 @@ import {
   materialKeamananOtp,
   materialVerifikasiInformasi,
 } from "./part-2";
+
+export {
+  type FlattenedMaterialCardEntry,
+  MATERIAL_CARD_DECKS,
+  flattenMaterialDeck,
+  getMaterialCardDeck,
+} from "./cards";
 
 export const MATERIALS: Material[] = [
   materialDasarKeamanan,

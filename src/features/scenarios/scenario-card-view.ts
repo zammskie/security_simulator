@@ -4,6 +4,17 @@ import type { ScenarioId, StudentScenarioState, ThreatCategory } from "../../typ
 
 export type ScenarioListModeSelection = "edu" | "exam" | null;
 
+export const SCENARIO_MODE_STORAGE_KEY = "sas_scenarios_selected_mode";
+
+export function resolveLinkedScenarioPracticeLabel(
+  mode: ScenarioListModeSelection,
+): string {
+  if (mode === "exam") {
+    return "Pesan dari kurir";
+  }
+  return "Kurir Kilat Express";
+}
+
 const EDU_SHORT_MODUS_TAG: Record<ThreatCategory, string> = {
   MALWARE_APK: "Paket APK",
   AUTHORITY_IMPERSONATION: "Penyamaran",

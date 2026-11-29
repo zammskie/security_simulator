@@ -6,7 +6,7 @@ import type {
   ScenarioBriefing,
   ScenarioSummary,
   SimulationAttempt,
-} from "@/types";
+} from "../../types";
 
 export function toMaterialSummary(material: Material): MaterialSummary {
   return {

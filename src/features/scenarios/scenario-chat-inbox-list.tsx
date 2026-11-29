@@ -2,16 +2,22 @@
 
 import Link from "next/link";
 import { ChevronRight, Lock } from "lucide-react";
-import { Badge } from "../../components/ui/badge";
-import { SurfaceCard } from "../../components/ui/card";
-import { cn } from "../../lib/cn";
-import type { ScenarioId, StudentScenarioState } from "../../types";
+import { Badge, SurfaceCard } from "@/components/ui";
+import { cn } from "@/lib/cn";
+import type { ScenarioId, StudentScenarioState } from "@/types";
 import {
+  SCENARIO_MODE_STORAGE_KEY,
   type ScenarioListModeSelection,
+  resolveLinkedScenarioPracticeLabel,
   resolveScenarioCatalogCardView,
 } from "./scenario-card-view";
 
-export { resolveScenarioCatalogCardView, type ScenarioListModeSelection };
+export {
+  SCENARIO_MODE_STORAGE_KEY,
+  resolveLinkedScenarioPracticeLabel,
+  resolveScenarioCatalogCardView,
+  type ScenarioListModeSelection,
+};
 
 export function ScenarioChatInboxList({
   items,
@@ -127,7 +133,7 @@ export function ScenarioChatInboxList({
               className={cn(
                 "hidden h-5 w-5 shrink-0 text-fg-subtle transition-transform sm:block",
                 cardView.isPlayable &&
-                  "group-hover:translate-x-0.5 group-hover:text-brand",
+                "group-hover:translate-x-0.5 group-hover:text-brand",
               )}
             />
           </div>

@@ -1,5 +1,10 @@
 export { markMaterialCompletedAction } from "./actions";
 export { AdminMaterialsTable } from "./admin-materials-table";
 export { MarkCompletedButton } from "./mark-completed-button";
+export { MaterialCardDeck } from "./material-card-deck";
+export { MaterialCatalogCard } from "./material-catalog-card";
+export { MaterialTakeawayFlipCard } from "./material-takeaway-flip-card";
+export * from "./material-topic-theme";
+export { MaterialsHeroBanner } from "./materials-hero-banner";
 export { StudentMaterialReader } from "./student-material-reader";
 export { StudentMaterialsList } from "./student-materials-list";
