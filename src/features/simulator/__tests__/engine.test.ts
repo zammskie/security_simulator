@@ -4104,3 +4104,342 @@ describe("TEACHER-OWNED ASSESSMENT MODE — TAHAP A SERVER ENFORCEMENT & UI SUIT
     assert.equal(lockedHistoryHtml.includes("/100"), false);
   });
 });
+
+describe("TEACHER-OWNED ASSESSMENT MODE — TAHAP B & FINAL INVARIANTS SUITE", () => {
+  const teacherOwner = {
+    id: "t-01",
+    role: "admin" as const,
+    displayName: "Rina Kartikasari, S.Kom.",
+    shortName: "Bu Rina",
+    subtitle: "Guru Informatika · X BC 1",
+    classId: "x-bc-1",
+    className: "X BC 1",
+  };
+
+  const otherTeacher = {
+    id: "t-02",
+    role: "admin" as const,
+    displayName: "Budi Santoso, S.Pd.",
+    shortName: "Pak Budi",
+    subtitle: "Guru Informatika · X BC 2",
+    classId: "x-bc-2",
+    className: "X BC 2",
+  };
+
+  const studentOne = {
+    id: "s-01",
+    role: "student" as const,
+    displayName: "Alya Putri Ramadhani",
+    shortName: "Alya",
+    subtitle: "Kelas X BC 1 · NIS 2526101",
+    classId: "x-bc-1",
+    className: "X BC 1",
+  };
+
+  const studentTwo = {
+    id: "s-02",
+    role: "student" as const,
+    displayName: "Adit Prasetyo Nugroho",
+    shortName: "Adit",
+    subtitle: "Kelas X BC 1 · NIS 2526102",
+    classId: "x-bc-1",
+    className: "X BC 1",
+  };
+
+  it("TEST 69: Teacher access & session ownership enforced (403 for students and non-owner teachers on monitor, notes, release, and CSV export)", async () => {
+    const { AssessmentHttpError, LocalAssessmentStore } = await import(
+      "../../../lib/services/assessment-store"
+    );
+
+    const store = new LocalAssessmentStore({
+      persistPath: null,
+      seedDemoOpenSession: false,
+    });
+
+    const session = store.createSessionByTeacher(teacherOwner, {
+      scenarioId: "SC-01",
+      className: "X BC 1",
+      title: "Asesmen Milik Bu Rina",
+      label: "pretest",
+      opensAt: "2026-11-30T07:00:00.000Z",
+      closesAt: "2026-11-30T12:00:00.000Z",
+    });
+
+    const att = store.startStudentAssessmentAttempt(
+      studentOne,
+      { sessionId: session.id },
+      "2026-11-30T08:00:00.000Z",
+    );
+    await store.processStudentAssessmentAction(
+      studentOne,
+      att.attemptId,
+      { action: "finish_early" },
+      "2026-11-30T08:03:00.000Z",
+    );
+
+    // Siswa ditolak 403 pada semua fungsi guru
+    for (const fn of [
+      () => store.listSessionsForTeacher(studentOne),
+      () => store.getTeacherSessionMonitor(studentOne, session.id),
+      () => store.exportSessionCsvByTeacher(studentOne, session.id),
+      () => store.saveTeacherAttemptNote(studentOne, att.attemptId, "Coba ubah"),
+    ]) {
+      assert.throws(
+        fn,
+        (err: unknown) =>
+          err instanceof AssessmentHttpError && err.status === 403,
+      );
+    }
+
+    // Guru lain yang bukan pemilik sesi juga ditolak 403 pada pantauan, catatan, rilis, dan ekspor CSV
+    for (const fn of [
+      () => store.getTeacherSessionMonitor(otherTeacher, session.id),
+      () => store.exportSessionCsvByTeacher(otherTeacher, session.id),
+      () => store.setResultsReleasedByTeacher(otherTeacher, session.id, true),
+      () => store.saveTeacherAttemptNote(otherTeacher, att.attemptId, "Bukan sesi saya"),
+    ]) {
+      assert.throws(
+        fn,
+        (err: unknown) =>
+          err instanceof AssessmentHttpError && err.status === 403,
+      );
+    }
+  });
+
+  it("TEST 70: Empty session can be deleted, session with attempts cannot be deleted (only closed early or archived)", async () => {
+    const { AssessmentHttpError, LocalAssessmentStore } = await import(
+      "../../../lib/services/assessment-store"
+    );
+
+    const store = new LocalAssessmentStore({
+      persistPath: null,
+      seedDemoOpenSession: false,
+    });
+
+    const emptySession = store.createSessionByTeacher(teacherOwner, {
+      scenarioId: "SC-01",
+      className: "X BC 1",
+      title: "Sesi Kosong",
+      opensAt: "2026-11-30T07:00:00.000Z",
+      closesAt: "2026-11-30T12:00:00.000Z",
+    });
+    const delEmpty = store.deleteOrArchiveSessionByTeacher(
+      teacherOwner,
+      emptySession.id,
+      "delete",
+    );
+    assert.equal(delEmpty.deleted, true);
+
+    const activeSession = store.createSessionByTeacher(teacherOwner, {
+      scenarioId: "SC-01",
+      className: "X BC 1",
+      title: "Sesi Dengan Percobaan",
+      opensAt: "2026-11-30T07:00:00.000Z",
+      closesAt: "2026-11-30T12:00:00.000Z",
+    });
+    store.startStudentAssessmentAttempt(
+      studentOne,
+      { sessionId: activeSession.id },
+      "2026-11-30T08:00:00.000Z",
+    );
+
+    // Menghapus sesi yang sudah punya percobaan -> ditolak
+    assert.throws(
+      () =>
+        store.deleteOrArchiveSessionByTeacher(
+          teacherOwner,
+          activeSession.id,
+          "delete",
+        ),
+      (err: unknown) =>
+        err instanceof AssessmentHttpError && err.status === 400,
+    );
+
+    // Menutup lebih awal berhasil & otomatis menutup attempt yang masih in_progress
+    const closed = store.closeSessionEarlyByTeacher(
+      teacherOwner,
+      activeSession.id,
+      "2026-11-30T08:15:00.000Z",
+    );
+    assert.equal(closed.status, "closed");
+    const monitorAfterClose = store.getTeacherSessionMonitor(
+      teacherOwner,
+      activeSession.id,
+      "2026-11-30T08:15:00.000Z",
+    );
+    assert.equal(monitorAfterClose.completedCount, 1);
+    assert.equal(monitorAfterClose.inProgressCount, 0);
+
+    // Mengarsipkan sesi berhasil
+    const archived = store.deleteOrArchiveSessionByTeacher(
+      teacherOwner,
+      activeSession.id,
+      "archive",
+    );
+    assert.equal(archived.session?.status, "archived");
+  });
+
+  it("TEST 71: Monitor tracks all 34 students, teacher notes unlock only on release, CSV matches exact columns, and Edu practice never leaks into CSV", async () => {
+    const { LocalAssessmentStore } = await import(
+      "../../../lib/services/assessment-store"
+    );
+
+    const store = new LocalAssessmentStore({
+      persistPath: null,
+      seedDemoOpenSession: false,
+    });
+
+    // Latihan Mode Edukasi bisa diulang berkali-kali oleh siswa maupun guru & tidak pernah masuk ke asesmen
+    const eduRuntime = createIsolatedRuntime();
+    for (let i = 0; i < 5; i++) {
+      const eduSession = eduRuntime.startSession({ scenarioId: "SC-01" });
+      assert.equal(eduSession.status, "IN_PROGRESS");
+    }
+
+    const session = store.createSessionByTeacher(teacherOwner, {
+      scenarioId: "SC-01",
+      className: "X BC 1",
+      title: "Posttest Kelas X BC 1",
+      label: "posttest",
+      opensAt: "2026-11-30T07:00:00.000Z",
+      closesAt: "2026-11-30T12:00:00.000Z",
+    });
+
+    // s-01 selesai Aman, s-02 selesai COMPROMISED (pasang APK)
+    const a1 = store.startStudentAssessmentAttempt(
+      studentOne,
+      { sessionId: session.id },
+      "2026-11-30T08:00:00.000Z",
+    );
+    await store.processStudentAssessmentAction(
+      studentOne,
+      a1.attemptId,
+      { action: "inspect_evidence", clue: "profile" },
+      "2026-11-30T08:01:00.000Z",
+    );
+    await store.processStudentAssessmentAction(
+      studentOne,
+      a1.attemptId,
+      { action: "finish_early" },
+      "2026-11-30T08:02:00.000Z",
+    );
+
+    const a2 = store.startStudentAssessmentAttempt(
+      studentTwo,
+      { sessionId: session.id },
+      "2026-11-30T08:05:00.000Z",
+    );
+    await store.processStudentAssessmentAction(
+      studentTwo,
+      a2.attemptId,
+      { action: "install_apk" },
+      "2026-11-30T08:06:00.000Z",
+    );
+
+    // Guru menyimpan catatan untuk s-01
+    store.saveTeacherAttemptNote(
+      teacherOwner,
+      a1.attemptId,
+      "Bagus sekali sudah memeriksa profil pengirim lebih dulu.",
+      "2026-11-30T08:10:00.000Z",
+    );
+
+    // Sebelum dirilis: siswa belum bisa melihat catatan maupun skor
+    const beforeRelease = store.listStudentAssessmentHistory(studentOne);
+    assert.equal(beforeRelease[0]!.releasedResult, null);
+
+    // Setelah dirilis: siswa melihat skor + catatan guru
+    store.setResultsReleasedByTeacher(teacherOwner, session.id, true);
+    const afterRelease = store.listStudentAssessmentHistory(studentOne);
+    assert.equal(
+      afterRelease[0]!.releasedResult?.teacherNote,
+      "Bagus sekali sudah memeriksa profil pengirim lebih dulu.",
+    );
+
+    // Pantauan guru memuat tepat 34 siswa (2 selesai, 32 belum mulai)
+    const monitor = store.getTeacherSessionMonitor(teacherOwner, session.id);
+    assert.equal(monitor.totalStudents, 34);
+    assert.equal(monitor.completedCount, 2);
+    assert.equal(monitor.notStartedCount, 32);
+
+    // Ekspor CSV memuat header lengkap & hanya data sesi asesmen (tanpa percobaan Mode Edukasi)
+    const { csv } = store.exportSessionCsvByTeacher(teacherOwner, session.id);
+    const lines = csv.split(/\r?\n/);
+    assert.equal(
+      lines[0],
+      "NIS,Nama,Kelas,Skor Total,Skor Respons,Skor Forensik,Skor Efisiensi,Ada COMPROMISED,Jumlah Giliran,Node Akhir,Waktu Mulai,Waktu Selesai",
+    );
+    assert.equal(lines.length, 35, "Header + 34 class students");
+    assert.ok(lines[1]!.includes(",tidak,") && lines[1]!.includes(",N4S,"));
+    assert.ok(lines[2]!.includes(",ya,") && lines[2]!.includes(",N3C,"));
+  });
+
+  it("TEST 72: Teacher UI components render create form + student preview, 34-student table, and attempt detail sheet cleanly", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { LocalAssessmentStore } = await import(
+      "../../../lib/services/assessment-store"
+    );
+    const { AssessmentCreateForm } = await import(
+      "../../teacher/assessment-create-form"
+    );
+    const { AssessmentSessionMonitor } = await import(
+      "../../teacher/assessment-session-monitor"
+    );
+    const { AssessmentAttemptDetailSheet } = await import(
+      "../../teacher/assessment-attempt-detail-sheet"
+    );
+
+    const createHtml = renderToStaticMarkup(
+      React.createElement(AssessmentCreateForm, {
+        activeScenarios: [
+          {
+            id: "SC-01",
+            code: "SC-01",
+            teacherTitle: "Penipuan Pengiriman Paket",
+            neutralStudentTitle: "Pesan dari kurir",
+          },
+        ],
+        defaultOpensLocal: "2026-11-30T14:00",
+        defaultClosesLocal: "2026-11-30T16:00",
+      }),
+    );
+    assert.ok(createHtml.includes("Buka sesi"));
+    assert.ok(createHtml.includes("Pratinjau Tampilan di Layar Siswa"));
+    assert.ok(createHtml.includes("Pesan dari kurir"));
+
+    const store = new LocalAssessmentStore({
+      persistPath: null,
+      seedDemoOpenSession: true,
+    });
+    const monitor = store.getTeacherSessionMonitor(
+      teacherOwner,
+      "asesmen-xbc1-sc01",
+    );
+    const monitorHtml = renderToStaticMarkup(
+      React.createElement(AssessmentSessionMonitor, { initialMonitor: monitor }),
+    );
+    assert.ok(monitorHtml.includes("dari 34 siswa selesai"));
+    assert.ok(monitorHtml.includes("Rilis hasil ke siswa"));
+    assert.ok(monitorHtml.includes("Ekspor CSV"));
+    assert.ok(monitorHtml.includes("data-students-monitor-table"));
+
+    const sampleDetail = monitor.rows.find((r) => r.detail !== null)?.detail;
+    assert.ok(sampleDetail);
+    const detailHtml = renderToStaticMarkup(
+      React.createElement(AssessmentAttemptDetailSheet, {
+        detail: sampleDetail,
+        resultsReleased: false,
+        onClose: () => {},
+        onNoteSaved: () => {},
+      }),
+    );
+    assert.ok(detailHtml.includes("Skor Total"));
+    assert.ok(detailHtml.includes("Respons (50)"));
+    assert.ok(detailHtml.includes("Forensik (30)"));
+    assert.ok(detailHtml.includes("Efisiensi (20)"));
+    assert.ok(detailHtml.includes("Intent per Giliran"));
+    assert.ok(detailHtml.includes("Transkrip Percakapan"));
+    assert.ok(detailHtml.includes("Catatan Guru untuk Percobaan Ini"));
+  });
+});

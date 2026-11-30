@@ -34,7 +34,7 @@ export async function selectPreviewRoleAction(formData: FormData): Promise<void>
     });
     redirect("/student/dashboard");
   }
-  redirect("/admin/dashboard");
+  redirect("/teacher");
 }
 
 export async function clearPreviewRoleAction(): Promise<void> {

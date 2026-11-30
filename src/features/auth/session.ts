@@ -100,3 +100,17 @@ export async function requireTeacherPageSession(): Promise<SessionUser> {
   }
   return user;
 }
+
+/**
+ * Mengembalikan sesi guru untuk API `/api/teacher/*` HANYA apabila cookie peran server
+ * adalah guru (`admin`). Klien siswa atau tanpa sesi guru menghasilkan `null` -> HTTP 403.
+ */
+export async function getExplicitTeacherApiUser(): Promise<SessionUser | null> {
+  const store = await cookies();
+  const rawRole = store.get(PREVIEW_ROLE_COOKIE)?.value;
+  if (rawRole !== "admin") {
+    return null;
+  }
+  const { auth } = getServices();
+  return auth.getSessionUser("admin");
+}

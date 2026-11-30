@@ -28,7 +28,7 @@ export function RolePreviewView({
 }) {
   const defaultStudentId = previewStudents[0]?.id ?? "s-01";
   const activeDashboardHref =
-    currentUser?.role === "admin" ? "/admin/dashboard" : "/student/dashboard";
+    currentUser?.role === "admin" ? "/teacher" : "/student/dashboard";
 
   return (
     <div className="min-h-dvh bg-[#2544FF] text-white lg:bg-canvas lg:text-fg">

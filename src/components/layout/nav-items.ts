@@ -1,4 +1,4 @@
-import type { Role } from "@/types";
+import type { Role } from "../../types";
 
 export type NavIconKey =
   | "dashboard"
@@ -48,30 +48,30 @@ export const STUDENT_NAV_ITEMS: NavItem[] = [
 
 export const ADMIN_NAV_ITEMS: NavItem[] = [
   {
-    href: "/admin/dashboard",
-    label: "Pantauan Kelas",
-    shortLabel: "Kelas",
+    href: "/teacher",
+    label: "Sesi Asesmen",
+    shortLabel: "Asesmen",
     code: "01",
     icon: "dashboard",
   },
   {
-    href: "/admin/scenarios",
-    label: "Daftar Skenario",
-    shortLabel: "Skenario",
+    href: "/teacher/assessments/new",
+    label: "Buat Sesi",
+    shortLabel: "Buat Sesi",
     code: "02",
+    icon: "progress",
+  },
+  {
+    href: "/teacher/practice",
+    label: "Coba Skenario",
+    shortLabel: "Latihan",
+    code: "03",
     icon: "scenarios",
   },
   {
-    href: "/admin/materials",
-    label: "Materi",
-    shortLabel: "Materi",
-    code: "03",
-    icon: "materials",
-  },
-  {
-    href: "/admin/students",
-    label: "Daftar Siswa",
-    shortLabel: "Siswa",
+    href: "/admin/dashboard",
+    label: "Pantauan Kelas",
+    shortLabel: "Kelas",
     code: "04",
     icon: "students",
   },

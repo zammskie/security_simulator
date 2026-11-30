@@ -153,3 +153,76 @@ export interface StudentAssessmentHistoryView {
     teacherNote: string | null;
   } | null;
 }
+
+export type TeacherStudentMonitorStatus =
+  | "belum_mulai"
+  | "sedang_dikerjakan"
+  | "selesai";
+
+export interface TeacherSessionSummaryItem {
+  session: AssessmentSessionRecord;
+  scenarioTitle: string;
+  totalStudents: number;
+  completedCount: number;
+  inProgressCount: number;
+  notStartedCount: number;
+  hasAnyAttempt: boolean;
+}
+
+export interface TeacherStudentAttemptDetail {
+  attemptId: string;
+  studentId: string;
+  nis: string;
+  fullName: string;
+  className: string;
+  status: AssessmentAttemptRecordStatus;
+  startedAt: string;
+  endedAt?: string;
+  scoreTotal: number;
+  scoreResponse: number;
+  scoreForensic: number;
+  scoreEfficiency: number;
+  scorePenalty: number;
+  hasCompromised: boolean;
+  finalNode: SimNodeCode;
+  turnCount: number;
+  initialWallet: number;
+  finalWallet: number;
+  inspectedClues: ("profile" | "link" | "file")[];
+  turnIntents: AssessmentTurnIntentEntry[];
+  transcript: ChatMessageRecord[];
+  coachSummary: string;
+  teacherNote: string | null;
+  teacherNoteUpdatedAt: string | null;
+}
+
+export interface TeacherSessionStudentRow {
+  studentId: string;
+  nis: string;
+  fullName: string;
+  className: string;
+  monitorStatus: TeacherStudentMonitorStatus;
+  attemptId?: string;
+  startedAt?: string;
+  endedAt?: string;
+  scoreTotal?: number;
+  scoreResponse?: number;
+  scoreForensic?: number;
+  scoreEfficiency?: number;
+  hasCompromised?: boolean;
+  turnCount?: number;
+  finalNode?: SimNodeCode;
+  hasTeacherNote: boolean;
+  detail: TeacherStudentAttemptDetail | null;
+}
+
+export interface TeacherSessionMonitorView {
+  session: AssessmentSessionRecord;
+  scenarioTitle: string;
+  totalStudents: number;
+  completedCount: number;
+  inProgressCount: number;
+  notStartedCount: number;
+  hasAnyAttempt: boolean;
+  rows: TeacherSessionStudentRow[];
+}

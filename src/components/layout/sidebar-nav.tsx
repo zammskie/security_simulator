@@ -29,7 +29,21 @@ function NavIcon({ name, className }: { name: NavIconKey; className?: string }) 
 }
 
 function isRouteActive(pathname: string, href: string): boolean {
+  if (href === "/teacher") {
+    return (
+      pathname === "/teacher" ||
+      (pathname.startsWith("/teacher/assessments/") &&
+        pathname !== "/teacher/assessments/new")
+    );
+  }
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function isFullscreenSimulatePath(pathname: string): boolean {
+  return (
+    pathname.endsWith("/simulate") ||
+    /^\/teacher\/practice\/[^/]+$/i.test(pathname)
+  );
 }
 
 export function DesktopAndTabletNav({ items }: { items: NavItem[] }) {
@@ -70,7 +84,7 @@ export function DesktopAndTabletNav({ items }: { items: NavItem[] }) {
 
 export function MobileBottomNav({ items }: { items: NavItem[] }) {
   const pathname = usePathname();
-  if (pathname.endsWith("/simulate")) {
+  if (isFullscreenSimulatePath(pathname)) {
     return null;
   }
 
@@ -105,7 +119,7 @@ export function MobileBottomNav({ items }: { items: NavItem[] }) {
 
 export function SimulateAwareTopBar({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const isSimulate = pathname.endsWith("/simulate");
+  const isSimulate = isFullscreenSimulatePath(pathname);
   return (
     <header
       className={cn(
@@ -120,7 +134,7 @@ export function SimulateAwareTopBar({ children }: { children: ReactNode }) {
 
 export function SimulateAwareMain({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const isSimulate = pathname.endsWith("/simulate");
+  const isSimulate = isFullscreenSimulatePath(pathname);
   return (
     <main
       className={cn(

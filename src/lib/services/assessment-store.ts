@@ -18,11 +18,19 @@ import type {
   SessionUser,
   StudentAssessmentHistoryView,
   StudentTeacherTaskItem,
+  TeacherSessionMonitorView,
+  TeacherSessionSummaryItem,
 } from "../../types";
 import {
   computeAssessmentSecretEvaluation,
   mapEngineIntentToSimIntent,
 } from "./assessment-scoring";
+import {
+  buildAssessmentSessionCsv,
+  buildSeedDemoTeacherSampleAttempts,
+  buildTeacherSessionMonitorView,
+  buildTeacherSessionSummary,
+} from "./assessment-teacher-helpers";
 
 export class AssessmentHttpError extends Error {
   readonly status: number;
@@ -147,6 +155,20 @@ export class LocalAssessmentStore {
         status: "open",
         createdAt: new Date(nowMs - 2 * 3600_000).toISOString(),
       };
+      this.persistToDisk();
+    }
+
+    if (
+      this.seedDemoOpenSession &&
+      this.data.sessions["asesmen-xbc1-sc01"] &&
+      !this.data.attempts["att-demo-s02"]
+    ) {
+      const seededPeers = buildSeedDemoTeacherSampleAttempts(
+        "asesmen-xbc1-sc01",
+        Date.now(),
+      );
+      Object.assign(this.data.attempts, seededPeers.attempts);
+      Object.assign(this.data.evaluations, seededPeers.evaluations);
       this.persistToDisk();
     }
   }
@@ -288,6 +310,177 @@ export class LocalAssessmentStore {
     session.resultsReleased = released;
     this.persistToDisk();
     return session;
+  }
+
+  private assertOwnedTeacherSession(
+    user: SessionUser | null,
+    sessionId: string,
+  ): AssessmentSessionRecord {
+    if (!user || user.role !== "admin") {
+      throw new AssessmentHttpError(
+        403,
+        "Akses ditolak: hanya guru yang dapat mengelola sesi asesmen.",
+      );
+    }
+    const session = this.data.sessions[sessionId];
+    if (!session || session.createdBy !== user.id) {
+      throw new AssessmentHttpError(
+        403,
+        "Akses ditolak: Anda bukan guru pemilik sesi asesmen ini.",
+      );
+    }
+    return session;
+  }
+
+  listSessionsForTeacher(
+    user: SessionUser | null,
+    nowIso = new Date().toISOString(),
+  ): TeacherSessionSummaryItem[] {
+    this.ensureLoaded();
+    if (!user || user.role !== "admin") {
+      throw new AssessmentHttpError(
+        403,
+        "Akses ditolak: hanya guru yang dapat melihat daftar sesi asesmen.",
+      );
+    }
+    const allAttempts = Object.values(this.data.attempts);
+    for (const att of allAttempts) {
+      const ses = this.data.sessions[att.assessmentSessionId];
+      if (ses) this.autoCloseIfExpired(att, ses, nowIso);
+    }
+
+    return Object.values(this.data.sessions)
+      .filter((s) => s.createdBy === user.id)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .map((s) => buildTeacherSessionSummary(s, allAttempts));
+  }
+
+  getTeacherSessionMonitor(
+    user: SessionUser | null,
+    sessionId: string,
+    nowIso = new Date().toISOString(),
+  ): TeacherSessionMonitorView {
+    this.ensureLoaded();
+    const session = this.assertOwnedTeacherSession(user, sessionId);
+    const allAttempts = Object.values(this.data.attempts);
+    for (const att of allAttempts) {
+      if (att.assessmentSessionId === session.id) {
+        this.autoCloseIfExpired(att, session, nowIso);
+      }
+    }
+    return buildTeacherSessionMonitorView(
+      session,
+      allAttempts,
+      this.data.evaluations,
+    );
+  }
+
+  closeSessionEarlyByTeacher(
+    user: SessionUser | null,
+    sessionId: string,
+    nowIso = new Date().toISOString(),
+  ): AssessmentSessionRecord {
+    this.ensureLoaded();
+    const session = this.assertOwnedTeacherSession(user, sessionId);
+    session.status = "closed";
+    session.closedEarlyAt = nowIso;
+
+    for (const att of Object.values(this.data.attempts)) {
+      if (
+        att.assessmentSessionId === session.id &&
+        att.status === "in_progress"
+      ) {
+        this.finalizeAttemptInternal(att, "auto_closed", nowIso);
+      }
+    }
+    this.persistToDisk();
+    return session;
+  }
+
+  deleteOrArchiveSessionByTeacher(
+    user: SessionUser | null,
+    sessionId: string,
+    mode: "delete" | "archive",
+    nowIso = new Date().toISOString(),
+  ): { deleted: boolean; session?: AssessmentSessionRecord } {
+    this.ensureLoaded();
+    const session = this.assertOwnedTeacherSession(user, sessionId);
+    const hasAttempts = Object.values(this.data.attempts).some(
+      (a) => a.assessmentSessionId === session.id && !a.isTeacherPreview,
+    );
+
+    if (mode === "delete") {
+      if (hasAttempts) {
+        throw new AssessmentHttpError(
+          400,
+          "Sesi yang sudah memiliki percobaan tidak boleh dihapus; silakan tutup atau arsipkan sesi.",
+        );
+      }
+      delete this.data.sessions[session.id];
+      this.persistToDisk();
+      return { deleted: true };
+    }
+
+    session.status = "archived";
+    for (const att of Object.values(this.data.attempts)) {
+      if (
+        att.assessmentSessionId === session.id &&
+        att.status === "in_progress"
+      ) {
+        this.finalizeAttemptInternal(att, "auto_closed", nowIso);
+      }
+    }
+    this.persistToDisk();
+    return { deleted: false, session };
+  }
+
+  saveTeacherAttemptNote(
+    user: SessionUser | null,
+    attemptId: string,
+    rawNote: unknown,
+    nowIso = new Date().toISOString(),
+  ): AssessmentSecretEvaluation {
+    this.ensureLoaded();
+    if (!user || user.role !== "admin") {
+      throw new AssessmentHttpError(
+        403,
+        "Hanya guru yang dapat menyimpan catatan pada percobaan.",
+      );
+    }
+    const attempt = this.data.attempts[attemptId];
+    if (!attempt) {
+      throw new AssessmentHttpError(404, "Percobaan tidak ditemukan.");
+    }
+    this.assertOwnedTeacherSession(user, attempt.assessmentSessionId);
+
+    const cleaned =
+      typeof rawNote === "string" ? rawNote.trim().slice(0, 1000) : "";
+    const existing =
+      this.data.evaluations[attempt.id] ??
+      computeAssessmentSecretEvaluation(attempt);
+
+    existing.teacherNote = cleaned.length > 0 ? cleaned : null;
+    existing.teacherNoteUpdatedAt = cleaned.length > 0 ? nowIso : null;
+    this.data.evaluations[attempt.id] = existing;
+    this.persistToDisk();
+    return existing;
+  }
+
+  exportSessionCsvByTeacher(
+    user: SessionUser | null,
+    sessionId: string,
+    nowIso = new Date().toISOString(),
+  ): { filename: string; csv: string } {
+    const monitor = this.getTeacherSessionMonitor(user, sessionId, nowIso);
+    const safeSlug = monitor.session.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 40);
+    return {
+      filename: `asesmen-${safeSlug || monitor.session.id}-${monitor.session.className.toLowerCase().replace(/\s+/g, "")}.csv`,
+      csv: buildAssessmentSessionCsv(monitor),
+    };
   }
 
   listActiveTasksForStudent(
