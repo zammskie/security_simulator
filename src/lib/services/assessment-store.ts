@@ -769,6 +769,7 @@ export class LocalAssessmentStore {
     autoClosed: boolean;
     runtimeView: SanitizedStudentAssessmentRuntimeView;
     lastCallAction?: "NONE" | "OFFER_CALL" | "START_CALL";
+    voicePacket?: import("../../features/sim/call-audio").PreSynthesizedVoicePacket;
   }> {
     this.ensureLoaded();
     if (!user || user.role !== "student") {
@@ -979,6 +980,7 @@ export class LocalAssessmentStore {
         autoClosed: false,
         runtimeView: toSanitizedRuntimeView(attempt, session),
         lastCallAction: turnResult.resolvedCallAction ?? "NONE",
+        voicePacket: turnResult.voicePacket,
       };
     }
 

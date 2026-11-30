@@ -18,7 +18,10 @@ import {
   openApkTrapModal,
 } from "../../sim/apk-trap";
 import { ApkTrapModal } from "../../sim/apk-trap-modal";
-import { getCallAudioSingleton } from "../../sim/call-audio";
+import {
+  type PreSynthesizedVoicePacket,
+  getCallAudioSingleton,
+} from "../../sim/call-audio";
 import type { SimMode } from "../../sim/score";
 import { cn } from "../../../lib/cn";
 import type { TurnDebugTrace } from "../contracts/ai-conversation-contracts";
@@ -85,6 +88,8 @@ export function ConversationSimulatorWorkspace({
   const [highlightWalletOnce, setHighlightWalletOnce] = useState(false);
   const [debugTurnHistory, setDebugTurnHistory] = useState<TurnDebugTrace[]>([]);
   const [lastCallAction, setLastCallAction] = useState<AICallAction>("NONE");
+  const [lastVoicePacket, setLastVoicePacket] =
+    useState<PreSynthesizedVoicePacket | null>(null);
   const [inputText, setInputText] = useState("");
   const [isTyping, setIsTyping] = useState(false);
   const [isVoiceCallActive, setIsVoiceCallActive] = useState(false);
@@ -237,6 +242,8 @@ export function ConversationSimulatorWorkspace({
     if (channel === "chat") {
       setInputText("");
       getCallAudioSingleton().unlockOnUserGesture();
+    } else {
+      setLastVoicePacket(null);
     }
     setErrorMessage(null);
 
@@ -261,6 +268,7 @@ export function ConversationSimulatorWorkspace({
         onTurnCompleted: (turnResult) => {
           setSession(turnResult.nextState);
           setLastCallAction(turnResult.resolvedCallAction ?? "NONE");
+          setLastVoicePacket(turnResult.voicePacket ?? null);
           if (canShowDevDebug && turnResult.debugTrace) {
             setDebugTurnHistory((prev) => [...prev, turnResult.debugTrace!]);
           }
@@ -456,6 +464,7 @@ export function ConversationSimulatorWorkspace({
     setHighlightWalletOnce(false);
     setDebugTurnHistory([]);
     setLastCallAction("NONE");
+    setLastVoicePacket(null);
     setInputText("");
     setIsTyping(false);
     setIsVoiceCallActive(false);
@@ -542,6 +551,7 @@ export function ConversationSimulatorWorkspace({
             isSessionActive={!isInactive}
             sessionId={session?.sessionId ?? `pending-${scenarioId.toLowerCase()}`}
             voiceConfigured={voiceConfigured}
+            lastVoicePacket={lastVoicePacket}
             lastDetectedIntent={
               session?.detectedIntents[session.detectedIntents.length - 1]?.intent
             }

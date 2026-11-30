@@ -13,6 +13,7 @@ import { IncomingCallBanner } from "../../sim/incoming-call-banner";
 import { IncomingCallPlayer } from "../../sim/incoming-call-player";
 import {
   type CallClipIntentKey,
+  type PreSynthesizedVoicePacket,
   getCallAudioSingleton,
 } from "../../sim/call-audio";
 import type { SimMode } from "../../sim/score";
@@ -24,6 +25,10 @@ import type { ScenarioId, ScammerPersonaConfig } from "../engine/types";
 import { AttachmentTrapCard } from "./attachment-trap-card";
 import { SimulatorCoachCard } from "./simulator-coach-card";
 import { INTENT_CATEGORY_LABEL, NARRATIVE_STAGE_LABEL } from "./simulator-stage-meta";
+import {
+  type CompletedVoiceCallCardData,
+  VoiceCallTranscriptCard,
+} from "./voice-call-transcript-card";
 
 function mapIntentToCallClipIntent(intent?: IntentCategory): CallClipIntentKey {
   if (!intent) return "ENTRY";
@@ -80,6 +85,7 @@ export function SimulatorMessageFeed({
   isSessionActive = true,
   sessionId = "default-call-session",
   voiceConfigured = false,
+  lastVoicePacket = null,
   lastDetectedIntent,
   apkCancelledCount = 0,
   hudSlot,
@@ -107,6 +113,7 @@ export function SimulatorMessageFeed({
   isSessionActive?: boolean;
   sessionId?: string;
   voiceConfigured?: boolean;
+  lastVoicePacket?: PreSynthesizedVoicePacket | null;
   lastDetectedIntent?: IntentCategory;
   apkCancelledCount?: number;
   isVoiceCallResponding?: boolean;
@@ -132,6 +139,9 @@ export function SimulatorMessageFeed({
   const [callBaselineStudentCount, setCallBaselineStudentCount] = useState(0);
   const [callInstanceId, setCallInstanceId] = useState(1);
   const [hasEverOpenedCall, setHasEverOpenedCall] = useState(false);
+  const [completedCallCards, setCompletedCallCards] = useState<
+    CompletedVoiceCallCardData[]
+  >([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const shortPersonaName =
@@ -154,6 +164,7 @@ export function SimulatorMessageFeed({
         setIsCallModalOpen(false);
         setIsCallOfferDismissed(false);
         setHasEverOpenedCall(false);
+        setCompletedCallCards([]);
         setAutoAnswerOutgoing(false);
         setCallBaselineStudentCount(0);
         setCallInstanceId((prev) => prev + 1);
@@ -446,10 +457,28 @@ export function SimulatorMessageFeed({
           autoAnswer={autoAnswerOutgoing}
           initialGreetingText={contextualOpeningGreeting}
           liveScammerReplyText={liveScammerCallText}
+          voicePacket={lastVoicePacket}
           callTurnIndex={callTurnIndex}
           isScammerResponding={isVoiceCallResponding}
           onReject={handleRejectIncomingCall}
           onHangup={handleHangupCall}
+          onCallTranscriptCommit={(payload) => {
+            const cardId = `${sessionId}-call-card-${callInstanceId}`;
+            setCompletedCallCards((prev) =>
+              prev.some((c) => c.id === cardId)
+                ? prev
+                : [
+                    ...prev,
+                    {
+                      id: cardId,
+                      callerName: shortPersonaName,
+                      endedAt: payload.endedAt,
+                      durationSeconds: payload.durationSeconds,
+                      entries: payload.entries,
+                    },
+                  ],
+            );
+          }}
           onSubmitReply={(text) => {
             onSubmitCallReply?.(text);
           }}
@@ -596,18 +625,58 @@ export function SimulatorMessageFeed({
             });
           })()}
 
-          {(hasEverOpenedCall || voiceCallMessages.length > 0) && (
-            <div className="mt-3 flex justify-center">
-              <div className="inline-flex items-center gap-2 rounded-full border border-line bg-bubble-in px-3.5 py-1 text-xs font-medium text-fg-muted shadow-2xs">
-                <PhoneIncoming className="h-3.5 w-3.5 text-brand" />
-                <span>
-                  {isCallModalOpen && isSessionActive
-                    ? "Panggilan suara sedang berlangsung"
-                    : "Panggilan suara selesai"}
-                </span>
-              </div>
-            </div>
-          )}
+          {(() => {
+            const isCallCurrentlyLive = Boolean(isCallModalOpen && isSessionActive);
+            const fallbackPersistedCards: CompletedVoiceCallCardData[] =
+              !isCallCurrentlyLive &&
+              completedCallCards.length === 0 &&
+              voiceCallMessages.length > 0
+                ? [
+                    {
+                      id: `${sessionId}-persisted-voice-call`,
+                      callerName: shortPersonaName,
+                      endedAt:
+                        voiceCallMessages[voiceCallMessages.length - 1]?.timestamp ??
+                        new Date().toISOString(),
+                      entries: voiceCallMessages.map((m) => ({
+                        id: m.id,
+                        speaker: m.sender === "student" ? "student" : "scammer",
+                        text: m.text,
+                        timestamp: m.timestamp,
+                      })),
+                    },
+                  ]
+                : [];
+            const cardsToRender = isCallCurrentlyLive
+              ? completedCallCards
+              : [...completedCallCards, ...fallbackPersistedCards];
+
+            return (
+              <>
+                {cardsToRender.map((card) => (
+                  <VoiceCallTranscriptCard key={card.id} card={card} />
+                ))}
+                {isCallCurrentlyLive && (
+                  <div className="mt-3 flex justify-center">
+                    <div className="inline-flex items-center gap-2 rounded-full border border-line bg-bubble-in px-3.5 py-1 text-xs font-medium text-fg-muted shadow-2xs">
+                      <PhoneIncoming className="h-3.5 w-3.5 text-brand" />
+                      <span>Panggilan suara sedang berlangsung</span>
+                    </div>
+                  </div>
+                )}
+                {!isCallCurrentlyLive &&
+                  cardsToRender.length === 0 &&
+                  hasEverOpenedCall && (
+                    <div className="mt-3 flex justify-center">
+                      <div className="inline-flex items-center gap-2 rounded-full border border-line bg-bubble-in px-3.5 py-1 text-xs font-medium text-fg-muted shadow-2xs">
+                        <PhoneIncoming className="h-3.5 w-3.5 text-brand" />
+                        <span>Panggilan suara ditolak</span>
+                      </div>
+                    </div>
+                  )}
+              </>
+            );
+          })()}
 
           {isTyping && (
             <div className="mt-3 flex items-start" role="status" aria-live="polite">

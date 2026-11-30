@@ -300,6 +300,8 @@ export interface TurnExecutionResult {
   providerMetadata?: ConversationProviderMetadata;
   /** Aksi panggilan otoritatif hasil validasi server pada giliran ini (`NONE` | `OFFER_CALL` | `START_CALL`). */
   resolvedCallAction?: AICallAction;
+  /** Paket audio + teks telepon hasil sintesis langsung di server saat `channel === "voice_call"`. */
+  voicePacket?: import("../../sim/call-audio").PreSynthesizedVoicePacket;
   /** Jejak debug per giliran khusus mode pengembangan (dihapus pada mode produksi). */
   debugTrace?: import("./ai-conversation-contracts").TurnDebugTrace;
   emittedEvents: SimulatorEventRecord[];

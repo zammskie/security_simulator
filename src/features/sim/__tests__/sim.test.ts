@@ -1882,4 +1882,535 @@ describe("CALL TRIGGER POLICY — SC-01 (sekali per sesi, tidak setelah SAFE teg
   });
 });
 
+describe("CALL CAPTION & VOICE SYNCHRONIZATION SUITE (TESTS 7a–7e & POST-CALL TRANSCRIPT)", () => {
+  class FakeControllableAudio {
+    src: string;
+    volume = 1;
+    muted = false;
+    preload = "auto";
+    readyState = 0;
+    duration = Number.NaN;
+    currentTime = 0;
+    paused = true;
+    playCalls = 0;
+    pauseCalls = 0;
+    private listeners = new Map<string, Array<() => void>>();
+
+    constructor(src: string) {
+      this.src = src;
+    }
+
+    load(): void {}
+
+    addEventListener(event: string, handler: () => void): void {
+      const list = this.listeners.get(event) ?? [];
+      list.push(handler);
+      this.listeners.set(event, list);
+    }
+
+    removeEventListener(event: string, handler: () => void): void {
+      const list = this.listeners.get(event) ?? [];
+      this.listeners.set(
+        event,
+        list.filter((fn) => fn !== handler),
+      );
+    }
+
+    emit(event: string): void {
+      const list = [...(this.listeners.get(event) ?? [])];
+      for (const fn of list) {
+        fn();
+      }
+    }
+
+    async play(): Promise<void> {
+      this.playCalls += 1;
+      this.paused = false;
+    }
+
+    pause(): void {
+      this.pauseCalls += 1;
+      this.paused = true;
+    }
+  }
+
+  function createManualRafQueue() {
+    let nextId = 1;
+    const queue = new Map<number, (nowMs: number) => void>();
+    return {
+      requestFrame: (cb: (nowMs: number) => void): number => {
+        const id = nextId++;
+        queue.set(id, cb);
+        return id;
+      },
+      cancelFrame: (id: number): void => {
+        queue.delete(id);
+      },
+      flush: (nowMs: number): void => {
+        const current = [...queue.entries()];
+        queue.clear();
+        for (const [, fn] of current) {
+          fn(nowMs);
+        }
+      },
+      pendingCount: (): number => queue.size,
+    };
+  }
+
+  it("7a. Elemen Audio palsu: teks TIDAK tampil selama unduh, canplaythrough, loadedmetadata, maupun play() sebelum event 'playing'", async () => {
+    const { playVoiceTurnWithOrderedFallback, uint8ArrayToBase64 } = await import(
+      "../call-audio"
+    );
+    const raf = createManualRafQueue();
+    let fakeAudio: FakeControllableAudio | null = null;
+    const snapshots: Array<{ phase: string; words: number; text: string }> = [];
+    let clipEndedCount = 0;
+
+    const spokenSentence =
+      "Halo Kak ini Andi kurir paket mohon dicek sebentar alamatnya.";
+    const playPromise = playVoiceTurnWithOrderedFallback({
+      node: "N2B",
+      intent: "PROBING",
+      answered: true,
+      voiceConfigured: true,
+      preSynthesizedPacket: {
+        spokenText: spokenSentence,
+        audioBase64: uint8ArrayToBase64(new Uint8Array([0x52, 0x49, 0x46, 0x46])),
+        contentType: "audio/wav",
+      },
+      requestFrame: raf.requestFrame,
+      cancelFrame: raf.cancelFrame,
+      createAudio: (src) => {
+        fakeAudio = new FakeControllableAudio(src);
+        return fakeAudio;
+      },
+      onCaptionSnapshot: (snap) => {
+        snapshots.push({
+          phase: snap.phase,
+          words: snap.visibleWordCount,
+          text: snap.visibleText,
+        });
+      },
+      onClipEnded: () => {
+        clipEndedCount += 1;
+      },
+    });
+
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(fakeAudio, "Fake Audio must be instantiated");
+    assert.equal(
+      snapshots.length,
+      0,
+      "Zero caption snapshots may fire while waiting for metadata/canplaythrough",
+    );
+
+    const audio = fakeAudio as FakeControllableAudio;
+    audio.duration = 3.2;
+    audio.emit("loadedmetadata");
+    assert.equal(
+      snapshots.length,
+      0,
+      "Zero words may appear on loadedmetadata before 'playing'",
+    );
+
+    audio.readyState = 4;
+    audio.emit("canplaythrough");
+    await playPromise;
+
+    assert.equal(audio.playCalls, 1, "audio.play() must be called once ready");
+    assert.equal(
+      snapshots.length,
+      0,
+      "Even after play() resolves, zero words may appear BEFORE the 'playing' event fires",
+    );
+    assert.equal(clipEndedCount, 0, "20s answer timer must not start before 'ended'");
+
+    // Begitu event 'playing' menyala, kata pertama baru muncul!
+    audio.currentTime = 0.02;
+    audio.emit("playing");
+    assert.equal(snapshots.length >= 1, true, "First word must appear on 'playing'");
+    assert.equal(snapshots[0]?.words, 1);
+    assert.equal(snapshots[0]?.text, "Halo");
+    assert.equal(clipEndedCount, 0);
+
+    // Saat 'ended', kalimat tampil utuh dan timer 20 detik dimulai
+    audio.currentTime = 3.2;
+    audio.emit("ended");
+    const lastSnap = snapshots[snapshots.length - 1];
+    assert.equal(lastSnap?.phase, "ended");
+    assert.equal(lastSnap?.text, spokenSentence);
+    assert.equal(clipEndedCount, 1, "20s timer callback must fire exactly once on 'ended'");
+  });
+
+  it("7b. Durasi 4 detik, 12 kata: pada 2.0 detik sekitar separuh kata tampil dengan selisih jadwal < 150ms; jeda menahan teks & mute tetap sinkron", async () => {
+    const {
+      buildWordSchedule,
+      createAudioCaptionSyncController,
+    } = await import("../call-caption-sync");
+    const { TelephoneCallAudioPlayer } = await import("../call-audio");
+
+    const twelveWords =
+      "Halo Kak ini Andi dari gudang paket mohon cek berkas bukti sekarang";
+    const schedule = buildWordSchedule(twelveWords, 4.0);
+    assert.equal(schedule.words.length, 12);
+
+    const raf = createManualRafQueue();
+    const audio = new FakeControllableAudio("blob:test-4s");
+    audio.readyState = 4;
+    audio.duration = 4.0;
+
+    let latestWords = 0;
+    let latestText = "";
+    const ctrl = createAudioCaptionSyncController({
+      audio,
+      text: twelveWords,
+      requestFrame: raf.requestFrame,
+      cancelFrame: raf.cancelFrame,
+      onUpdate: (snap) => {
+        latestWords = snap.visibleWordCount;
+        latestText = snap.visibleText;
+      },
+    });
+
+    audio.currentTime = 0;
+    audio.paused = false;
+    audio.emit("playing");
+    assert.equal(latestWords, 1);
+
+    // Maju ke 2.0 detik (separuh dari 4.0 detik)
+    audio.currentTime = 2.0;
+    raf.flush(2000);
+
+    assert.ok(
+      latestWords >= 5 && latestWords <= 8,
+      `At 2.0s out of 4.0s, roughly half of 12 words should be visible (got ${latestWords}: "${latestText}")`,
+    );
+
+    // Selisih antara waktu 2.0s dengan jadwal kata yang baru tampil / kata berikutnya < 150ms
+    const currentWordSchedule = schedule.words[latestWords - 1]!;
+    const nextWordSchedule = schedule.words[latestWords];
+    const nearestBoundaryDeltaMs = Math.min(
+      Math.abs(2.0 - currentWordSchedule.revealAtSec) * 1000,
+      nextWordSchedule ? Math.abs(nextWordSchedule.revealAtSec - 2.0) * 1000 : 0,
+    );
+    assert.ok(
+      nearestBoundaryDeltaMs < 150,
+      `Schedule drift at 2.0s must be under 150ms (got ${nearestBoundaryDeltaMs.toFixed(1)}ms)`,
+    );
+
+    // Saat audio tersendat ('waiting'), teks berhenti meskipun rAF dipanggil
+    const frozenCount = latestWords;
+    audio.paused = true;
+    audio.emit("waiting");
+    raf.flush(2500);
+    assert.equal(latestWords, frozenCount, "Words must freeze while audio is waiting/paused");
+
+    // Saat dilanjutkan dan tombol Suara dibisukan (muted = true), teks tetap berjalan mengikuti currentTime
+    const player = new TelephoneCallAudioPlayer();
+    player.setMuted(true);
+    audio.muted = true;
+    audio.paused = false;
+    audio.emit("playing");
+    audio.currentTime = 3.1;
+    raf.flush(3100);
+    assert.ok(
+      latestWords > frozenCount,
+      "Muting audio output must NOT stop caption progression",
+    );
+
+    ctrl.stop();
+  });
+
+  it("7c. Audio gagal dimuat: beralih ke klip rekaman cadangan, lalu ke teks saja (15 kar/dtk + 'Suara tidak tersedia'), dan timer 20 detik mulai tepat setelah selesai", async () => {
+    const { playVoiceTurnWithOrderedFallback } = await import("../call-audio");
+
+    // Tahap 1: TTS gagal (503), klip rekaman berhasil diputar -> sinkron ke audio klip rekaman
+    const raf1 = createManualRafQueue();
+    let recordedAudio: FakeControllableAudio | null = null;
+    let timer1Started = false;
+    let visible1 = "";
+
+    const fbClipPromise = playVoiceTurnWithOrderedFallback({
+      node: "N2B",
+      intent: "SAFE",
+      answered: true,
+      voiceConfigured: true,
+      disableRecordedClipFallback: false,
+      timeoutMs: 80,
+      requestFrame: raf1.requestFrame,
+      cancelFrame: raf1.cancelFrame,
+      voiceFetchFn: async () =>
+        new Response(JSON.stringify({ error: "tts_down" }), { status: 503 }),
+      createAudio: (src) => {
+        const el = new FakeControllableAudio(src);
+        el.readyState = 4;
+        el.duration = 2.4;
+        recordedAudio = el;
+        return el;
+      },
+      onCaptionSnapshot: (snap) => {
+        visible1 = snap.visibleText;
+      },
+      onClipEnded: () => {
+        timer1Started = true;
+      },
+    });
+
+    const fbClipOutcome = await fbClipPromise;
+    assert.equal(fbClipOutcome.source, "RECORDED_CLIP_FALLBACK");
+    assert.equal(visible1, "", "Zero text before recorded fallback clip emits 'playing'");
+    assert.equal(timer1Started, false);
+
+    const recEl = recordedAudio!;
+    recEl.currentTime = 0.05;
+    recEl.emit("playing");
+    assert.equal(visible1.length > 0, true);
+    assert.equal(timer1Started, false);
+
+    recEl.currentTime = 2.4;
+    recEl.emit("ended");
+    assert.equal(visible1, fbClipOutcome.clip.text);
+    assert.equal(timer1Started, true, "20s timer starts when recorded clip finishes");
+
+    // Tahap 2: TTS gagal DAN klip rekaman juga gagal dimuat -> teks saja (~15 karakter/detik) + 'Suara tidak tersedia'
+    const raf2 = createManualRafQueue();
+    let timer2Started = false;
+    let visible2 = "";
+
+    const textOnlyOutcome = await playVoiceTurnWithOrderedFallback({
+      node: "N2B",
+      intent: "PROBING",
+      answered: true,
+      voiceConfigured: true,
+      disableRecordedClipFallback: false,
+      timeoutMs: 80,
+      requestFrame: raf2.requestFrame,
+      cancelFrame: raf2.cancelFrame,
+      voiceFetchFn: async () =>
+        new Response(JSON.stringify({ error: "tts_down" }), { status: 503 }),
+      createAudio: (src) => {
+        const broken = new FakeControllableAudio(src);
+        broken.readyState = 0;
+        broken.load = () => {
+          setTimeout(() => broken.emit("error"), 5);
+        };
+        return broken;
+      },
+      onCaptionSnapshot: (snap) => {
+        visible2 = snap.visibleText;
+      },
+      onClipEnded: () => {
+        timer2Started = true;
+      },
+    });
+
+    assert.equal(textOnlyOutcome.source, "CAPTION_ONLY_FALLBACK");
+    assert.equal(textOnlyOutcome.fallbackNote, "Suara tidak tersedia");
+    assert.equal(
+      timer2Started,
+      false,
+      "20s timer MUST NOT start before 15 chars/sec text reveal completes",
+    );
+
+    const expectedDurationMs =
+      (textOnlyOutcome.caption.length / 15) * 1000;
+    const baseMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+
+    // Di pertengahan waktu (~40%), sebagian kata tampil namun timer belum menyala
+    raf2.flush(baseMs + expectedDurationMs * 0.4);
+    assert.ok(visible2.length > 0 && visible2.length < textOnlyOutcome.caption.length);
+    assert.equal(timer2Started, false, "Timer still off at 40% of text-only fallback");
+
+    // Setelah melewati durasi total (~110%), seluruh teks tampil dan timer 20 detik langsung aktif!
+    raf2.flush(baseMs + expectedDurationMs * 1.15 + 200);
+    assert.equal(visible2, textOnlyOutcome.caption);
+    assert.equal(
+      timer2Started,
+      true,
+      "20s timer starts immediately after text-only fallback finishes",
+    );
+  });
+
+  it("7d. Menutup telepon di tengah kalimat menghentikan audio & teks seketika tanpa efek lanjutan", async () => {
+    const { getCallAudioSingleton, uint8ArrayToBase64 } = await import(
+      "../call-audio"
+    );
+    const singleton = getCallAudioSingleton();
+    singleton.hangup();
+
+    const raf = createManualRafQueue();
+    let activeAudio: FakeControllableAudio | null = null;
+    let lastVisibleText = "";
+    let timerTriggered = false;
+
+    const fullSentence =
+      "Halo Kak ini Andi dari ekspedisi mohon segera dibuka berkas paketnya sekarang juga.";
+    await singleton.answerAndPlayTurnClip({
+      node: "N2B",
+      intent: "PROBING",
+      turnKey: "test-7d:turn-0",
+      voiceConfigured: true,
+      preSynthesizedPacket: {
+        spokenText: fullSentence,
+        audioBase64: uint8ArrayToBase64(new Uint8Array([1, 2, 3, 4])),
+        contentType: "audio/wav",
+      },
+      requestFrame: raf.requestFrame,
+      cancelFrame: raf.cancelFrame,
+      createAudio: (src) => {
+        const a = new FakeControllableAudio(src);
+        a.readyState = 4;
+        a.duration = 5.0;
+        activeAudio = a;
+        return a;
+      },
+      onCaptionSnapshot: (snap) => {
+        lastVisibleText = snap.visibleText;
+      },
+      onClipEnded: () => {
+        timerTriggered = true;
+      },
+    });
+
+    const a = activeAudio!;
+    a.currentTime = 0.05;
+    a.emit("playing");
+    a.currentTime = 1.8;
+    raf.flush(1800);
+
+    const partialAtHangup = lastVisibleText;
+    assert.ok(partialAtHangup.length > 0 && partialAtHangup.length < fullSentence.length);
+
+    // Tutup telepon di tengah kalimat!
+    singleton.hangup();
+
+    assert.equal(a.paused, true, "Audio must be paused immediately on hangup");
+    assert.equal(a.currentTime, 0, "Audio currentTime must reset to 0 on hangup");
+    assert.equal(raf.pendingCount(), 0, "Pending requestAnimationFrame must be cancelled");
+
+    // Meskipun event 'ended' palsu muncul terlambat setelah hangup, teks tidak bertambah & timer tidak jalan
+    a.emit("ended");
+    raf.flush(5000);
+    assert.equal(lastVisibleText, partialAtHangup, "Caption must stay frozen after hangup");
+    assert.equal(timerTriggered, false, "20s timer must never fire after hangup");
+  });
+
+  it("7e & 6. Klik ganda tidak menghasilkan dua audio, dan kartu 'Panggilan suara' hanya tampil di chat setelah panggilan selesai", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { getCallAudioSingleton, uint8ArrayToBase64 } = await import(
+      "../call-audio"
+    );
+    const { SimulatorMessageFeed } = await import(
+      "../../simulator/components/simulator-message-feed"
+    );
+    const { getScenarioById } = await import(
+      "../../simulator/scenarios/registry"
+    );
+
+    const singleton = getCallAudioSingleton();
+    singleton.hangup();
+
+    let createdAudioInstances = 0;
+    const packet = {
+      spokenText: "Halo Kak, ini Andi kurir paket.",
+      audioBase64: uint8ArrayToBase64(new Uint8Array([1, 2, 3, 4])),
+      contentType: "audio/wav",
+    };
+
+    const [resA, resB] = await Promise.all([
+      singleton.answerAndPlayTurnClip({
+        node: "N2B",
+        intent: "ENTRY",
+        turnKey: "double-click-turn-0",
+        voiceConfigured: true,
+        preSynthesizedPacket: packet,
+        createAudio: (src) => {
+          createdAudioInstances += 1;
+          const el = new FakeControllableAudio(src);
+          el.readyState = 4;
+          el.duration = 2.0;
+          return el;
+        },
+      }),
+      singleton.answerAndPlayTurnClip({
+        node: "N2B",
+        intent: "ENTRY",
+        turnKey: "double-click-turn-0",
+        voiceConfigured: true,
+        preSynthesizedPacket: packet,
+        createAudio: (src) => {
+          createdAudioInstances += 1;
+          const el = new FakeControllableAudio(src);
+          el.readyState = 4;
+          el.duration = 2.0;
+          return el;
+        },
+      }),
+    ]);
+
+    assert.equal(
+      createdAudioInstances,
+      1,
+      "Double click on the same turnKey must create and play only 1 Audio instance",
+    );
+    assert.equal(resA.playToken, resB.playToken);
+    singleton.hangup();
+
+    // Verifikasi kartu 'Panggilan suara' tampil di riwayat chat setelah panggilan selesai
+    const pkg = getScenarioById("SC-01")!;
+    const completedFeedHtml = renderToStaticMarkup(
+      React.createElement(SimulatorMessageFeed, {
+        scenarioId: "SC-01",
+        mode: "edu",
+        persona: pkg.scammerPersona,
+        isTyping: false,
+        voiceCallEscalationRequested: false,
+        isSessionActive: false,
+        messages: [
+          {
+            id: "m1",
+            nodeId: "N1",
+            sender: "scammer",
+            text: "Selamat siang, paket Anda tertahan.",
+            timestamp: "2026-11-30T10:00:00.000Z",
+            stage: "OPENING",
+            channel: "chat",
+          },
+          {
+            id: "v1",
+            nodeId: "N2B",
+            sender: "student",
+            text: "Dari ekspedisi mana dan nomor resinya berapa?",
+            timestamp: "2026-11-30T10:01:00.000Z",
+            stage: "PRESSURE_ESCALATION",
+            channel: "voice_call",
+          },
+          {
+            id: "v2",
+            nodeId: "N2B",
+            sender: "scammer",
+            text: "Resinya sedang buram kehujanan Kak, cek fotonya saja.",
+            timestamp: "2026-11-30T10:01:05.000Z",
+            stage: "PRESSURE_ESCALATION",
+            channel: "voice_call",
+          },
+        ],
+      }),
+    );
+
+    assert.equal(
+      completedFeedHtml.includes('data-voice-call-transcript-card="true"'),
+      true,
+      "Chat history must render a 'Panggilan suara' transcript card once the call has ended",
+    );
+    assert.equal(completedFeedHtml.includes("Panggilan suara"), true);
+    assert.equal(
+      completedFeedHtml.includes("Resinya sedang buram kehujanan Kak"),
+      true,
+    );
+  });
+});
+
+
 

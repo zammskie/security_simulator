@@ -7,7 +7,10 @@ import {
   type ApkTrapStage,
 } from "../sim/apk-trap";
 import { ApkTrapModal } from "../sim/apk-trap-modal";
-import { getCallAudioSingleton } from "../sim/call-audio";
+import {
+  type PreSynthesizedVoicePacket,
+  getCallAudioSingleton,
+} from "../sim/call-audio";
 import type { AICallAction } from "../simulator/engine/call-action-policy";
 import type { ScenarioId } from "../simulator/engine/types";
 import {
@@ -51,6 +54,8 @@ export function StudentAssessmentWorkspace({
   const [isVoiceCallActive, setIsVoiceCallActive] = useState(false);
   const [isVoiceCallResponding, setIsVoiceCallResponding] = useState(false);
   const [lastCallAction, setLastCallAction] = useState<AICallAction>("NONE");
+  const [lastVoicePacket, setLastVoicePacket] =
+    useState<PreSynthesizedVoicePacket | null>(null);
   const [apkModalStage, setApkModalStage] = useState<ApkTrapStage>("CLOSED");
   const [apkFilename, setApkFilename] = useState("Foto-Paket.apk");
   const [highlightWalletOnce, setHighlightWalletOnce] = useState(false);
@@ -156,12 +161,14 @@ export function StudentAssessmentWorkspace({
       error?: string;
       runtimeView?: SanitizedStudentAssessmentRuntimeView;
       lastCallAction?: AICallAction;
+      voicePacket?: PreSynthesizedVoicePacket | null;
     };
     if (!res.ok || !data.ok || !data.runtimeView) {
       throw new Error(data.error ?? "Gagal mengirim tindakan asesmen.");
     }
     setRuntimeView(data.runtimeView);
     if (data.lastCallAction) setLastCallAction(data.lastCallAction);
+    setLastVoicePacket(data.voicePacket ?? null);
     return data;
   }
 
@@ -256,6 +263,7 @@ export function StudentAssessmentWorkspace({
             isSessionActive={!isBriefingOpen}
             sessionId={runtimeView?.attemptId ?? `pending-${sessionId}`}
             voiceConfigured={voiceConfigured}
+            lastVoicePacket={lastVoicePacket}
             isVoiceCallResponding={isVoiceCallResponding}
             hudSlot={
               !isBriefingOpen ? (

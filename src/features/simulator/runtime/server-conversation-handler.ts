@@ -1,3 +1,13 @@
+import {
+  CALL_MAX_VOICE_TEXT_LENGTH,
+  type PreSynthesizedVoicePacket,
+  uint8ArrayToBase64,
+} from "../../sim/call-audio";
+import { CALL_READY_TIMEOUT_MS } from "../../sim/call-caption-sync";
+import {
+  defaultClonedVoiceService,
+  readServerVoiceConfig,
+} from "../../sim/voice-service";
 import type { ServerAIConfigurationSummary } from "../contracts/ai-conversation-contracts";
 import type {
   SimulatorSessionState,
@@ -189,10 +199,52 @@ export async function handleServerConversationTurn(params: {
       timestamp,
     });
 
-    const sanitizedTurnResult: TurnExecutionResult =
-      process.env.NODE_ENV === "production"
+    let voicePacket: PreSynthesizedVoicePacket | undefined;
+    if (channel === "voice_call") {
+      const spokenText = turnResult.scammerMessage.text
+        .trim()
+        .slice(0, CALL_MAX_VOICE_TEXT_LENGTH)
+        .trim();
+      if (spokenText) {
+        const srvVoiceCfg = readServerVoiceConfig();
+        if (srvVoiceCfg.isConfigured) {
+          const synthOut = await defaultClonedVoiceService.synthesize({
+            body: {
+              text: spokenText,
+              sessionId: `${sessionState.sessionId}-voice`,
+            },
+            config: {
+              ...srvVoiceCfg,
+              timeoutMs: Math.min(srvVoiceCfg.timeoutMs, CALL_READY_TIMEOUT_MS - 300),
+            },
+          });
+          if (synthOut.ok) {
+            voicePacket = {
+              spokenText,
+              audioBase64: uint8ArrayToBase64(synthOut.audioBytes),
+              contentType: synthOut.contentType,
+            };
+          } else {
+            voicePacket = {
+              spokenText,
+              fallbackReason: synthOut.code,
+            };
+          }
+        } else {
+          voicePacket = {
+            spokenText,
+            fallbackReason: "VOICE_NOT_CONFIGURED",
+          };
+        }
+      }
+    }
+
+    const sanitizedTurnResult: TurnExecutionResult = {
+      ...(process.env.NODE_ENV === "production"
         ? { ...turnResult, debugTrace: undefined }
-        : turnResult;
+        : turnResult),
+      ...(voicePacket ? { voicePacket } : {}),
+    };
 
     return {
       status: 200,

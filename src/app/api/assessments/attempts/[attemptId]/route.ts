@@ -86,6 +86,7 @@ export async function POST(
       autoClosed: out.autoClosed,
       runtimeView: out.runtimeView,
       lastCallAction: out.lastCallAction ?? "NONE",
+      voicePacket: out.voicePacket ?? null,
     });
   } catch (err) {
     if (err instanceof AssessmentHttpError) {
