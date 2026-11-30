@@ -10,16 +10,33 @@
 export const DEFAULT_GEMINI_VOICE_MODEL = "gemini-3.8-flash-lite-tts";
 
 export const GEMINI_FALLBACK_TTS_MODELS: readonly string[] = [
-  "gemini-3.8-flash-lite-tts",
-  "gemini-3.8-flash-tts",
-  "gemini-3.1-flash-tts-preview",
   "gemini-2.5-flash-preview-tts",
+  "gemini-3.1-flash-tts-preview",
+  "gemini-3.8-flash-tts",
+  "gemini-3.8-flash-lite-tts",
 ];
 
-/** Cache model Gemini TTS yang terbukti aktif (HTTP 200) atau tidak ditemukan (HTTP 404) selama proses server hidup. */
-let verifiedWorkingGeminiTtsModel: string | null = null;
-const unavailableGeminiTtsModels = new Set<string>();
-const modelsRequiringNoLanguageCode = new Set<string>();
+interface GeminiTtsRuntimeCache {
+  verifiedWorkingModel: string | null;
+  unavailableModels: Set<string>;
+  quotaExhaustedUntilMs: Map<string, number>;
+  modelsRequiringNoLanguageCode: Set<string>;
+}
+
+function getGeminiTtsRuntimeCache(): GeminiTtsRuntimeCache {
+  const g = globalThis as unknown as {
+    __geminiTtsRuntimeCache?: GeminiTtsRuntimeCache;
+  };
+  if (!g.__geminiTtsRuntimeCache) {
+    g.__geminiTtsRuntimeCache = {
+      verifiedWorkingModel: null,
+      unavailableModels: new Set<string>(),
+      quotaExhaustedUntilMs: new Map<string, number>(),
+      modelsRequiringNoLanguageCode: new Set<string>(),
+    };
+  }
+  return g.__geminiTtsRuntimeCache;
+}
 
 export const DEFAULT_GEMINI_MALE_VOICE = "Puck";
 
@@ -205,22 +222,34 @@ export async function synthesizeGeminiSpeechToWav(params: {
       ? customBase
       : "https://generativelanguage.googleapis.com/v1beta";
 
-  // Saat berjalan nyata di server, utamakan model yang sudah terbukti HTTP 200 dan lewati model yang sudah 404,
-  // sehingga giliran pertama sekalipun tidak membuang batas waktu 6 detik pada percobaan model yang belum tersedia.
+  const rtCache = getGeminiTtsRuntimeCache();
+  const nowMs = Date.now();
+
+  // Saat berjalan nyata di server, utamakan model yang sudah terbukti HTTP 200,
+  // lewati model 404 serta model yang sedang habis kuota (429) agar suara Puck langsung siap ~2,5 detik.
   const modelsToTry = isMockedFetch
     ? [params.model]
     : Array.from(
         new Set([
-          ...(verifiedWorkingGeminiTtsModel
-            ? [verifiedWorkingGeminiTtsModel]
+          ...(rtCache.verifiedWorkingModel
+            ? [rtCache.verifiedWorkingModel]
             : []),
           params.model,
           ...GEMINI_FALLBACK_TTS_MODELS,
         ]),
-      ).filter((m) => !unavailableGeminiTtsModels.has(m));
+      ).filter((m) => {
+        if (rtCache.unavailableModels.has(m)) return false;
+        const cooldownUntil = rtCache.quotaExhaustedUntilMs.get(m);
+        if (cooldownUntil !== undefined && cooldownUntil > nowMs) return false;
+        return true;
+      });
 
   const effectiveModels =
-    modelsToTry.length > 0 ? modelsToTry : [params.model];
+    modelsToTry.length > 0
+      ? modelsToTry
+      : isMockedFetch
+        ? [params.model]
+        : [...GEMINI_FALLBACK_TTS_MODELS];
 
   let lastStatus = 502;
   let lastErrorText = "Gagal menghasilkan audio dari Gemini TTS.";
@@ -236,8 +265,10 @@ export async function synthesizeGeminiSpeechToWav(params: {
       "x-goog-api-key": params.apiKey,
     };
 
+    // Pada permintaan nyata ke API Google, speechConfig tanpa languageCode diterima langsung (200)
+    // oleh seluruh model Gemini TTS tanpa memicu percobaan ulang HTTP 400.
     const skipLangCodeInitially =
-      !isMockedFetch && modelsRequiringNoLanguageCode.has(candidateModel);
+      !isMockedFetch || rtCache.modelsRequiringNoLanguageCode.has(candidateModel);
 
     const primaryBody = buildGeminiTtsRequestBody({
       model: candidateModel,
@@ -288,7 +319,7 @@ export async function synthesizeGeminiSpeechToWav(params: {
             signal: isMockedFetch ? params.signal : retryCtrl.signal,
           });
           if (response.ok && !isMockedFetch) {
-            modelsRequiringNoLanguageCode.add(candidateModel);
+            rtCache.modelsRequiringNoLanguageCode.add(candidateModel);
           }
         } finally {
           if (retryTimer) clearTimeout(retryTimer);
@@ -316,10 +347,19 @@ export async function synthesizeGeminiSpeechToWav(params: {
       } catch {
         lastErrorText = `HTTP ${response.status}`;
       }
-      if (response.status === 404 && !isMockedFetch) {
-        unavailableGeminiTtsModels.add(candidateModel);
+      if (!isMockedFetch) {
+        if (response.status === 404) {
+          rtCache.unavailableModels.add(candidateModel);
+        } else if (response.status === 429) {
+          rtCache.quotaExhaustedUntilMs.set(
+            candidateModel,
+            Date.now() + 15 * 60_000,
+          );
+          if (rtCache.verifiedWorkingModel === candidateModel) {
+            rtCache.verifiedWorkingModel = null;
+          }
+        }
       }
-      // Jika 429, 404, atau 503 pada model ini dan masih ada model Gemini TTS cadangan, coba model berikutnya
       if (
         response.status === 429 ||
         response.status === 404 ||
@@ -356,7 +396,7 @@ export async function synthesizeGeminiSpeechToWav(params: {
     }
 
     if (!isMockedFetch) {
-      verifiedWorkingGeminiTtsModel = candidateModel;
+      rtCache.verifiedWorkingModel = candidateModel;
     }
 
     const wavBytes = convertGeminiPcmToWav(rawBytes, rawMime);

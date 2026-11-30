@@ -4,7 +4,10 @@ import type {
   IntentCategory,
   SimulatorSessionState,
 } from "../contracts/engine-contracts";
-import type { AICallAction } from "../engine/call-action-policy";
+import {
+  type AICallAction,
+  readMaxCallsPerSession,
+} from "../engine/call-action-policy";
 import type { ScenarioId } from "../engine/types";
 import { getScenarioPreChatBriefingConfig } from "../scenarios/pre-chat-briefing";
 import {
@@ -15,6 +18,7 @@ import {
   generateContextualCallOpeningText,
   parseIncomingCallLogPayload,
   prewarmServerVoiceCacheForTurn,
+  readVoiceReadyTimeoutMs,
 } from "./call-turn-orchestrator";
 import { handleServerConversationTurn } from "./server-conversation-handler";
 import { createIsolatedRuntime } from "./simulator-runtime";
@@ -23,6 +27,7 @@ import {
   type LocalSimulatorDebugStore,
   type SanitizedCallLogSummary,
   type ServerTrackedEduHudState,
+  type VoiceSourceKind,
   defaultSimulatorDebugStore,
 } from "../../../lib/services/simulator-debug-store";
 import type { SessionUser } from "../../../types";
@@ -59,6 +64,9 @@ export interface StudentConversationSessionView {
   coachNotes: StudentCoachNoteItem[];
   callLogSummaries: SanitizedCallLogSummary[];
   callAction: AICallAction;
+  callSequence: number;
+  canStartCall: boolean;
+  voiceTimeoutMs: number;
   pendingCallOffer: boolean;
   voiceCallStarted: boolean;
   voiceCallEscalationRequested: boolean;
@@ -211,6 +219,15 @@ function buildStudentSessionView(
     });
   }
 
+  const maxCalls = readMaxCallsPerSession();
+  const callCount = session.callCount ?? 0;
+  const callSequence = session.callSequence ?? 0;
+  const canStartCall =
+    session.status === "IN_PROGRESS" &&
+    !session.activeCall &&
+    callCount < maxCalls;
+  const voiceTimeoutMs = readVoiceReadyTimeoutMs();
+
   return {
     sessionId: session.sessionId,
     scenarioId: session.scenarioId,
@@ -223,6 +240,9 @@ function buildStudentSessionView(
     coachNotes,
     callLogSummaries: [...(hud.callLogSummaries ?? [])],
     callAction,
+    callSequence,
+    canStartCall,
+    voiceTimeoutMs,
     pendingCallOffer,
     voiceCallStarted: Boolean(session.voiceCallStarted),
     voiceCallEscalationRequested: Boolean(session.voiceCallEscalationRequested),
@@ -378,14 +398,57 @@ export async function handleStudentConversationHttpPost(params: {
       params.body.initiator === "student"
         ? "student_initiated"
         : "scammer_initiated";
+    const maxCalls = readMaxCallsPerSession();
+    const currentCallCount = currentSession.callCount ?? 0;
+
+    if (direction === "student_initiated") {
+      if (
+        currentSession.status !== "IN_PROGRESS" ||
+        Boolean(currentSession.activeCall) ||
+        currentCallCount >= maxCalls
+      ) {
+        return {
+          status: 400,
+          body: {
+            ok: false,
+            error: "Batas panggilan telepon untuk sesi ini sudah tercapai.",
+          },
+        };
+      }
+    }
+
+    const updatedCallSession: SimulatorSessionState = !currentSession.activeCall
+      ? {
+          ...currentSession,
+          callCount: currentCallCount + 1,
+          activeCall: true,
+          pendingCallOffer: false,
+          voiceCallStarted: true,
+        }
+      : {
+          ...currentSession,
+          pendingCallOffer: false,
+          voiceCallStarted: true,
+        };
+
+    store.upsertSessionSnapshot({
+      attemptId: requestedSessionId,
+      userId,
+      userDisplayName,
+      scenarioId: rawScenarioId,
+      mode: "edu",
+      engineSessionState: updatedCallSession,
+      eduHud: currentHud,
+    });
+
     const callSessionId =
       typeof params.body.callSessionId === "string" &&
       params.body.callSessionId.trim()
         ? params.body.callSessionId.trim().slice(0, 128)
-        : `${requestedSessionId}-call-1`;
+        : `${requestedSessionId}-call-${updatedCallSession.callCount ?? 1}`;
 
     const callOpeningText = await generateContextualCallOpeningText({
-      sessionState: currentSession,
+      sessionState: updatedCallSession,
       direction,
     });
 
@@ -401,7 +464,7 @@ export async function handleStudentConversationHttpPost(params: {
         callAction: "NONE",
         callOpeningText,
         sessionView: buildStudentSessionView(
-          currentSession,
+          updatedCallSession,
           currentHud,
           "NONE",
           store,
@@ -507,6 +570,18 @@ export async function handleStudentConversationHttpPost(params: {
           },
         });
       }
+      const rejectedAtIso = new Date().toISOString();
+      updatedSession = {
+        ...updatedSession,
+        activeCall: false,
+        pendingCallOffer: false,
+        lastCompletedCall: {
+          startedAt: rejectedAtIso,
+          endedAt: rejectedAtIso,
+          durationSeconds: 0,
+          answered: false,
+        },
+      };
       currentHud.panic = Math.max(0, currentHud.panic - 10);
       currentHud.pts += 5;
     } else if (kind === "finish_early") {
@@ -518,6 +593,11 @@ export async function handleStudentConversationHttpPost(params: {
             "Kamu mengakhiri percakapan dan memilih tidak menindaklanjuti permintaan pengirim.",
         });
       }
+      updatedSession = {
+        ...updatedSession,
+        activeCall: false,
+        pendingCallOffer: false,
+      };
     } else if (kind === "pause_session") {
       if (currentSession.status === "IN_PROGRESS") {
         updatedSession = runtime.recordAction({
@@ -525,6 +605,11 @@ export async function handleStudentConversationHttpPost(params: {
           action: { type: "ABANDON_SESSION" },
         });
       }
+      updatedSession = {
+        ...updatedSession,
+        activeCall: false,
+        pendingCallOffer: false,
+      };
     } else if (kind === "commit_call_log") {
       const parsedCall = parseIncomingCallLogPayload(
         params.body.callLog,
@@ -547,6 +632,55 @@ export async function handleStudentConversationHttpPost(params: {
           summaries.push(parsedCall.summary);
         }
         currentHud.callLogSummaries = summaries;
+        updatedSession = {
+          ...updatedSession,
+          activeCall: false,
+          pendingCallOffer: false,
+          lastCompletedCall: {
+            startedAt: parsedCall.callLog.startedAt,
+            endedAt: parsedCall.callLog.endedAt,
+            durationSeconds: parsedCall.callLog.durationSeconds,
+            answered: parsedCall.callLog.answered,
+          },
+        };
+      }
+    } else if (kind === "record_voice_turn") {
+      const rawCallId =
+        typeof params.body.callId === "string" && params.body.callId.trim()
+          ? params.body.callId.trim().slice(0, 128)
+          : `${requestedSessionId}-call-1`;
+      const rawTurnIndex =
+        typeof params.body.turnIndex === "number" &&
+        Number.isInteger(params.body.turnIndex) &&
+        params.body.turnIndex >= 0
+          ? params.body.turnIndex
+          : 0;
+      const rawText =
+        typeof params.body.text === "string"
+          ? params.body.text.trim().slice(0, 500)
+          : "";
+      const rawVoiceSource: VoiceSourceKind =
+        params.body.voiceSource === "tts" ||
+        params.body.voiceSource === "clip" ||
+        params.body.voiceSource === "none"
+          ? params.body.voiceSource
+          : "none";
+      const rawFallbackReason =
+        typeof params.body.fallbackReason === "string" &&
+        params.body.fallbackReason.trim()
+          ? params.body.fallbackReason.trim().slice(0, 120)
+          : null;
+      if (rawText) {
+        store.recordVoiceTurnTelemetry({
+          attemptId: requestedSessionId,
+          callId: rawCallId,
+          turnIndex: rawTurnIndex,
+          text: rawText,
+          voiceSource: rawVoiceSource,
+          fallbackReason: rawFallbackReason,
+          scenarioId: rawScenarioId,
+          mode: "edu",
+        });
       }
     } else if (kind === "coach_notes_opened") {
       const rawIds = Array.isArray(params.body.noteIds)
@@ -696,7 +830,7 @@ export async function handleStudentConversationHttpPost(params: {
     });
     prewarmServerVoiceCacheForTurn({
       text: callOpeningText,
-      callSessionId: `${requestedSessionId}-call-1`,
+      callSessionId: `${requestedSessionId}-call-${Math.max(1, turnResult.nextState.callSequence ?? 1)}`,
     });
   }
 

@@ -73,6 +73,26 @@ export function buildContextualFallbackCallOpening(
   return "Halo Kak, ini Andi dari gudang ekspedisi Semarang yang barusan chat soal paket kehujanan. Saya telepon sebentar biar jelas ya Kak, coba dicek dulu berkas foto buktinya di ruang chat.";
 }
 
+export function readVoiceReadyTimeoutMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = Number(env.VOICE_READY_TIMEOUT_MS);
+  if (Number.isFinite(raw) && raw >= 2000 && raw <= 20000) {
+    return Math.round(raw);
+  }
+  return 10000;
+}
+
+export function readCallOpeningAiTimeoutMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = Number(env.CALL_OPENING_AI_TIMEOUT_MS);
+  if (Number.isFinite(raw) && raw >= 1200 && raw <= 12000) {
+    return Math.round(raw);
+  }
+  return 4500;
+}
+
 export async function generateContextualCallOpeningText(params: {
   sessionState: SimulatorSessionState;
   direction: CallInitiatorDirection;
@@ -90,7 +110,7 @@ export async function generateContextualCallOpeningText(params: {
 
   const recentChatSnippet = params.sessionState.allMessages
     .filter((m) => m.channel !== "voice_call")
-    .slice(-4)
+    .slice(-5)
     .map((m) => `${m.sender === "scammer" ? "Andi" : "Siswa"}: ${m.text}`)
     .join("\n");
 
@@ -100,7 +120,7 @@ export async function generateContextualCallOpeningText(params: {
 
   const directionPrompt =
     params.direction === "student_initiated"
-      ? `Siswa BARU SAJA MENELEPON kamu lebih dulu lewat tombol telepon di chat. Angkat telepon dengan wajar sebagai panggilan balik dari siswa (contoh gaya: "Halo Kak, ini Andi yang tadi chat soal paket..."). DILARANG KERAS mengatakan "Saya telepon biar lebih cepat daripada lewat chat" atau seolah-olah kamu yang menelepon duluan.`
+      ? `Siswa BARU SAJA MENELEPON kamu lebih dulu lewat tombol telepon di chat. Angkat telepon dengan wajar sebagai panggilan masuk dari siswa (contoh gaya: "Halo Kak, ini Andi yang tadi chat soal paket..."). DILARANG KERAS mengatakan "Saya telepon biar lebih cepat daripada lewat chat" atau seolah-olah kamu yang menelepon duluan.`
       : `Kamu (Andi) baru saja menelepon siswa karena percakapan di chat membutuhkan konfirmasi cepat.`;
 
   const systemPrompt = [
@@ -112,11 +132,74 @@ export async function generateContextualCallOpeningText(params: {
     `Aturan ketat: Bahasa Indonesia lisan alami 1-2 kalimat saja, maksimal 195 karakter, tanpa emoji, tanpa tanda kutip, dan HINDARI menyebut nomor resi spesifik atau nama toko asal.`,
   ].join(" ");
 
+  const userPrompt = `Konteks chat terakhir:\n${recentChatSnippet}\n\nTulis hanya kalimat pembuka telepon Andi:`;
+
+  const timeoutMs = readCallOpeningAiTimeoutMs();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1700);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const fetchFn = params.fetchFn ?? fetch;
+  const useNativeGemini =
+    !params.fetchFn &&
+    (aiCfg.provider === "gemini" ||
+      aiCfg.apiKey.startsWith("AIza") ||
+      aiCfg.apiKey.startsWith("AQ."));
 
   try {
+    if (useNativeGemini) {
+      const candidateModels = Array.from(
+        new Set(
+          [aiCfg.model, "gemini-2.5-flash-lite", "gemini-2.5-flash"].filter(
+            Boolean,
+          ),
+        ),
+      );
+      for (const modelName of candidateModels) {
+        if (controller.signal.aborted) break;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+        const resp = await fetchFn(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": aiCfg.apiKey,
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+            generationConfig: {
+              temperature: 0.4,
+              maxOutputTokens: 110,
+              thinkingConfig: { thinkingBudget: 0 },
+            },
+          }),
+          signal: controller.signal,
+        });
+        if (!resp.ok) {
+          if (resp.status === 404 || resp.status === 429 || resp.status === 503) {
+            continue;
+          }
+          break;
+        }
+        const data = (await resp.json()) as {
+          candidates?: Array<{
+            content?: {
+              parts?: Array<{ text?: string | null; thought?: boolean }>;
+            };
+          }>;
+        };
+        const parts = data.candidates?.[0]?.content?.parts ?? [];
+        const text = parts
+          .filter((p) => !p.thought)
+          .map((p) => p.text ?? "")
+          .join("")
+          .trim();
+        const sanitized = sanitizeSpokenCallOpening(text, params.direction);
+        if (sanitized) {
+          return sanitized;
+        }
+      }
+      return fallbackText;
+    }
+
     const endpoint = `${aiCfg.baseUrl.replace(/\/+$/, "")}/chat/completions`;
     const response = await fetchFn(endpoint, {
       method: "POST",
@@ -130,10 +213,7 @@ export async function generateContextualCallOpeningText(params: {
         max_tokens: 90,
         messages: [
           { role: "system", content: systemPrompt },
-          {
-            role: "user",
-            content: `Konteks chat terakhir:\n${recentChatSnippet}\n\nTulis hanya kalimat pembuka telepon Andi:`,
-          },
+          { role: "user", content: userPrompt },
         ],
       }),
       signal: controller.signal,
@@ -261,11 +341,23 @@ export function parseIncomingCallLogPayload(
     });
   });
 
+    const allAudioFailed = obj.allAudioFailed === true;
+    const scammerEntries = entries.filter((e) => e.speaker === "scammer");
+    const everyScammerTurnHadNoAudio =
+      scammerEntries.length > 0 &&
+      scammerEntries.every((e) => e.voiceSource === "none");
+    const status: "answered" | "unanswered" | "unconnected" = !answered
+      ? "unanswered"
+      : allAudioFailed || everyScammerTurnHadNoAudio
+        ? "unconnected"
+        : "answered";
+
   return {
     callLog: {
       callId,
       direction,
       answered,
+      status,
       durationSeconds,
       startedAt,
       endedAt,
@@ -274,7 +366,9 @@ export function parseIncomingCallLogPayload(
     summary: {
       id: callId,
       answered,
+      status,
       durationSeconds,
+      startedAt,
       endedAt,
     },
   };

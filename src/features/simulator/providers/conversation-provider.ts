@@ -11,6 +11,7 @@ import type {
   RuntimeScenarioConfig,
   SimulatorSessionState,
 } from "../contracts/engine-contracts";
+import type { ServerCallContextForPrompt } from "../engine/call-action-policy";
 import type { ScenarioPackage } from "../engine/types";
 
 export interface ConversationProviderInput {
@@ -23,6 +24,8 @@ export interface ConversationProviderInput {
   understanding: ConversationTurnUnderstanding;
   dialoguePlan: DialogueStrategyPlan;
   channel?: "chat" | "voice_call";
+  /** Konteks status panggilan yang disusun server untuk prompt AI (internal server saja). */
+  serverCallContext?: ServerCallContextForPrompt;
   /** Timestamp ISO opsional (untuk sinkronisasi waktu WIB & pengujian deterministik). */
   now?: string;
   /** Instruksi tambahan ketat saat melakukan retry (mis. format JSON rusak atau janji telepon tanpa START_CALL). */

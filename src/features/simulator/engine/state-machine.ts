@@ -104,6 +104,9 @@ export function createInitialSessionState(params: {
     pendingCallOffer: false,
     voiceCallOfferedCount: 0,
     voiceCallStarted: false,
+    callCount: 0,
+    callSequence: 0,
+    activeCall: false,
     contextMemory: {
       ...createInitialContextMemory(config),
       previousScammerMessages: [openingText],

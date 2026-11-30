@@ -9,7 +9,10 @@ import {
   type PreSynthesizedVoicePacket,
   getCallAudioSingleton,
 } from "../sim/call-audio";
-import type { CommittedCallSessionPayload } from "../sim/incoming-call-player";
+import type {
+  CommittedCallSessionPayload,
+  ResolvedVoiceTurnTelemetry,
+} from "../sim/incoming-call-player";
 import type { AICallAction } from "../simulator/engine/call-action-policy";
 import type { ScenarioId } from "../simulator/engine/types";
 import {
@@ -332,6 +335,9 @@ export function StudentAssessmentWorkspace({
             isTyping={isSending}
             voiceCallEscalationRequested={false}
             lastCallAction={lastCallAction}
+            callSequence={runtimeView?.callSequence ?? 0}
+            canStartCall={runtimeView?.canStartCall ?? true}
+            voiceTimeoutMs={runtimeView?.voiceTimeoutMs}
             pendingCallOffer={Boolean(runtimeView?.pendingCallOffer)}
             voiceCallStarted={Boolean(runtimeView?.voiceCallStarted)}
             isSessionActive={!isBriefingOpen}
@@ -351,6 +357,18 @@ export function StudentAssessmentWorkspace({
               } catch {
                 return null;
               }
+            }}
+            onRecordVoiceTurn={(info: ResolvedVoiceTurnTelemetry) => {
+              void postAttemptAction({
+                action: "record_voice_turn",
+                callId: info.callId,
+                turnIndex: info.turnIndex,
+                text: info.text,
+                voiceSource: info.voiceSource,
+                ...(info.fallbackReason
+                  ? { fallbackReason: info.fallbackReason }
+                  : {}),
+              }).catch(() => {});
             }}
             onCommitCallSession={(payload: CommittedCallSessionPayload) => {
               void postAttemptAction({

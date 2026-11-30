@@ -38,6 +38,8 @@ export const INITIAL_PHONE_PICKUP_GREETING =
   "Halo Kak, ini Andi yang tadi chat soal paket COD yang kehujanan. Tolong dicek dulu berkas foto kondisi paketnya di ruang chat ya Kak.";
 
 const UNANSWERED_RING_TIMEOUT_SECONDS = 20;
+const OUTGOING_DIAL_DURATION_MS = 1250;
+const DEFAULT_LIVE_VOICE_TIMEOUT_MS = 10000;
 
 type CallTurnUiPhase = "connecting" | "speaking" | "waiting_reply";
 
@@ -55,10 +57,19 @@ export interface CommittedCallSessionPayload {
   callId: string;
   direction: "student_initiated" | "scammer_initiated";
   answered: boolean;
+  allAudioFailed?: boolean;
   durationSeconds: number;
   startedAt: string;
   endedAt: string;
   entries: CommittedCallTurnItem[];
+}
+
+export interface ResolvedVoiceTurnTelemetry {
+  callId: string;
+  turnIndex: number;
+  text: string;
+  voiceSource: "tts" | "clip" | "none";
+  fallbackReason?: string;
 }
 
 export interface CallSyncMeasurementRecord {
@@ -116,6 +127,8 @@ export interface IncomingCallPlayerProps {
   callerNumber?: string;
   autoAnswer?: boolean;
   voiceConfigured?: boolean;
+  voiceTimeoutMs?: number;
+  callStartedAtIso?: string;
   initialGreetingText?: string;
   liveScammerReplyText?: string;
   voicePacket?: PreSynthesizedVoicePacket | null;
@@ -126,6 +139,7 @@ export interface IncomingCallPlayerProps {
   onSubmitReply: (text: string) => void;
   onTimeout: () => void;
   onSpokenReplyResolved?: (spokenText: string, clipId: string) => void;
+  onVoiceTurnResolved?: (info: ResolvedVoiceTurnTelemetry) => void;
   onCallTranscriptCommit?: (payload: CommittedCallSessionPayload) => void;
 }
 
@@ -140,6 +154,8 @@ export function IncomingCallPlayer({
   callerNumber = "+62 857-2210-6634",
   autoAnswer = false,
   voiceConfigured = true,
+  voiceTimeoutMs,
+  callStartedAtIso,
   initialGreetingText,
   liveScammerReplyText,
   voicePacket = null,
@@ -150,22 +166,32 @@ export function IncomingCallPlayer({
   onSubmitReply,
   onTimeout,
   onSpokenReplyResolved,
+  onVoiceTurnResolved,
   onCallTranscriptCommit,
 }: IncomingCallPlayerProps) {
+  const isStudentInitiatedAutoDial =
+    Boolean(autoAnswer) && callDirection === "student_initiated";
+  const initialAnsweredState =
+    Boolean(autoAnswer) && !isStudentInitiatedAutoDial;
+
   const playerRef = useRef<TelephoneCallAudioPlayer | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognitionInstance | null>(null);
   const spokenBufferRef = useRef("");
   const singleLineInputRef = useRef<HTMLInputElement | null>(null);
   const multiLineInputRef = useRef<HTMLTextAreaElement | null>(null);
   const pendingPhoneCursorRef = useRef<number | null>(null);
-  const startedAtIsoRef = useRef<string>(new Date().toISOString());
+  const startedAtIsoRef = useRef<string>(
+    callStartedAtIso || new Date().toISOString(),
+  );
 
   const answerLockRef = useRef(Boolean(autoAnswer));
   const submitLockRef = useRef(false);
   const closeLockRef = useRef(false);
-  const answeredRef = useRef(Boolean(autoAnswer));
+  const answeredRef = useRef(initialAnsweredState);
   const elapsedCallSecondsRef = useRef(1);
   const callTurnIndexRef = useRef(callTurnIndex);
+  const anyAudioPlayedRef = useRef(false);
+  const scammerTurnsCountRef = useRef(0);
 
   const transcriptEntriesRef = useRef<CommittedCallTurnItem[]>([]);
   const recordedTurnIdsRef = useRef<Set<string>>(new Set());
@@ -176,12 +202,14 @@ export function IncomingCallPlayer({
   const resolvedTurnFullTextRef = useRef("");
   const transcriptCommittedRef = useRef(false);
   const onCallTranscriptCommitRef = useRef(onCallTranscriptCommit);
+  const onVoiceTurnResolvedRef = useRef(onVoiceTurnResolved);
 
   const latestIntentRef = useRef<CallClipIntentKey>(intent);
   const latestAiReplyRef = useRef<string | undefined>(liveScammerReplyText);
   const latestVoicePacketRef = useRef<PreSynthesizedVoicePacket | null>(voicePacket);
   const latestStudentTextRef = useRef<string | undefined>(undefined);
   const latestVoiceConfiguredRef = useRef<boolean>(voiceConfigured);
+  const latestVoiceTimeoutMsRef = useRef<number | undefined>(voiceTimeoutMs);
   const latestInitialGreetingRef = useRef<string | undefined>(initialGreetingText);
   const latestCallDirectionRef = useRef(callDirection);
   const latestAttemptIdRef = useRef(attemptId);
@@ -191,24 +219,31 @@ export function IncomingCallPlayer({
     latestAiReplyRef.current = liveScammerReplyText;
     latestVoicePacketRef.current = voicePacket;
     latestVoiceConfiguredRef.current = voiceConfigured;
+    latestVoiceTimeoutMsRef.current = voiceTimeoutMs;
     latestInitialGreetingRef.current = initialGreetingText;
     latestCallDirectionRef.current = callDirection;
     latestAttemptIdRef.current = attemptId;
     callTurnIndexRef.current = callTurnIndex;
     onCallTranscriptCommitRef.current = onCallTranscriptCommit;
+    onVoiceTurnResolvedRef.current = onVoiceTurnResolved;
   }, [
     intent,
     liveScammerReplyText,
     voicePacket,
     voiceConfigured,
+    voiceTimeoutMs,
     initialGreetingText,
     callDirection,
     attemptId,
     callTurnIndex,
     onCallTranscriptCommit,
+    onVoiceTurnResolved,
   ]);
 
-  const [answered, setAnswered] = useState(Boolean(autoAnswer));
+  const [answered, setAnswered] = useState(initialAnsweredState);
+  const [isOutgoingDialing, setIsOutgoingDialing] = useState(
+    isStudentInitiatedAutoDial,
+  );
   const [isAnswerPending, setIsAnswerPending] = useState(false);
   const [callTurnPhase, setCallTurnPhase] = useState<CallTurnUiPhase>("connecting");
   const [isSubmittingReply, setIsSubmittingReply] = useState(false);
@@ -292,10 +327,17 @@ export function IncomingCallPlayer({
       };
     });
 
+    const scammerEntriesCount = enrichedEntries.filter(
+      (entry) => entry.speaker === "scammer",
+    ).length;
+    const allAudioFailed =
+      finalAnswered && scammerEntriesCount > 0 && !anyAudioPlayedRef.current;
+
     onCallTranscriptCommitRef.current?.({
       callId: sessionId,
       direction: latestCallDirectionRef.current,
       answered: finalAnswered,
+      allAudioFailed,
       durationSeconds: finalAnswered ? elapsedCallSecondsRef.current : 0,
       startedAt: startedAtIsoRef.current,
       endedAt: new Date().toISOString(),
@@ -425,16 +467,21 @@ export function IncomingCallPlayer({
   useEffect(() => {
     if (autoAnswer && !answered && !closeLockRef.current) {
       answerLockRef.current = true;
-      answeredRef.current = true;
+      const delayMs = isStudentInitiatedAutoDial
+        ? OUTGOING_DIAL_DURATION_MS
+        : 0;
       const t = setTimeout(() => {
+        if (closeLockRef.current) return;
+        answeredRef.current = true;
+        setIsOutgoingDialing(false);
         setIsAnswerPending(true);
         playerRef.current?.unlockOnUserGesture();
         setAnswered(true);
-      }, 0);
+      }, delayMs);
       return () => clearTimeout(t);
     }
     return undefined;
-  }, [autoAnswer, answered]);
+  }, [autoAnswer, answered, isStudentInitiatedAutoDial]);
 
   // Waktu habis jika panggilan masuk berdering terus tanpa diangkat siswa -> catat "Panggilan tidak dijawab"
   useEffect(() => {
@@ -565,8 +612,10 @@ export function IncomingCallPlayer({
           turnIndex: callTurnIndex,
           callDirection: latestCallDirectionRef.current,
           voiceConfigured: latestVoiceConfiguredRef.current,
-          timeoutMs: CALL_READY_TIMEOUT_MS,
-          disableRecordedClipFallback: false,
+          timeoutMs:
+            latestVoiceTimeoutMsRef.current ??
+            Math.max(CALL_READY_TIMEOUT_MS, DEFAULT_LIVE_VOICE_TIMEOUT_MS),
+          disableRecordedClipFallback: true,
           turnKey,
           signal: abortController.signal,
           onCaptionSnapshot: (snap) => {
@@ -637,6 +686,10 @@ export function IncomingCallPlayer({
             : outcome.source === "RECORDED_CLIP_FALLBACK"
               ? "clip"
               : "none";
+        scammerTurnsCountRef.current += 1;
+        if (outcome.audioPlayed) {
+          anyAudioPlayedRef.current = true;
+        }
         turnVoiceMetaRef.current.set(callTurnIndex, {
           voiceSource: mappedVoiceSource,
           ...(mappedVoiceSource !== "tts" && outcome.errorReason
@@ -656,6 +709,17 @@ export function IncomingCallPlayer({
 
         const exactSpokenText = outcome.caption || outcome.clip.text;
         resolvedTurnFullTextRef.current = exactSpokenText;
+        if (exactSpokenText) {
+          onVoiceTurnResolvedRef.current?.({
+            callId: sessionId,
+            turnIndex: callTurnIndex,
+            text: exactSpokenText,
+            voiceSource: mappedVoiceSource,
+            ...(mappedVoiceSource !== "tts" && outcome.errorReason
+              ? { fallbackReason: outcome.errorReason }
+              : {}),
+          });
+        }
         setActiveClip(outcome.clip);
         setCaptionOnlyFallback(outcome.fallbackToCaptionOnly);
         setFallbackNote(
@@ -904,7 +968,9 @@ export function IncomingCallPlayer({
               className="text-xs font-semibold text-[#CBD5F5]"
             >
               {!answered
-                ? "Panggilan suara masuk..."
+                ? isOutgoingDialing
+                  ? "Memanggil..."
+                  : "Panggilan suara masuk..."
                 : isWaitingAudioStart
                   ? "Menghubungkan..."
                   : captionOnlyFallback
@@ -1196,31 +1262,37 @@ export function IncomingCallPlayer({
               <button
                 type="button"
                 onClick={handleRejectClick}
-                disabled={isClosing || isAnswerPending}
-                aria-label="Tolak panggilan"
+                disabled={isClosing || (!isOutgoingDialing && isAnswerPending)}
+                aria-label={isOutgoingDialing ? "Batalkan panggilan" : "Tolak panggilan"}
                 className="cbtn red inline-flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-[#D9383A] text-white shadow-md transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 <PhoneOff className="h-6 w-6" />
               </button>
               <span className="text-xs font-semibold text-[#E2E8F0]">
-                {isClosing ? "Menolak..." : "Tolak"}
+                {isClosing
+                  ? "Menutup..."
+                  : isOutgoingDialing
+                    ? "Batalkan"
+                    : "Tolak"}
               </span>
             </div>
 
-            <div className="flex flex-col items-center gap-1">
-              <button
-                type="button"
-                onClick={handleAnswerClick}
-                disabled={answered || isAnswerPending || isClosing}
-                aria-label="Angkat panggilan"
-                className="cbtn green inline-flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-[#16A34A] text-white shadow-md transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                <Phone className="h-6 w-6" />
-              </button>
-              <span className="text-xs font-semibold text-[#E2E8F0]">
-                {isAnswerPending ? "Menyambung..." : "Angkat"}
-              </span>
-            </div>
+            {!isOutgoingDialing && (
+              <div className="flex flex-col items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleAnswerClick}
+                  disabled={answered || isAnswerPending || isClosing}
+                  aria-label="Angkat panggilan"
+                  className="cbtn green inline-flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-[#16A34A] text-white shadow-md transition-opacity hover:opacity-90 disabled:opacity-50"
+                >
+                  <Phone className="h-6 w-6" />
+                </button>
+                <span className="text-xs font-semibold text-[#E2E8F0]">
+                  {isAnswerPending ? "Menyambung..." : "Angkat"}
+                </span>
+              </div>
+            )}
           </div>
         ) : (
           <div className="relative shrink-0 pt-1">

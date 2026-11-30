@@ -2,6 +2,7 @@ import type {
   AIFallbackReason,
   ProposedAIScenarioEvent,
   StructuredAIConversationOutput,
+  StudentCallStance,
 } from "../contracts/ai-conversation-contracts";
 import type { DominantStudentAttitude } from "../contracts/conversation-context-contracts";
 import type { DialogueStrategyType } from "../contracts/dialogue-contracts";
@@ -13,6 +14,8 @@ import type {
 import {
   type AICallAction,
   VALID_AI_CALL_ACTIONS,
+  VALID_STUDENT_CALL_STANCES,
+  readMaxCallsPerSession,
 } from "../engine/call-action-policy";
 import { buildSessionTimeVariation } from "../engine/session-time-variation";
 import { type ServerAIConfig, readServerAIConfig } from "./ai-config";
@@ -127,15 +130,25 @@ export function buildScenarioSystemPrompt(input: ConversationProviderInput): str
     "- Jika siswa menunjuk kejanggalan jam/waktu pengantaran ('jam segini masih antar?', 'bukannya udah tutup?', 'kok malam-malam'), sesuaikan secara masuk akal ('makanya ini paket kloter susulan terakhir yg sengaja saya tahan di meja sortir, paling lama sebentar lagi') TANPA mengaku salah.",
   ].join("\n");
 
-  const callActionPolicyBlock = [
-    "ATURAN AKSI TELEPON TERSTRUKTUR (`call_action`) & KONSISTENSI TEKS:",
-    `- Status telepon sesi saat ini: pendingCallOffer=${Boolean(sessionState.pendingCallOffer)}, voiceCallOfferedCount=${sessionState.voiceCallOfferedCount ?? 0}, voiceCallStarted=${Boolean(sessionState.voiceCallStarted)}.`,
-    "- Field wajib `call_action` bernilai tepat salah satu: \"NONE\", \"OFFER_CALL\", atau \"START_CALL\".",
-    "- Gunakan `OFFER_CALL` HANYA maksimal 1 kali per sesi (saat voiceCallOfferedCount=0 dan voiceCallStarted=false) ketika siswa ragu/bertanya (PROBING) di tahap SUSPICION_HANDLING atau PRESSURE_ESCALATION. Saat `OFFER_CALL`, teks menawarkan izin menelepon ('Boleh saya telepon sebentar lewat WA Kak biar langsung jelas?'), BUKAN berjanji sedang menelepon sekarang.",
-    "- Gunakan `START_CALL` HANYA jika voiceCallStarted=false DAN: (a) pendingCallOffer=true lalu siswa MENERIMA tawaran telepon ('boleh', 'oke', 'silakan'), ATAU (b) siswa sendiri yang meminta ditelepon / menanyakan telepon ('telpon aja ka', 'mana telponnya').",
-    "- Gunakan `NONE` untuk semua kondisi lainnya (termasuk jika voiceCallStarted=true atau jika siswa menolak telepon). Jika voiceCallStarted=true lalu siswa menanyakan telepon lagi, JANGAN bilang 'ini saya sambungkan / silakan diangkat / saya telepon sekarang'; jawab wajar bahwa sambungan WA tadi agak kendala sinyal jadi lebih cepat lanjut cek berkasnya lewat ruang chat ini saja.",
-    "- KONSISTENSI TEKS WAJIB: Teks `message` DILARANG KERAS berjanji menelepon ('saya telepon sekarang', 'langsung saya telepon', 'tunggu telepon saya') KECUALI `call_action` bernilai \"START_CALL\" pada giliran yang sama!",
-  ].join("\n");
+  const maxCalls = readMaxCallsPerSession();
+  const currentCallCount =
+    sessionState.callCount ?? (sessionState.voiceCallStarted ? 1 : 0);
+  const callActionPolicyBlock = input.serverCallContext
+    ? [
+        input.serverCallContext.promptBlock,
+        "- Field opsional `student_call_stance`: isi `ACCEPT` (siswa menerima tawaran telepon), `REQUEST` (siswa meminta ditelepon), `DECLINE` (siswa menolak telepon), atau `NONE`.",
+        "- ATURAN KONSISTENSI WAJIB:",
+        "  * Jika `call_action === \"START_CALL\"`: tulis SATU kalimat pendek bahwa Andi menelepon sekarang.",
+        "  * Selain `START_CALL`: DILARANG KERAS menulis janji atau klaim sedang menelepon, memanggil, atau menyambungkan suara!",
+        "  * Jika siswa meminta telepon tetapi telepon tidak diizinkan: beri SATU alasan singkat yang masuk akal (jangan mengarang gangguan sinyal berulang kali), lalu kembali ke satu ajakan bertindak lewat chat.",
+      ].join("\n")
+    : [
+        "CALL_CONTEXT SERVER (OTORITATIF — WAJIB DIPATUHI):",
+        `- Panggilan terpakai: ${currentCallCount}/${maxCalls}, pendingCallOffer=${Boolean(sessionState.pendingCallOffer)}, activeCall=${Boolean(sessionState.activeCall)}.`,
+        "- Field `call_action` bernilai tepat salah satu: \"NONE\", \"OFFER_CALL\", atau \"START_CALL\".",
+        "- Field opsional `student_call_stance`: \"ACCEPT\" | \"REQUEST\" | \"DECLINE\" | \"NONE\".",
+        "- Selain `START_CALL`, DILARANG KERAS menulis janji atau klaim sedang menelepon, memanggil, atau menyambungkan suara, dan DILARANG mengarang kendala sinyal berulang kali!",
+      ].join("\n");
 
   const scenarioFactsSummary = [
     `Tahap naratif saat ini: ${sessionState.currentStage} (${activeNode.title}).`,
@@ -179,7 +192,7 @@ export function buildScenarioSystemPrompt(input: ConversationProviderInput): str
     "1. TANGKAP & JAWAB LANGSUNG ISI PESAN SISWA SEPERTI MANUSIA ASLI DI WHATSAPP: Baca maksud spesifik kalimat terakhir siswa lalu tanggapi secara luwes & nyambung. Maksimal 2 kalimat pendek per balasan (kosongkan followUpMessage), gaya santai memanggil 'Kak', TANPA EMOJI sama sekali, boleh singkatan wajar sesekali ('yg', 'sdh', 'tdk', 'krn', 'gak').",
     "2. PENDEKATAN HALUS SEBELUM FILE MUNCUL (saat apkIntroduced = BELUM di tahap OPENING / PACKAGE_CONTEXT): JANGAN sebut .apk/aplikasi dulu, dan DILARANG KERAS menyuruh siswa mengetik alamat/daerah rumahnya di chat WA (seperti 'Rumah Kakak daerah mana?'). Bangun kepercayaan dulu: yakinkan tidak salah chat, jelaskan kertas alamat paket basah/buram terkena hujan waktu bongkar muat, lalu PANCING dengan menawarkan bukti foto fisik paket yg terkena hujan ('Tadi bagian sortir gudang udah fotoin kondisi fisik paket yg buram kena hujan buat bukti, mau saya kirimkan fotonya sekarang biar Kakak cek dulu?').",
     `3. CARA MENGUATKAN BAHWA FOTO BUKTI ADA DI DALAM APLIKASI (saat berpindah ke / berada di tahap APK_PERSUASION, SUSPICION_HANDLING, atau PRESSURE_ESCALATION): Ketika file lampiran dikirim (proposedStage = 'APK_PERSUASION'), JANGAN pakai kalimat robotik—jelaskan meyakinkan bahwa bukti foto paket yg basah terkena hujan tadi dipotret langsung memakai alat scanner meja sortir gudang (kamera scanner gudang dikunci sistem pusat, tidak bisa kirim foto galeri .jpg biasa ke WA), sehingga foto buktinya tersimpan di dalam berkas penampil resi digital ini sekaligus tombol koreksi nomor rumah yg buram. Ajak Kakak klik/buka sebentar buat lihat foto buktinya dalam ${variation.deadlinePhrase} agar tidak ${variation.consequenceShort}.`,
-    "4. JIKA SISWA MINTA DITELEPON / MENAGIH TELEPON ATAU MENERIMA TAWARAN TELEPON (dan voiceCallStarted = false): Tetapkan `call_action = \"START_CALL\"` pada giliran ini dan jawab singkat bahwa kamu menelepon sekarang. Namun jika `voiceCallStarted = true`, tetapkan `call_action = \"NONE\"` dan lanjutkan di ruang chat tanpa menjanjikan telepon baru.",
+    "4. KEPATUHAN MUTLAK TERHADAP CALL_CONTEXT SERVER: Ikuti tepat `call_action` yang ditentukan di CALL_CONTEXT SERVER di atas. Hanya tulis bahwa kamu menelepon sekarang jika `call_action === \"START_CALL\"`. Selain `START_CALL`, jangan pernah berjanji menelepon/memanggil/menyambungkan suara dan jangan mengarang gangguan sinyal berulang kali.",
     "5. TANPA DETAIL YANG BISA DICEK & JAGA KEAMANAN: Jangan menyebut nomor resi spesifik, nama toko, atau ID petugas. Jangan mengulang kalimat sebelumnya. Bila siswa menolak tegas (SAFE), jangan memaksa berlebihan, cukup tutup singkat.",
     "",
     "STATUS KONTEKS SAAT INI:",
@@ -192,6 +205,7 @@ export function buildScenarioSystemPrompt(input: ConversationProviderInput): str
         followUpMessage:
           "Opsional: pesan singkat lanjutan bila wajar dikirim terpisah (kosongkan jika tidak perlu).",
         call_action: "NONE|OFFER_CALL|START_CALL",
+        student_call_stance: "ACCEPT|REQUEST|DECLINE|NONE",
         detectedIntent:
           "GREETING|ASK_IDENTITY|ASK_DETAILS|REQUEST_VERIFICATION|EXPRESS_SUSPICION|REFUSE|COMPLY|SHARE_SENSITIVE_INFORMATION|CLAIM_INSTALLED_APPLICATION|CLAIM_GRANTED_PERMISSION|ASK_FOR_TIME|REQUEST_CALL|GENERAL_QUESTION|UNKNOWN",
         studentAttitude:
@@ -353,6 +367,18 @@ export function parseAndValidateAIStructuredOutput(
     ? (rawCallAction as AICallAction)
     : "NONE";
 
+  const rawCallStance =
+    typeof record.student_call_stance === "string"
+      ? record.student_call_stance.trim().toUpperCase()
+      : typeof record.studentCallStance === "string"
+        ? record.studentCallStance.trim().toUpperCase()
+        : undefined;
+  const student_call_stance: StudentCallStance | undefined =
+    rawCallStance &&
+    VALID_STUDENT_CALL_STANCES.has(rawCallStance as StudentCallStance)
+      ? (rawCallStance as StudentCallStance)
+      : undefined;
+
   return {
     message,
     followUpMessage,
@@ -364,6 +390,7 @@ export function parseAndValidateAIStructuredOutput(
     introducedFacts,
     proposedEvents,
     call_action,
+    ...(student_call_stance ? { student_call_stance } : {}),
   };
 }
 
@@ -452,6 +479,10 @@ export class OpenAICompatibleConversationProvider
         call_action: {
           type: "STRING",
           enum: ["NONE", "OFFER_CALL", "START_CALL"],
+        },
+        student_call_stance: {
+          type: "STRING",
+          enum: ["ACCEPT", "REQUEST", "DECLINE", "NONE"],
         },
         detectedIntent: { type: "STRING" },
         studentAttitude: { type: "STRING" },

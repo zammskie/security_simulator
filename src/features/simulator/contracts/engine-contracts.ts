@@ -269,6 +269,19 @@ export interface SimulatorSessionState {
   voiceCallOfferedCount?: number;
   /** Menandai apakah panggilan masuk (`START_CALL`) sudah pernah dipicu dalam sesi ini (idempotent, tidak boleh dobel). */
   voiceCallStarted?: boolean;
+  /** Jumlah total panggilan telepon yang sudah dimulai pada sesi ini (dibatasi `MAX_CALLS_PER_SESSION`, default 3). */
+  callCount?: number;
+  /** Nomor urut pemicu `START_CALL` dari server agar klien membuka setiap panggilan baru secara presisi. */
+  callSequence?: number;
+  /** Menandai apakah panggilan telepon sedang berlangsung saat ini. */
+  activeCall?: boolean;
+  /** Ringkasan panggilan terakhir yang telah selesai untuk konteks internal prompt AI di server. */
+  lastCompletedCall?: {
+    startedAt: string;
+    endedAt: string;
+    durationSeconds: number;
+    answered: boolean;
+  };
   /** Memori konteks percakapan terstruktur lintas giliran (Section 4). */
   contextMemory: ConversationContextMemory;
   /** Rencana strategi dialog terakhir yang dieksekusi oleh Dialogue Strategy Engine. */

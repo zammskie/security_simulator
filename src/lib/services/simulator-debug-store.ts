@@ -75,10 +75,17 @@ export interface StoredCallTurnTelemetry {
   recordedAt: string;
 }
 
+export type CallLogPillStatus =
+  | "ongoing"
+  | "answered"
+  | "unanswered"
+  | "unconnected";
+
 export interface StoredCallLogRecord {
   callId: string;
   direction: CallInitiatorDirection;
   answered: boolean;
+  status?: Exclude<CallLogPillStatus, "ongoing">;
   durationSeconds: number;
   startedAt: string;
   endedAt: string;
@@ -97,7 +104,9 @@ export interface StoredCoachNoteTelemetry {
 export interface SanitizedCallLogSummary {
   id: string;
   answered: boolean;
+  status?: Exclude<CallLogPillStatus, "ongoing">;
   durationSeconds: number;
+  startedAt?: string;
   endedAt: string;
 }
 

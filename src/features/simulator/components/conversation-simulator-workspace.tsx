@@ -16,7 +16,10 @@ import {
   type PreSynthesizedVoicePacket,
   getCallAudioSingleton,
 } from "../../sim/call-audio";
-import type { CommittedCallSessionPayload } from "../../sim/incoming-call-player";
+import type {
+  CommittedCallSessionPayload,
+  ResolvedVoiceTurnTelemetry,
+} from "../../sim/incoming-call-player";
 import type { SimMode } from "../../sim/score";
 import { cn } from "../../../lib/cn";
 import type { AICallAction } from "../engine/call-action-policy";
@@ -311,14 +314,27 @@ export function ConversationSimulatorWorkspace({
       const data = (await res.json()) as
         | StudentConversationHttpSuccess
         | StudentConversationHttpError;
-      if (res.ok && data.ok && data.callOpeningText) {
-        setServerCallOpeningText(data.callOpeningText);
-        return data.callOpeningText;
+      if (res.ok && data.ok) {
+        applySessionViewUpdate(data.sessionView);
+        if (data.callOpeningText) {
+          setServerCallOpeningText(data.callOpeningText);
+          return data.callOpeningText;
+        }
       }
       return null;
     } catch {
       return null;
     }
+  }
+
+  function handleRecordVoiceTurn(info: ResolvedVoiceTurnTelemetry) {
+    void postUiAction("record_voice_turn", {
+      callId: info.callId,
+      turnIndex: info.turnIndex,
+      text: info.text,
+      voiceSource: info.voiceSource,
+      ...(info.fallbackReason ? { fallbackReason: info.fallbackReason } : {}),
+    });
   }
 
   function handleCommitCallSession(payload: CommittedCallSessionPayload) {
@@ -708,6 +724,9 @@ export function ConversationSimulatorWorkspace({
               sessionView?.voiceCallEscalationRequested,
             )}
             lastCallAction={lastCallAction}
+            callSequence={sessionView?.callSequence ?? 0}
+            canStartCall={sessionView?.canStartCall ?? true}
+            voiceTimeoutMs={sessionView?.voiceTimeoutMs}
             pendingCallOffer={Boolean(sessionView?.pendingCallOffer)}
             voiceCallStarted={Boolean(sessionView?.voiceCallStarted)}
             isSessionActive={!isInactive}
@@ -722,6 +741,7 @@ export function ConversationSimulatorWorkspace({
             seenCoachNoteIds={seenCoachNoteIds}
             onMarkCoachNotesViewed={handleMarkCoachNotesViewed}
             onRequestCallOpening={handleRequestCallOpening}
+            onRecordVoiceTurn={handleRecordVoiceTurn}
             onCommitCallSession={handleCommitCallSession}
             apkCancelledCount={cancelledCount}
             studentSendScrollTrigger={studentSendScrollTrigger}

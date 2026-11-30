@@ -151,6 +151,9 @@ export interface SanitizedStudentAssessmentRuntimeView {
   messages: StudentDisplayMessage[];
   pendingCallOffer: boolean;
   voiceCallStarted: boolean;
+  callSequence?: number;
+  canStartCall?: boolean;
+  voiceTimeoutMs?: number;
   /** Ringkasan satu baris log panggilan ala WhatsApp (tanpa teks transkrip & tanpa voice_source). */
   callLogSummaries?: SanitizedCallLogSummary[];
 }

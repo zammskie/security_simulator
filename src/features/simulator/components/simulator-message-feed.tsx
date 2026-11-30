@@ -17,6 +17,7 @@ import { IncomingCallBanner } from "../../sim/incoming-call-banner";
 import {
   type CommittedCallSessionPayload,
   IncomingCallPlayer,
+  type ResolvedVoiceTurnTelemetry,
 } from "../../sim/incoming-call-player";
 import {
   type CallClipIntentKey,
@@ -44,6 +45,82 @@ export interface FeedMessageItem extends StudentDisplayMessage {
   deliveryStatus?: MessageDeliveryStatus;
   stage?: NarrativeStage;
   nodeId?: string;
+}
+
+export type ChronologicalTimelineItem =
+  | {
+      kind: "message";
+      key: string;
+      sortMs: number;
+      orderIndex: number;
+      message: FeedMessageItem;
+    }
+  | {
+      kind: "call_log";
+      key: string;
+      sortMs: number;
+      orderIndex: number;
+      callStatus: "ongoing" | "answered" | "unanswered" | "unconnected";
+      durationSeconds: number;
+    };
+
+export function buildChronologicalChatTimeline(params: {
+  messages: readonly FeedMessageItem[];
+  callLogs: readonly SanitizedCallLogSummary[];
+  liveCall?: { id: string; startedAt: string } | null;
+}): ChronologicalTimelineItem[] {
+  const items: ChronologicalTimelineItem[] = [];
+  let seq = 0;
+
+  for (const msg of params.messages) {
+    const parsed = Date.parse(msg.timestamp);
+    items.push({
+      kind: "message",
+      key: `msg-${msg.id}`,
+      sortMs: Number.isFinite(parsed) ? parsed : 0,
+      orderIndex: seq++,
+      message: msg,
+    });
+  }
+
+  const renderedIds = new Set<string>();
+  for (const log of params.callLogs) {
+    renderedIds.add(log.id);
+    const tsRaw = log.startedAt || log.endedAt;
+    const parsed = Date.parse(tsRaw);
+    const resolvedStatus: "answered" | "unanswered" | "unconnected" = log.status
+      ? log.status
+      : log.answered
+        ? "answered"
+        : "unanswered";
+    items.push({
+      kind: "call_log",
+      key: `call-${log.id}`,
+      sortMs: Number.isFinite(parsed) ? parsed : 0,
+      orderIndex: seq++,
+      callStatus: resolvedStatus,
+      durationSeconds: log.durationSeconds,
+    });
+  }
+
+  if (params.liveCall && !renderedIds.has(params.liveCall.id)) {
+    const parsed = Date.parse(params.liveCall.startedAt);
+    items.push({
+      kind: "call_log",
+      key: `call-${params.liveCall.id}`,
+      sortMs: Number.isFinite(parsed) ? parsed : Date.now(),
+      orderIndex: seq++,
+      callStatus: "ongoing",
+      durationSeconds: 0,
+    });
+  }
+
+  return items.sort((a, b) => {
+    if (a.sortMs !== b.sortMs) {
+      return a.sortMs - b.sortMs;
+    }
+    return a.orderIndex - b.orderIndex;
+  });
 }
 
 function mapIntentToCallClipIntent(intent?: IntentCategory): CallClipIntentKey {
@@ -114,6 +191,9 @@ export function SimulatorMessageFeed({
   isTyping,
   voiceCallEscalationRequested,
   lastCallAction = "NONE",
+  callSequence = 0,
+  canStartCall = true,
+  voiceTimeoutMs,
   pendingCallOffer = false,
   voiceCallStarted = false,
   isSessionActive = true,
@@ -126,6 +206,7 @@ export function SimulatorMessageFeed({
   seenCoachNoteIds,
   onMarkCoachNotesViewed,
   onRequestCallOpening,
+  onRecordVoiceTurn,
   onCommitCallSession,
   lastDetectedIntent,
   apkCancelledCount = 0,
@@ -150,6 +231,9 @@ export function SimulatorMessageFeed({
   isTyping: boolean;
   voiceCallEscalationRequested: boolean;
   lastCallAction?: AICallAction;
+  callSequence?: number;
+  canStartCall?: boolean;
+  voiceTimeoutMs?: number;
   pendingCallOffer?: boolean;
   voiceCallStarted?: boolean;
   isSessionActive?: boolean;
@@ -165,6 +249,7 @@ export function SimulatorMessageFeed({
     initiator: "student" | "scammer",
     callSessionId: string,
   ) => Promise<string | null>;
+  onRecordVoiceTurn?: (info: ResolvedVoiceTurnTelemetry) => void;
   onCommitCallSession?: (payload: CommittedCallSessionPayload) => void;
   lastDetectedIntent?: IntentCategory;
   apkCancelledCount?: number;
@@ -184,7 +269,10 @@ export function SimulatorMessageFeed({
 }) {
   const feedRef = useRef<HTMLDivElement | null>(null);
   const prevSessionIdRef = useRef(sessionId);
-  const autoStartedCallForSessionRef = useRef<string | null>(null);
+  const lastHandledCallSeqRef = useRef<number>(
+    lastCallAction === "START_CALL" ? 0 : callSequence,
+  );
+  const legacyAutoStartedSessionRef = useRef<string | null>(null);
   const isNearBottomRef = useRef(true);
   const prevRenderedCountRef = useRef(0);
 
@@ -192,6 +280,9 @@ export function SimulatorMessageFeed({
     string[]
   >([]);
   const [isCallModalOpen, setIsCallModalOpen] = useState(false);
+  const [activeCallStartedAt, setActiveCallStartedAt] = useState<string | null>(
+    null,
+  );
   const [isCallOfferDismissed, setIsCallOfferDismissed] = useState(false);
   const [autoAnswerOutgoing, setAutoAnswerOutgoing] = useState(false);
   const [activeCallDirection, setActiveCallDirection] = useState<
@@ -247,12 +338,15 @@ export function SimulatorMessageFeed({
   useEffect(() => {
     if (prevSessionIdRef.current !== sessionId) {
       prevSessionIdRef.current = sessionId;
-      autoStartedCallForSessionRef.current = null;
+      lastHandledCallSeqRef.current =
+        lastCallAction === "START_CALL" ? 0 : callSequence;
+      legacyAutoStartedSessionRef.current = null;
       isNearBottomRef.current = true;
       prevRenderedCountRef.current = 0;
       const t = setTimeout(() => {
         setInspectedAttachmentMsgIds([]);
         setIsCallModalOpen(false);
+        setActiveCallStartedAt(null);
         setIsCallOfferDismissed(false);
         setLocalCallLogs([]);
         setAutoAnswerOutgoing(false);
@@ -269,7 +363,7 @@ export function SimulatorMessageFeed({
       return () => clearTimeout(t);
     }
     return undefined;
-  }, [sessionId, onCallActiveChange]);
+  }, [sessionId, callSequence, lastCallAction, onCallActiveChange]);
 
   useEffect(() => {
     onCallActiveChange?.(Boolean(isCallModalOpen && isSessionActive));
@@ -281,13 +375,13 @@ export function SimulatorMessageFeed({
     }
   }, [studentSendScrollTrigger]);
 
-  // Gabungkan ringkasan log panggilan dari server dan sesi lokal tanpa duplikasi
+  // Gabungkan ringkasan log panggilan lokal dan server tanpa duplikasi (server otoritatif)
   const mergedCallLogs: SanitizedCallLogSummary[] = (() => {
     const map = new Map<string, SanitizedCallLogSummary>();
-    for (const item of callLogSummaries) {
+    for (const item of localCallLogs) {
       map.set(item.id, item);
     }
-    for (const item of localCallLogs) {
+    for (const item of callLogSummaries) {
       map.set(item.id, item);
     }
     return Array.from(map.values());
@@ -360,22 +454,44 @@ export function SimulatorMessageFeed({
       });
   }
 
+  function computeNextCallStartedIso(): string {
+    const lastChatTs = chatOnlyMessages[chatOnlyMessages.length - 1]?.timestamp;
+    const minStartMs = lastChatTs ? Date.parse(lastChatTs) + 1 : 0;
+    const resolvedMs = Math.max(
+      Date.now(),
+      Number.isFinite(minStartMs) ? minStartMs : 0,
+    );
+    return new Date(resolvedMs).toISOString();
+  }
+
   useEffect(() => {
+    const hasNewServerCallSeq =
+      callSequence > 0 && callSequence > lastHandledCallSeqRef.current;
+    const hasLegacyUnsequencedStart =
+      callSequence === 0 &&
+      (lastCallAction === "START_CALL" || voiceCallStarted) &&
+      legacyAutoStartedSessionRef.current !== sessionId;
     const shouldAutoStartIncomingCall =
       isSessionActive &&
       !isTyping &&
-      (lastCallAction === "START_CALL" || voiceCallStarted) &&
-      autoStartedCallForSessionRef.current !== sessionId;
+      !isCallModalOpen &&
+      (hasNewServerCallSeq || hasLegacyUnsequencedStart);
 
     if (shouldAutoStartIncomingCall) {
-      autoStartedCallForSessionRef.current = sessionId;
+      if (callSequence > 0) {
+        lastHandledCallSeqRef.current = callSequence;
+      } else {
+        legacyAutoStartedSessionRef.current = sessionId;
+      }
       const nextCallIdx = callInstanceId + 1;
       const nextCallSessionId = `${sessionId}-call-${nextCallIdx}`;
+      const startedIso = computeNextCallStartedIso();
       const timer = setTimeout(() => {
         setCallBaselineStudentCount(voiceStudentMessageCount);
         setActiveCallDirection("scammer_initiated");
         setAutoAnswerOutgoing(false);
         setIsCallOfferDismissed(false);
+        setActiveCallStartedAt(startedIso);
         setCallInstanceId(nextCallIdx);
         requestUnifiedOpeningForCall("scammer", nextCallSessionId, true);
         setIsCallModalOpen(true);
@@ -387,6 +503,8 @@ export function SimulatorMessageFeed({
   }, [
     isSessionActive,
     isTyping,
+    isCallModalOpen,
+    callSequence,
     lastCallAction,
     voiceCallStarted,
     sessionId,
@@ -438,9 +556,11 @@ export function SimulatorMessageFeed({
     if (!isCallModalOpen) {
       const nextIdx = callInstanceId + 1;
       const nextCallSessionId = `${sessionId}-call-${nextIdx}`;
+      const startedIso = computeNextCallStartedIso();
       setCallBaselineStudentCount(voiceStudentMessageCount);
       setActiveCallDirection("scammer_initiated");
       setAutoAnswerOutgoing(false);
+      setActiveCallStartedAt(startedIso);
       setCallInstanceId(nextIdx);
       requestUnifiedOpeningForCall("scammer", nextCallSessionId, true);
       setIsCallModalOpen(true);
@@ -450,11 +570,15 @@ export function SimulatorMessageFeed({
   function handleAnswerIncomingCallFromBanner() {
     const player = getCallAudioSingleton();
     player.unlockOnUserGesture();
-    autoStartedCallForSessionRef.current = sessionId;
+    if (callSequence > lastHandledCallSeqRef.current) {
+      lastHandledCallSeqRef.current = callSequence;
+    }
+    legacyAutoStartedSessionRef.current = sessionId;
     const nextIdx = isCallModalOpen ? callInstanceId : callInstanceId + 1;
     const nextCallSessionId = `${sessionId}-call-${nextIdx}`;
     if (!isCallModalOpen) {
       setCallBaselineStudentCount(voiceStudentMessageCount);
+      setActiveCallStartedAt(computeNextCallStartedIso());
       setCallInstanceId(nextIdx);
     }
     setActiveCallDirection("scammer_initiated");
@@ -464,14 +588,14 @@ export function SimulatorMessageFeed({
   }
 
   function handleStartOutgoingCallToCourier() {
-    if (!isSessionActive) return;
+    if (!isSessionActive || !canStartCall) return;
     const player = getCallAudioSingleton();
     player.unlockOnUserGesture();
-    autoStartedCallForSessionRef.current = sessionId;
     const nextIdx = isCallModalOpen ? callInstanceId : callInstanceId + 1;
     const nextCallSessionId = `${sessionId}-call-${nextIdx}`;
     if (!isCallModalOpen) {
       setCallBaselineStudentCount(voiceStudentMessageCount);
+      setActiveCallStartedAt(computeNextCallStartedIso());
       setCallInstanceId(nextIdx);
     }
     setActiveCallDirection("student_initiated");
@@ -484,6 +608,7 @@ export function SimulatorMessageFeed({
 
   function handleRejectIncomingCall() {
     setIsCallModalOpen(false);
+    setActiveCallStartedAt(null);
     setIsCallOfferDismissed(true);
     onRejectCall?.();
     onCallClosedFocusComposer?.();
@@ -491,13 +616,14 @@ export function SimulatorMessageFeed({
 
   function handleRejectIncomingCallFromBanner() {
     const bannerCallId = `${sessionId}-call-banner-${callInstanceId + 1}`;
+    const startedAt = computeNextCallStartedIso();
     const endedAt = new Date().toISOString();
     const unansweredPayload: CommittedCallSessionPayload = {
       callId: bannerCallId,
       direction: "scammer_initiated",
       answered: false,
       durationSeconds: 0,
-      startedAt: endedAt,
+      startedAt,
       endedAt,
       entries: [],
     };
@@ -509,7 +635,9 @@ export function SimulatorMessageFeed({
             {
               id: bannerCallId,
               answered: false,
+              status: "unanswered",
               durationSeconds: 0,
+              startedAt,
               endedAt,
             },
           ],
@@ -520,6 +648,7 @@ export function SimulatorMessageFeed({
 
   function handleHangupCall() {
     setIsCallModalOpen(false);
+    setActiveCallStartedAt(null);
     setIsCallOfferDismissed(true);
     onCallClosedFocusComposer?.();
   }
@@ -607,18 +736,21 @@ export function SimulatorMessageFeed({
             </button>
           )}
 
-          {isSessionActive && !isCallModalOpen && !canShowIncomingCallOffer && (
-            <button
-              type="button"
-              data-start-call-btn="true"
-              onClick={handleStartOutgoingCallToCourier}
-              aria-label="Telepon Kurir"
-              title="Telepon Kurir"
-              className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-brand text-brand-ink shadow-2xs transition-colors hover:bg-brand-hover"
-            >
-              <Phone className="h-5 w-5" />
-            </button>
-          )}
+          {isSessionActive &&
+            canStartCall &&
+            !isCallModalOpen &&
+            !canShowIncomingCallOffer && (
+              <button
+                type="button"
+                data-start-call-btn="true"
+                onClick={handleStartOutgoingCallToCourier}
+                aria-label="Telepon Kurir"
+                title="Telepon Kurir"
+                className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-brand text-brand-ink shadow-2xs transition-colors hover:bg-brand-hover"
+              >
+                <Phone className="h-5 w-5" />
+              </button>
+            )}
 
           {canShowIncomingCallOffer && (
             <button
@@ -743,6 +875,8 @@ export function SimulatorMessageFeed({
           callDirection={activeCallDirection}
           isOpeningTextLoading={isOpeningTextLoading}
           voiceConfigured={voiceConfigured}
+          voiceTimeoutMs={voiceTimeoutMs}
+          callStartedAtIso={activeCallStartedAt ?? undefined}
           callerName={mode === "exam" ? "Pengirim Pesan" : shortPersonaName}
           callerNumber={persona.contactLabel}
           autoAnswer={autoAnswerOutgoing}
@@ -759,7 +893,16 @@ export function SimulatorMessageFeed({
           isScammerResponding={isVoiceCallResponding}
           onReject={handleRejectIncomingCall}
           onHangup={handleHangupCall}
+          onVoiceTurnResolved={(info) => {
+            onRecordVoiceTurn?.(info);
+          }}
           onCallTranscriptCommit={(payload) => {
+            const resolvedStatus: "answered" | "unanswered" | "unconnected" =
+              !payload.answered
+                ? "unanswered"
+                : payload.allAudioFailed
+                  ? "unconnected"
+                  : "answered";
             setLocalCallLogs((prev) =>
               prev.some((c) => c.id === payload.callId)
                 ? prev
@@ -768,7 +911,9 @@ export function SimulatorMessageFeed({
                     {
                       id: payload.callId,
                       answered: payload.answered,
+                      status: resolvedStatus,
                       durationSeconds: payload.durationSeconds,
+                      startedAt: payload.startedAt,
                       endedAt: payload.endedAt,
                     },
                   ],
@@ -812,11 +957,117 @@ export function SimulatorMessageFeed({
                 .reverse()
                 .find((m) => Boolean(m.attachmentLabel))?.id;
 
-              return chatOnlyMessages.map((msg, idx) => {
+              const isCallCurrentlyLive = Boolean(
+                isCallModalOpen && isSessionActive,
+              );
+              const fallbackSummary: SanitizedCallLogSummary[] =
+                !isCallCurrentlyLive &&
+                mergedCallLogs.length === 0 &&
+                voiceCallMessages.length > 0
+                  ? [
+                      {
+                        id: `${sessionId}-persisted-voice-log`,
+                        answered: true,
+                        status: "answered",
+                        durationSeconds: Math.max(
+                          8,
+                          voiceCallMessages.length * 10,
+                        ),
+                        startedAt:
+                          voiceCallMessages[0]?.timestamp ??
+                          new Date().toISOString(),
+                        endedAt:
+                          voiceCallMessages[voiceCallMessages.length - 1]
+                            ?.timestamp ?? new Date().toISOString(),
+                      },
+                    ]
+                  : [];
+
+              const logsForTimeline = isCallCurrentlyLive
+                ? mergedCallLogs
+                : [...mergedCallLogs, ...fallbackSummary];
+
+              const timelineItems = buildChronologicalChatTimeline({
+                messages: chatOnlyMessages,
+                callLogs: logsForTimeline,
+                liveCall: isCallCurrentlyLive
+                  ? {
+                      id: activeCallVoiceSessionId,
+                      startedAt:
+                        activeCallStartedAt ?? new Date().toISOString(),
+                    }
+                  : null,
+              });
+
+              return timelineItems.map((item, idx) => {
+                if (item.kind === "call_log") {
+                  return (
+                    <div
+                      key={item.key}
+                      data-timeline-kind="call_log"
+                      data-call-log-pill={
+                        item.callStatus === "answered"
+                          ? "answered"
+                          : item.callStatus === "ongoing"
+                            ? "ongoing"
+                            : item.callStatus === "unconnected"
+                              ? "unconnected"
+                              : "missed"
+                      }
+                      className={cn(
+                        "flex justify-center",
+                        idx === 0 ? "mt-0" : "mt-3",
+                      )}
+                    >
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-line/70 bg-bubble-in px-3.5 py-1 text-xs font-semibold text-fg-muted shadow-2xs">
+                        {item.callStatus === "ongoing" ? (
+                          <>
+                            <PhoneIncoming
+                              className="h-3.5 w-3.5 shrink-0 text-brand"
+                              aria-hidden="true"
+                            />
+                            <span>Panggilan suara sedang berlangsung</span>
+                          </>
+                        ) : item.callStatus === "answered" ? (
+                          <>
+                            <Phone
+                              className="h-3.5 w-3.5 shrink-0 text-brand"
+                              aria-hidden="true"
+                            />
+                            <span className="num-tabular">
+                              Panggilan suara,{" "}
+                              {formatCallDuration(item.durationSeconds)}
+                            </span>
+                          </>
+                        ) : item.callStatus === "unconnected" ? (
+                          <>
+                            <PhoneMissed
+                              className="h-3.5 w-3.5 shrink-0 text-danger-fg"
+                              aria-hidden="true"
+                            />
+                            <span>Panggilan tidak tersambung</span>
+                          </>
+                        ) : (
+                          <>
+                            <PhoneMissed
+                              className="h-3.5 w-3.5 shrink-0 text-danger-fg"
+                              aria-hidden="true"
+                            />
+                            <span>Panggilan tidak dijawab</span>
+                          </>
+                        )}
+                      </span>
+                    </div>
+                  );
+                }
+
+                const msg = item.message;
                 const isStudent = msg.sender === "student";
-                const prevMsg = idx > 0 ? chatOnlyMessages[idx - 1] : undefined;
+                const prevItem = idx > 0 ? timelineItems[idx - 1] : undefined;
                 const isFirstInGroup =
-                  !prevMsg || prevMsg.sender !== msg.sender;
+                  !prevItem ||
+                  prevItem.kind !== "message" ||
+                  prevItem.message.sender !== msg.sender;
                 const isAttachmentInspected =
                   inspectedAttachmentMsgIds.includes(msg.id);
                 const showApkCard = Boolean(msg.attachmentLabel);
@@ -826,7 +1077,8 @@ export function SimulatorMessageFeed({
 
                 return (
                   <div
-                    key={msg.id}
+                    key={item.key}
+                    data-timeline-kind="message"
                     className={cn(
                       "flex flex-col",
                       isFirstInGroup ? "mt-3" : "mt-1.5",
@@ -944,80 +1196,6 @@ export function SimulatorMessageFeed({
                   </div>
                 );
               });
-            })()}
-
-            {/* Log Panggilan Satu Baris ala WhatsApp (Tanpa Transkrip Ucapan) */}
-            {(() => {
-              const isCallCurrentlyLive = Boolean(
-                isCallModalOpen && isSessionActive,
-              );
-              const fallbackSummary: SanitizedCallLogSummary[] =
-                !isCallCurrentlyLive &&
-                mergedCallLogs.length === 0 &&
-                voiceCallMessages.length > 0
-                  ? [
-                      {
-                        id: `${sessionId}-persisted-voice-log`,
-                        answered: true,
-                        durationSeconds: Math.max(
-                          8,
-                          voiceCallMessages.length * 10,
-                        ),
-                        endedAt:
-                          voiceCallMessages[voiceCallMessages.length - 1]
-                            ?.timestamp ?? new Date().toISOString(),
-                      },
-                    ]
-                  : [];
-
-              const logsToRender = isCallCurrentlyLive
-                ? mergedCallLogs
-                : [...mergedCallLogs, ...fallbackSummary];
-
-              return (
-                <>
-                  {logsToRender.map((log) => (
-                    <div
-                      key={log.id}
-                      data-call-log-pill={log.answered ? "answered" : "missed"}
-                      className="mt-3 flex justify-center"
-                    >
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-line/70 bg-bubble-in px-3.5 py-1 text-xs font-semibold text-fg-muted shadow-2xs">
-                        {log.answered ? (
-                          <>
-                            <Phone
-                              className="h-3.5 w-3.5 shrink-0 text-brand"
-                              aria-hidden="true"
-                            />
-                            <span className="num-tabular">
-                              Panggilan suara, {formatCallDuration(log.durationSeconds)}
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <PhoneMissed
-                              className="h-3.5 w-3.5 shrink-0 text-danger-fg"
-                              aria-hidden="true"
-                            />
-                            <span>Panggilan tidak dijawab</span>
-                          </>
-                        )}
-                      </span>
-                    </div>
-                  ))}
-                  {isCallCurrentlyLive && (
-                    <div className="mt-3 flex justify-center">
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-line/70 bg-bubble-in px-3.5 py-1 text-xs font-semibold text-fg-muted shadow-2xs">
-                        <PhoneIncoming
-                          className="h-3.5 w-3.5 shrink-0 text-brand"
-                          aria-hidden="true"
-                        />
-                        <span>Panggilan suara sedang berlangsung</span>
-                      </span>
-                    </div>
-                  )}
-                </>
-              );
             })()}
 
             {/* Indikator Mengetik di Tempat Pesan Berikutnya */}

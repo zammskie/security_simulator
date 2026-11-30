@@ -185,15 +185,15 @@ export interface VoiceRequestPayload {
 export type VoiceValidationResult =
   | { valid: true; payload: VoiceRequestPayload }
   | {
-      valid: false;
-      status: number;
-      code:
-        | "INVALID_JSON"
-        | "INVALID_SESSION_ID"
-        | "EMPTY_TEXT"
-        | "TEXT_TOO_LONG";
-      error: string;
-    };
+    valid: false;
+    status: number;
+    code:
+    | "INVALID_JSON"
+    | "INVALID_SESSION_ID"
+    | "EMPTY_TEXT"
+    | "TEXT_TOO_LONG";
+    error: string;
+  };
 
 export function validateVoiceRequestBody(body: unknown): VoiceValidationResult {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -242,14 +242,14 @@ export function validateVoiceRequestBody(body: unknown): VoiceValidationResult {
       : undefined;
   const rawTurnIndex =
     typeof rec.turnIndex === "number" &&
-    Number.isInteger(rec.turnIndex) &&
-    rec.turnIndex >= 0 &&
-    rec.turnIndex <= 50
+      Number.isInteger(rec.turnIndex) &&
+      rec.turnIndex >= 0 &&
+      rec.turnIndex <= 50
       ? rec.turnIndex
       : undefined;
   const rawDirection =
     rec.callDirection === "student_initiated" ||
-    rec.callDirection === "scammer_initiated"
+      rec.callDirection === "scammer_initiated"
       ? rec.callDirection
       : undefined;
 
@@ -267,30 +267,30 @@ export function validateVoiceRequestBody(body: unknown): VoiceValidationResult {
 
 export type VoiceSynthesizeOutcome =
   | {
-      ok: true;
-      status: 200;
-      audioBytes: Uint8Array;
-      contentType: string;
-      cacheHit: boolean;
-      hash: string;
-      sessionCallCount: number;
-      provider: VoiceProviderId;
-      voiceName: string;
-    }
+    ok: true;
+    status: 200;
+    audioBytes: Uint8Array;
+    contentType: string;
+    cacheHit: boolean;
+    hash: string;
+    sessionCallCount: number;
+    provider: VoiceProviderId;
+    voiceName: string;
+  }
   | {
-      ok: false;
-      status: number;
-      code:
-        | "INVALID_JSON"
-        | "INVALID_SESSION_ID"
-        | "EMPTY_TEXT"
-        | "TEXT_TOO_LONG"
-        | "SESSION_LIMIT_EXCEEDED"
-        | "VOICE_NOT_CONFIGURED"
-        | "VOICE_TIMEOUT"
-        | "VOICE_PROVIDER_FAILED";
-      error: string;
-    };
+    ok: false;
+    status: number;
+    code:
+    | "INVALID_JSON"
+    | "INVALID_SESSION_ID"
+    | "EMPTY_TEXT"
+    | "TEXT_TOO_LONG"
+    | "SESSION_LIMIT_EXCEEDED"
+    | "VOICE_NOT_CONFIGURED"
+    | "VOICE_TIMEOUT"
+    | "VOICE_PROVIDER_FAILED";
+    error: string;
+  };
 
 /**
  * Layanan Server TTS ("Andi") dengan lapisan penyedia (`gemini`, `elevenlabs`, `none`):
@@ -434,31 +434,31 @@ export class ClonedVoiceSynthesisService {
     const baseCfg = readServerVoiceConfig();
     const config: ServerVoiceConfig = params.config
       ? {
-          ...baseCfg,
-          ...params.config,
-          voiceModel:
-            params.config.voiceModel ??
-            (params.config.provider === "gemini"
-              ? DEFAULT_GEMINI_VOICE_MODEL
-              : ""),
-          voiceName:
-            params.config.voiceName ??
-            (params.config.provider === "gemini"
-              ? DEFAULT_GEMINI_MALE_VOICE
-              : ""),
-          voiceStyle:
-            params.config.voiceStyle ??
-            (params.config.provider === "gemini"
-              ? DEFAULT_INDONESIAN_VOICE_STYLE
-              : ""),
-          voiceId: params.config.voiceId ?? "",
-          baseUrl:
-            params.config.baseUrl ??
-            (params.config.provider === "elevenlabs"
-              ? "https://api.elevenlabs.io/v1"
-              : "https://generativelanguage.googleapis.com/v1beta"),
-          timeoutMs: params.config.timeoutMs ?? VOICE_TIMEOUT_MS,
-        }
+        ...baseCfg,
+        ...params.config,
+        voiceModel:
+          params.config.voiceModel ??
+          (params.config.provider === "gemini"
+            ? DEFAULT_GEMINI_VOICE_MODEL
+            : ""),
+        voiceName:
+          params.config.voiceName ??
+          (params.config.provider === "gemini"
+            ? DEFAULT_GEMINI_MALE_VOICE
+            : ""),
+        voiceStyle:
+          params.config.voiceStyle ??
+          (params.config.provider === "gemini"
+            ? DEFAULT_INDONESIAN_VOICE_STYLE
+            : ""),
+        voiceId: params.config.voiceId ?? "",
+        baseUrl:
+          params.config.baseUrl ??
+          (params.config.provider === "elevenlabs"
+            ? "https://api.elevenlabs.io/v1"
+            : "https://generativelanguage.googleapis.com/v1beta"),
+        timeoutMs: params.config.timeoutMs ?? VOICE_TIMEOUT_MS,
+      }
       : baseCfg;
 
     const resolvedVoiceLabel =
@@ -707,4 +707,11 @@ export class ClonedVoiceSynthesisService {
   }
 }
 
-export const defaultClonedVoiceService = new ClonedVoiceSynthesisService();
+const globalVoiceHolder = globalThis as typeof globalThis & {
+  __defaultClonedVoiceService?: ClonedVoiceSynthesisService;
+};
+
+export const defaultClonedVoiceService: ClonedVoiceSynthesisService =
+  globalVoiceHolder.__defaultClonedVoiceService ??
+  (globalVoiceHolder.__defaultClonedVoiceService =
+    new ClonedVoiceSynthesisService());

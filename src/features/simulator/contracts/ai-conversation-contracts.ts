@@ -31,6 +31,11 @@ export type ProposedAIScenarioEvent =
   | "CONVERSATION_RESOLVED";
 
 /**
+ * Sikap siswa terkait panggilan telepon (opsional pada keluaran AI, bukan intent baru dan tidak memengaruhi skor).
+ */
+export type StudentCallStance = "ACCEPT" | "REQUEST" | "DECLINE" | "NONE";
+
+/**
  * Skema respons terstruktur dari penyedia AI (Section 6).
  * Seluruh usulan wajib divalidasi oleh Scenario Controller sebelum mengubah state sesi.
  */
@@ -45,6 +50,7 @@ export interface StructuredAIConversationOutput {
   introducedFacts: string[];
   proposedEvents: ProposedAIScenarioEvent[];
   call_action?: AICallAction;
+  student_call_stance?: StudentCallStance;
 }
 
 export interface ConversationProviderMetadata {

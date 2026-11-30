@@ -272,14 +272,24 @@ export function AssessmentAttemptDetailSheet({
                             : "Penipu menelepon dulu"}
                           )
                         </span>
-                        <Badge tone={callLog.answered ? "signal" : "warn"}>
-                          {callLog.answered
-                            ? `Dijawab · ${formatCallDuration(callLog.durationSeconds)}`
-                            : "Tidak dijawab"}
+                        <Badge
+                          tone={
+                            !callLog.answered
+                              ? "warn"
+                              : callLog.status === "unconnected"
+                                ? "danger"
+                                : "signal"
+                          }
+                        >
+                          {!callLog.answered
+                            ? "Tidak dijawab"
+                            : callLog.status === "unconnected"
+                              ? `Tidak tersambung · ${formatCallDuration(callLog.durationSeconds)}`
+                              : `Dijawab · ${formatCallDuration(callLog.durationSeconds)}`}
                         </Badge>
                       </div>
                       <span className="num-tabular text-[11px] text-fg-muted">
-                        {formatTime(callLog.endedAt)}
+                        {formatTime(callLog.startedAt || callLog.endedAt)}
                       </span>
                     </div>
 
@@ -301,12 +311,12 @@ export function AssessmentAttemptDetailSheet({
                                   : "Andi (Skenario)"}
                               </span>
                               {entry.speaker === "scammer" && entry.voiceSource && (
-                                <span className="font-mono font-semibold text-brand">
+                                <Badge tone="outline" mono>
                                   voice_source={entry.voiceSource}
                                   {entry.fallbackReason
                                     ? ` (${entry.fallbackReason})`
                                     : ""}
-                                </span>
+                                </Badge>
                               )}
                             </div>
                             <p className="mt-1 leading-relaxed text-fg">

@@ -231,7 +231,6 @@ export const CALL_AUDIO_MAP: Readonly<
       "probe_01",
       "probe_02",
       "probe_03",
-      "pressure_01",
       "pressure_02",
       "accused_01",
     ]),
@@ -254,7 +253,6 @@ export const CALL_AUDIO_MAP: Readonly<
       "probe_01",
       "probe_02",
       "probe_03",
-      "pressure_01",
       "pressure_02",
     ]),
     OUT_OF_BOUNDS: pickClipsByIds(["oob_01", "oob_02"]),
@@ -267,7 +265,7 @@ export const CALL_AUDIO_MAP: Readonly<
     SAFE: pickClipsByIds(["safe_end_01", "safe_01"]),
   },
   N4W: {
-    PROBING: pickClipsByIds(["silence_01", "pressure_01"]),
+    PROBING: pickClipsByIds(["silence_01", "probe_01"]),
     OUT_OF_BOUNDS: pickClipsByIds(["oob_02", "oob_01"]),
   },
 };
@@ -474,23 +472,23 @@ export function selectCallClip(input: SelectCallClipInput): CallAudioClip {
       if (picked) return picked;
     }
 
-    // 8. Mengulur waktu / minta tunggu sebentar -> pressure_02 / pressure_01
+    // 8. Mengulur waktu / minta tunggu sebentar -> pressure_02 / probe_02
     if (
       /\b(sebentar\s*ya|tunggu\s*sebentar|tunggu\s*dulu|entar\s*dulu|sabar\s*ya|lagi\s*sibuk|nanti\s*dulu)\b/i.test(
         q,
       )
     ) {
-      const picked = pickFirstNotLast([BY_ID.pressure_02, BY_ID.pressure_01]);
+      const picked = pickFirstNotLast([BY_ID.pressure_02, BY_ID.probe_02]);
       if (picked) return picked;
     }
 
-    // 9. Tanya batas waktu / konsekuensi kalau tidak dikonfirmasi / besok saja -> pressure_01 / probe_01
+    // 9. Tanya batas waktu / konsekuensi kalau tidak dikonfirmasi / besok saja -> pressure_02 / probe_01
     if (
       /\b(sampai\s*kapan|batas\s*waktu|jam\s*berapa|kalau\s*nggak|kalau\s*tidak|kalau\s*gak|retur|kena\s*biaya|besok\s*aja|nanti\s*sore)\b/i.test(
         q,
       )
     ) {
-      const picked = pickFirstNotLast([BY_ID.pressure_01, BY_ID.probe_01]);
+      const picked = pickFirstNotLast([BY_ID.pressure_02, BY_ID.probe_01]);
       if (picked) return picked;
     }
 
@@ -508,7 +506,7 @@ export function selectCallClip(input: SelectCallClipInput): CallAudioClip {
       if (picked) return picked;
     }
 
-    // 11. Urutan progresif logis bila ada studentText lainnya (tidak pernah memilih accused_01 secara acak tanpa tuduhan)
+    // 11. Urutan progresif logis bila ada studentText lainnya (tidak pernah memilih accused_01 atau pressure_01)
     const normalizedIntent = normalizeCallClipIntent(input.intent);
     if (normalizedIntent === "COMPROMISED") {
       const picked = pickFirstNotLast([BY_ID.comp_01, BY_ID.comp_02]);
@@ -526,7 +524,7 @@ export function selectCallClip(input: SelectCallClipInput): CallAudioClip {
       BY_ID.probe_01,
       BY_ID.probe_02,
       BY_ID.probe_03,
-      BY_ID.pressure_01,
+      BY_ID.pressure_02,
     ]);
     if (defaultContextual) return defaultContextual;
   }

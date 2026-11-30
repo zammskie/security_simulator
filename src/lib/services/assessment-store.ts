@@ -2,10 +2,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { transition } from "../../features/sim/transition";
+import { readMaxCallsPerSession } from "../../features/simulator/engine/call-action-policy";
 import {
   generateContextualCallOpeningText,
   parseIncomingCallLogPayload,
   prewarmServerVoiceCacheForTurn,
+  readVoiceReadyTimeoutMs,
 } from "../../features/simulator/runtime/call-turn-orchestrator";
 import { handleServerConversationTurn } from "../../features/simulator/runtime/server-conversation-handler";
 import {
@@ -13,7 +15,10 @@ import {
   sanitizeMessagesForStudentView,
 } from "../../features/simulator/runtime/student-conversation-http";
 import { createIsolatedRuntime } from "../../features/simulator/runtime/simulator-runtime";
-import { defaultSimulatorDebugStore } from "./simulator-debug-store";
+import {
+  type VoiceSourceKind,
+  defaultSimulatorDebugStore,
+} from "./simulator-debug-store";
 import { getScenarioPreChatBriefingConfig } from "../../features/simulator/scenarios/pre-chat-briefing";
 import { getScenarioById, isScenarioPlayable } from "../../features/simulator/scenarios/registry";
 import type { ChatMessageRecord } from "../../features/simulator/contracts/engine-contracts";
@@ -76,6 +81,15 @@ function toSanitizedRuntimeView(
   attempt: AssessmentAttemptRecord,
   session: AssessmentSessionRecord,
 ): SanitizedStudentAssessmentRuntimeView {
+  const maxCalls = readMaxCallsPerSession();
+  const callCount = attempt.engineSessionState.callCount ?? 0;
+  const callSequence = attempt.engineSessionState.callSequence ?? 0;
+  const canStartCall =
+    attempt.status === "in_progress" &&
+    !attempt.engineSessionState.activeCall &&
+    callCount < maxCalls;
+  const voiceTimeoutMs = readVoiceReadyTimeoutMs();
+
   return {
     attemptId: attempt.id,
     sessionId: session.id,
@@ -91,10 +105,15 @@ function toSanitizedRuntimeView(
     messages: sanitizeMessagesForStudent(attempt.engineSessionState.allMessages),
     pendingCallOffer: Boolean(attempt.engineSessionState.pendingCallOffer),
     voiceCallStarted: Boolean(attempt.engineSessionState.voiceCallStarted),
+    callSequence,
+    canStartCall,
+    voiceTimeoutMs,
     callLogSummaries: (attempt.callLogs ?? []).map((log) => ({
       id: log.callId,
       answered: log.answered,
+      ...(log.status ? { status: log.status } : {}),
       durationSeconds: log.durationSeconds,
+      startedAt: log.startedAt,
       endedAt: log.endedAt,
     })),
   };
@@ -845,11 +864,43 @@ export class LocalAssessmentStore {
         rawPayload.initiator === "student"
           ? "student_initiated"
           : "scammer_initiated";
+      const maxCalls = readMaxCallsPerSession();
+      const currentCallCount = attempt.engineSessionState.callCount ?? 0;
+
+      if (direction === "student_initiated") {
+        if (
+          Boolean(attempt.engineSessionState.activeCall) ||
+          currentCallCount >= maxCalls
+        ) {
+          throw new AssessmentHttpError(
+            400,
+            "Batas panggilan telepon untuk sesi ini sudah tercapai.",
+          );
+        }
+      }
+
+      if (!attempt.engineSessionState.activeCall) {
+        attempt.engineSessionState = {
+          ...attempt.engineSessionState,
+          callCount: currentCallCount + 1,
+          activeCall: true,
+          pendingCallOffer: false,
+          voiceCallStarted: true,
+        };
+      } else {
+        attempt.engineSessionState = {
+          ...attempt.engineSessionState,
+          pendingCallOffer: false,
+          voiceCallStarted: true,
+        };
+      }
+      this.persistToDisk();
+
       const callSessionId =
         typeof rawPayload.callSessionId === "string" &&
         rawPayload.callSessionId.trim()
           ? rawPayload.callSessionId.trim().slice(0, 128)
-          : `${attempt.id}-call-1`;
+          : `${attempt.id}-call-${attempt.engineSessionState.callCount ?? 1}`;
 
       const callOpeningText = await generateContextualCallOpeningText({
         sessionState: attempt.engineSessionState,
@@ -866,6 +917,52 @@ export class LocalAssessmentStore {
         runtimeView: toSanitizedRuntimeView(attempt, session),
         lastCallAction: "NONE",
         callOpeningText,
+      };
+    }
+
+    if (action === "record_voice_turn") {
+      const rawCallId =
+        typeof rawPayload.callId === "string" && rawPayload.callId.trim()
+          ? rawPayload.callId.trim().slice(0, 128)
+          : `${attempt.id}-call-1`;
+      const rawTurnIndex =
+        typeof rawPayload.turnIndex === "number" &&
+        Number.isInteger(rawPayload.turnIndex) &&
+        rawPayload.turnIndex >= 0
+          ? rawPayload.turnIndex
+          : 0;
+      const rawText =
+        typeof rawPayload.text === "string"
+          ? rawPayload.text.trim().slice(0, 500)
+          : "";
+      const rawVoiceSource: VoiceSourceKind =
+        rawPayload.voiceSource === "tts" ||
+        rawPayload.voiceSource === "clip" ||
+        rawPayload.voiceSource === "none"
+          ? rawPayload.voiceSource
+          : "none";
+      const rawFallbackReason =
+        typeof rawPayload.fallbackReason === "string" &&
+        rawPayload.fallbackReason.trim()
+          ? rawPayload.fallbackReason.trim().slice(0, 120)
+          : null;
+      if (rawText) {
+        defaultSimulatorDebugStore.recordVoiceTurnTelemetry({
+          attemptId: attempt.id,
+          callId: rawCallId,
+          turnIndex: rawTurnIndex,
+          text: rawText,
+          voiceSource: rawVoiceSource,
+          fallbackReason: rawFallbackReason,
+          scenarioId: attempt.scenarioId,
+          mode: "exam",
+          nowIso,
+        });
+      }
+      return {
+        autoClosed: false,
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+        lastCallAction: "NONE",
       };
     }
 
@@ -891,6 +988,17 @@ export class LocalAssessmentStore {
           existingLogs.push(storedLog);
         }
         attempt.callLogs = existingLogs;
+        attempt.engineSessionState = {
+          ...attempt.engineSessionState,
+          activeCall: false,
+          pendingCallOffer: false,
+          lastCompletedCall: {
+            startedAt: storedLog.startedAt,
+            endedAt: storedLog.endedAt,
+            durationSeconds: storedLog.durationSeconds,
+            answered: storedLog.answered,
+          },
+        };
         this.persistToDisk();
       }
       return {
@@ -901,7 +1009,7 @@ export class LocalAssessmentStore {
     }
 
     if (action === "reject_call") {
-      attempt.engineSessionState = runtime.recordAction({
+      const updatedState = runtime.recordAction({
         sessionId: attempt.engineSessionState.sessionId,
         action: {
           type: "RECORD_SIMULATED_ACTION",
@@ -909,6 +1017,17 @@ export class LocalAssessmentStore {
           actionLabel: "Menolak panggilan telepon mencurigakan",
         },
       });
+      attempt.engineSessionState = {
+        ...updatedState,
+        activeCall: false,
+        pendingCallOffer: false,
+        lastCompletedCall: {
+          startedAt: nowIso,
+          endedAt: nowIso,
+          durationSeconds: 0,
+          answered: false,
+        },
+      };
       this.persistToDisk();
       return {
         autoClosed: false,
@@ -1079,7 +1198,7 @@ export class LocalAssessmentStore {
         });
         prewarmServerVoiceCacheForTurn({
           text: callOpeningText,
-          callSessionId: `${attempt.id}-call-1`,
+          callSessionId: `${attempt.id}-call-${Math.max(1, attempt.engineSessionState.callSequence ?? 1)}`,
         });
       }
 

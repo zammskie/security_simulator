@@ -50,8 +50,10 @@ import {
 import {
   type AICallAction,
   buildNonPhoneFallbackText,
+  buildServerCallContextForPrompt,
+  decideCall,
   hasUnbackedCallPromiseInText,
-  resolveAuthoritativeCallAction,
+  readMaxCallsPerSession,
 } from "./call-action-policy";
 import { defaultIntentClassifier } from "./intent-classifier";
 import {
@@ -236,31 +238,8 @@ export class UniversalConversationEngine {
     const baselineNode =
       params.config.nodes[prep.baselineResolution.targetNodeId]!;
     const turnNumber = params.state.studentMessages.length + 1;
+    const maxCallsPerSession = readMaxCallsPerSession();
 
-    let providerResult = await params.provider.generateResponse({
-      scenarioPackage: params.scenarioPackage,
-      runtimeConfig: params.config,
-      activeNode: baselineNode,
-      sessionState: prep.intermediateState,
-      latestStudentText: params.studentText.trim(),
-      classification: prep.classification,
-      understanding: prep.understanding,
-      dialoguePlan: prep.dialoguePlan,
-      channel: params.channel,
-      now: prep.now,
-    });
-
-    let finalResolution = providerResult.metadata.isLiveAI
-      ? this.scenarioController.reconcileAIProposedStage({
-          currentState: params.state,
-          baselineResolution: prep.baselineResolution,
-          aiProposal: providerResult.structured,
-          understanding: prep.understanding,
-          config: params.config,
-        })
-      : prep.baselineResolution;
-
-    // Evaluasi aksi panggilan otoritatif server terlebih dahulu untuk memeriksa konsistensi teks panggilan (Aturan A.5)
     const previewHadFirmSafeOrCompromised =
       params.state.scenarioFlags.includes("REFUSED_INSTRUCTION") ||
       prep.flagSet.has("REFUSED_INSTRUCTION") ||
@@ -284,17 +263,90 @@ export class UniversalConversationEngine {
         ? 1
         : 0);
 
-    let previewCallResolution = resolveAuthoritativeCallAction({
+    const lastScammerText =
+      params.state.scammerMessages[params.state.scammerMessages.length - 1]
+        ?.text;
+
+    const prePromptCallDecision = decideCall({
       previousPendingCallOffer: Boolean(params.state.pendingCallOffer),
       previousVoiceCallOfferedCount: previewOfferedCount,
       previousVoiceCallStarted: Boolean(params.state.voiceCallStarted),
+      previousCallCount: params.state.callCount,
+      previousCallSequence: params.state.callSequence,
+      activeCall: params.state.activeCall,
+      channel: params.channel,
+      maxCallsPerSession,
       hadFirmSafeOrCompromised: previewHadFirmSafeOrCompromised,
+      isTerminalNode: baselineNode.isTerminal,
+      currentStage: params.state.currentStage,
+      targetStage: prep.baselineResolution.targetStage,
+      classifiedIntent: prep.classification.intent,
+      rawStudentText: params.studentText,
+      normalizedStudentText: prep.classification.normalizedInput,
+      recentScammerText: lastScammerText,
+      transitionRequestsCallOffer: Boolean(
+        prep.baselineResolution.appliedTransition?.effects
+          ?.requestVoiceCallEscalation,
+      ),
+    });
+
+    const serverCallContext = buildServerCallContextForPrompt({
+      preDecision: prePromptCallDecision,
+      pendingCallOfferBeforeTurn: Boolean(params.state.pendingCallOffer),
+      voiceCallOfferedCount: previewOfferedCount,
+      callCount:
+        params.state.callCount ?? (params.state.voiceCallStarted ? 1 : 0),
+      maxCallsPerSession,
+      channel: params.channel,
+      lastCompletedCall: params.state.lastCompletedCall,
+    });
+
+    let providerResult = await params.provider.generateResponse({
+      scenarioPackage: params.scenarioPackage,
+      runtimeConfig: params.config,
+      activeNode: baselineNode,
+      sessionState: prep.intermediateState,
+      latestStudentText: params.studentText.trim(),
+      classification: prep.classification,
+      understanding: prep.understanding,
+      dialoguePlan: prep.dialoguePlan,
+      channel: params.channel,
+      serverCallContext,
+      now: prep.now,
+    });
+
+    let finalResolution = providerResult.metadata.isLiveAI
+      ? this.scenarioController.reconcileAIProposedStage({
+          currentState: params.state,
+          baselineResolution: prep.baselineResolution,
+          aiProposal: providerResult.structured,
+          understanding: prep.understanding,
+          config: params.config,
+        })
+      : prep.baselineResolution;
+
+    const resolvedTargetNode =
+      params.config.nodes[finalResolution.targetNodeId] ?? baselineNode;
+
+    let previewCallResolution = decideCall({
+      previousPendingCallOffer: Boolean(params.state.pendingCallOffer),
+      previousVoiceCallOfferedCount: previewOfferedCount,
+      previousVoiceCallStarted: Boolean(params.state.voiceCallStarted),
+      previousCallCount: params.state.callCount,
+      previousCallSequence: params.state.callSequence,
+      activeCall: params.state.activeCall,
+      channel: params.channel,
+      maxCallsPerSession,
+      hadFirmSafeOrCompromised: previewHadFirmSafeOrCompromised,
+      isTerminalNode: resolvedTargetNode.isTerminal,
       currentStage: params.state.currentStage,
       targetStage: finalResolution.targetStage,
       classifiedIntent: prep.classification.intent,
       rawStudentText: params.studentText,
       normalizedStudentText: prep.classification.normalizedInput,
+      recentScammerText: lastScammerText,
       aiProposedCallAction: providerResult.structured.call_action,
+      aiStudentCallStance: providerResult.structured.student_call_stance,
       transitionRequestsCallOffer: Boolean(
         finalResolution.appliedTransition?.effects?.requestVoiceCallEscalation,
       ),
@@ -303,8 +355,9 @@ export class UniversalConversationEngine {
     const extraModifiers: string[] = [];
     const extraGuardrailNotes: string[] = [];
 
-    // Aturan A.5: Teks balasan DILARANG berjanji menelepon kecuali call_action === "START_CALL" pada giliran yang sama.
-    // Jika AI menulis janji tanpa aksi: tolak dan minta ulang SEKALI, lalu pakai balasan cadangan bebas-telepon!
+    // PAGAR PENGAMAN SERVER: setelah AI menjawab, pindai frasa janji/klaim telepon ketika call_action !== "START_CALL".
+    // (1) Jika telepon diizinkan pada giliran ini -> paksa START_CALL.
+    // (2) Jika tidak diizinkan -> minta AI mengulang 1x; jika masih gagal -> balasan cadangan node bebas-janji telepon.
     if (
       providerResult.metadata.isLiveAI &&
       hasUnbackedCallPromiseInText(
@@ -313,120 +366,172 @@ export class UniversalConversationEngine {
         previewCallResolution.alreadyStartedIdempotent,
       )
     ) {
-      const firstPromiseRawText =
-        providerResult.metadata.rawAiMessageText ?? providerResult.variant.text;
-
-      const retryResult = await params.provider.generateResponse({
-        scenarioPackage: params.scenarioPackage,
-        runtimeConfig: params.config,
-        activeNode: baselineNode,
-        sessionState: prep.intermediateState,
-        latestStudentText: params.studentText.trim(),
-        classification: prep.classification,
-        understanding: prep.understanding,
-        dialoguePlan: prep.dialoguePlan,
-        channel: params.channel,
-        now: prep.now,
-        strictRetryInstruction:
-          "KOREKSI KONSISTENSI TELEPON WAJIB: Pada giliran ini aksi panggilan suara TIDAK dimulai (`call_action` BUKAN `START_CALL`). DILARANG KERAS menulis janji akan menelepon ('saya telepon sekarang', 'langsung saya telepon', 'tunggu telepon saya', atau mengajak telepon baru). Tulis balasan murni untuk melanjutkan percakapan di ruang chat WhatsApp saja dengan `call_action: \"NONE\"`.",
-      });
-
-      const retryResolution = retryResult.metadata.isLiveAI
-        ? this.scenarioController.reconcileAIProposedStage({
-            currentState: params.state,
-            baselineResolution: prep.baselineResolution,
-            aiProposal: retryResult.structured,
-            understanding: prep.understanding,
-            config: params.config,
-          })
-        : prep.baselineResolution;
-
-      const retryCallCheck = resolveAuthoritativeCallAction({
-        previousPendingCallOffer: Boolean(params.state.pendingCallOffer),
-        previousVoiceCallOfferedCount: previewOfferedCount,
-        previousVoiceCallStarted: Boolean(params.state.voiceCallStarted),
-        hadFirmSafeOrCompromised: previewHadFirmSafeOrCompromised,
-        currentStage: params.state.currentStage,
-        targetStage: retryResolution.targetStage,
-        classifiedIntent: prep.classification.intent,
-        rawStudentText: params.studentText,
-        normalizedStudentText: prep.classification.normalizedInput,
-        aiProposedCallAction: retryResult.structured.call_action,
-        transitionRequestsCallOffer: Boolean(
-          retryResolution.appliedTransition?.effects?.requestVoiceCallEscalation,
-        ),
-      });
-
-      if (
-        retryResult.metadata.isLiveAI &&
-        !hasUnbackedCallPromiseInText(
-          retryResult.variant.text,
-          retryCallCheck.callAction,
-          retryCallCheck.alreadyStartedIdempotent,
-        )
-      ) {
-        providerResult = {
-          ...retryResult,
-          metadata: {
-            ...retryResult.metadata,
-            latencyMs:
-              providerResult.metadata.latencyMs + retryResult.metadata.latencyMs,
-            rawAiMessageText: `[percobaan 1 ditolak krn janji telepon tanpa aksi]: ${firstPromiseRawText}\n[retry berhasil]: ${retryResult.metadata.rawAiMessageText ?? retryResult.variant.text}`,
-            retriedCallPromise: true,
-          },
-        };
-        finalResolution = retryResolution;
-        previewCallResolution = retryCallCheck;
-        extraModifiers.push("callPromiseConsistencyGuard:AI_RETRY_SUCCEEDED");
-        extraGuardrailNotes.push(
-          "AI menulis janji menelepon tanpa START_CALL pada percobaan ke-1; berhasil diperbaiki melalui 1x retry.",
-        );
-      } else {
-        const variation = buildSessionTimeVariation(
-          params.state.sessionId,
-          prep.now,
-        );
-        const safeNonPhoneText = buildNonPhoneFallbackText({
-          stage: finalResolution.targetStage,
-          apkIntroduced:
-            Boolean(prep.activeContextMemory.apkIntroduced) ||
-            finalResolution.targetStage === "APK_PERSUASION",
-          variation,
-          alreadyStartedIdempotent:
-            previewCallResolution.alreadyStartedIdempotent,
-        });
-        const retryRawText =
-          retryResult.metadata.rawAiMessageText ?? retryResult.variant.text;
+      if (previewCallResolution.canStartCallNow) {
         providerResult = {
           ...providerResult,
-          usedFallback: true,
           structured: {
             ...providerResult.structured,
-            message: safeNonPhoneText,
-            followUpMessage: undefined,
-            call_action: "NONE",
-          },
-          variant: {
-            ...providerResult.variant,
-            id: `non-phone-fallback-${turnNumber}`,
-            text: safeNonPhoneText,
-            followUpText: undefined,
-          },
-          metadata: {
-            ...providerResult.metadata,
-            source: "RULE_BASED_FALLBACK",
-            isLiveAI: false,
-            fallbackReason: "INVALID_AI_PAYLOAD",
-            latencyMs:
-              providerResult.metadata.latencyMs + retryResult.metadata.latencyMs,
-            rawAiMessageText: `[percobaan 1 ditolak]: ${firstPromiseRawText}\n[retry 2 ditolak]: ${retryRawText}`,
-            retriedCallPromise: true,
+            call_action: "START_CALL",
+            student_call_stance: "REQUEST",
           },
         };
-        extraModifiers.push("callPromiseConsistencyGuard:NON_PHONE_FALLBACK");
+        previewCallResolution = decideCall({
+          previousPendingCallOffer: Boolean(params.state.pendingCallOffer),
+          previousVoiceCallOfferedCount: previewOfferedCount,
+          previousVoiceCallStarted: Boolean(params.state.voiceCallStarted),
+          previousCallCount: params.state.callCount,
+          previousCallSequence: params.state.callSequence,
+          activeCall: params.state.activeCall,
+          channel: params.channel,
+          maxCallsPerSession,
+          hadFirmSafeOrCompromised: previewHadFirmSafeOrCompromised,
+          isTerminalNode: resolvedTargetNode.isTerminal,
+          currentStage: params.state.currentStage,
+          targetStage: finalResolution.targetStage,
+          classifiedIntent: prep.classification.intent,
+          rawStudentText: params.studentText,
+          normalizedStudentText: prep.classification.normalizedInput,
+          recentScammerText: lastScammerText,
+          aiProposedCallAction: "START_CALL",
+          aiStudentCallStance: "REQUEST",
+          transitionRequestsCallOffer: false,
+        });
+        extraModifiers.push("callPromiseConsistencyGuard:FORCED_START_CALL");
         extraGuardrailNotes.push(
-          "AI tetap menulis janji menelepon tanpa START_CALL setelah 1x retry; diganti dengan balasan cadangan bebas-telepon.",
+          "AI menulis janji menelepon saat telepon diizinkan; pagar pengaman server memaksa START_CALL.",
         );
+      } else {
+        const firstPromiseRawText =
+          providerResult.metadata.rawAiMessageText ?? providerResult.variant.text;
+
+        const retryResult = await params.provider.generateResponse({
+          scenarioPackage: params.scenarioPackage,
+          runtimeConfig: params.config,
+          activeNode: baselineNode,
+          sessionState: prep.intermediateState,
+          latestStudentText: params.studentText.trim(),
+          classification: prep.classification,
+          understanding: prep.understanding,
+          dialoguePlan: prep.dialoguePlan,
+          channel: params.channel,
+          serverCallContext,
+          now: prep.now,
+          strictRetryInstruction:
+            "KOREKSI KONSISTENSI TELEPON WAJIB: Pada giliran ini aksi panggilan suara TIDAK dimulai (`call_action` BUKAN `START_CALL`). DILARANG KERAS menulis janji akan menelepon, memanggil, menyambungkan suara, atau mengarang gangguan sinyal. Tulis balasan murni untuk melanjutkan percakapan di ruang chat WhatsApp saja dengan `call_action: \"NONE\"`.",
+        });
+
+        const retryResolution = retryResult.metadata.isLiveAI
+          ? this.scenarioController.reconcileAIProposedStage({
+              currentState: params.state,
+              baselineResolution: prep.baselineResolution,
+              aiProposal: retryResult.structured,
+              understanding: prep.understanding,
+              config: params.config,
+            })
+          : prep.baselineResolution;
+
+        const retryTargetNode =
+          params.config.nodes[retryResolution.targetNodeId] ?? baselineNode;
+
+        const retryCallCheck = decideCall({
+          previousPendingCallOffer: Boolean(params.state.pendingCallOffer),
+          previousVoiceCallOfferedCount: previewOfferedCount,
+          previousVoiceCallStarted: Boolean(params.state.voiceCallStarted),
+          previousCallCount: params.state.callCount,
+          previousCallSequence: params.state.callSequence,
+          activeCall: params.state.activeCall,
+          channel: params.channel,
+          maxCallsPerSession,
+          hadFirmSafeOrCompromised: previewHadFirmSafeOrCompromised,
+          isTerminalNode: retryTargetNode.isTerminal,
+          currentStage: params.state.currentStage,
+          targetStage: retryResolution.targetStage,
+          classifiedIntent: prep.classification.intent,
+          rawStudentText: params.studentText,
+          normalizedStudentText: prep.classification.normalizedInput,
+          recentScammerText: lastScammerText,
+          aiProposedCallAction: retryResult.structured.call_action,
+          aiStudentCallStance: retryResult.structured.student_call_stance,
+          transitionRequestsCallOffer: Boolean(
+            retryResolution.appliedTransition?.effects
+              ?.requestVoiceCallEscalation,
+          ),
+        });
+
+        if (
+          retryResult.metadata.isLiveAI &&
+          !hasUnbackedCallPromiseInText(
+            retryResult.variant.text,
+            retryCallCheck.callAction,
+            retryCallCheck.alreadyStartedIdempotent,
+          )
+        ) {
+          providerResult = {
+            ...retryResult,
+            metadata: {
+              ...retryResult.metadata,
+              latencyMs:
+                providerResult.metadata.latencyMs + retryResult.metadata.latencyMs,
+              rawAiMessageText: `[percobaan 1 ditolak krn janji telepon tanpa aksi]: ${firstPromiseRawText}\n[retry berhasil]: ${retryResult.metadata.rawAiMessageText ?? retryResult.variant.text}`,
+              retriedCallPromise: true,
+            },
+          };
+          finalResolution = retryResolution;
+          previewCallResolution = retryCallCheck;
+          extraModifiers.push("callPromiseConsistencyGuard:AI_RETRY_SUCCEEDED");
+          extraGuardrailNotes.push(
+            "AI menulis janji menelepon tanpa START_CALL pada percobaan ke-1; berhasil diperbaiki melalui 1x retry.",
+          );
+        } else {
+          const variation = buildSessionTimeVariation(
+            params.state.sessionId,
+            prep.now,
+          );
+          const safeNonPhoneText = buildNonPhoneFallbackText({
+            stage: finalResolution.targetStage,
+            apkIntroduced:
+              Boolean(prep.activeContextMemory.apkIntroduced) ||
+              finalResolution.targetStage === "APK_PERSUASION",
+            variation,
+            alreadyStartedIdempotent:
+              previewCallResolution.alreadyStartedIdempotent,
+            studentRequestedCallWhenDisallowed:
+              previewCallResolution.studentStance === "REQUEST" ||
+              previewCallResolution.studentStance === "ACCEPT",
+          });
+          const retryRawText =
+            retryResult.metadata.rawAiMessageText ?? retryResult.variant.text;
+          providerResult = {
+            ...providerResult,
+            usedFallback: true,
+            structured: {
+              ...providerResult.structured,
+              message: safeNonPhoneText,
+              followUpMessage: undefined,
+              call_action: "NONE",
+            },
+            variant: {
+              ...providerResult.variant,
+              id: `non-phone-fallback-${turnNumber}`,
+              text: safeNonPhoneText,
+              followUpText: undefined,
+            },
+            metadata: {
+              ...providerResult.metadata,
+              source: "RULE_BASED_FALLBACK",
+              isLiveAI: false,
+              fallbackReason: "INVALID_AI_PAYLOAD",
+              latencyMs:
+                providerResult.metadata.latencyMs + retryResult.metadata.latencyMs,
+              rawAiMessageText: `[percobaan 1 ditolak]: ${firstPromiseRawText}\n[retry 2 ditolak]: ${retryRawText}`,
+              retriedCallPromise: true,
+            },
+          };
+          extraModifiers.push("callPromiseConsistencyGuard:NON_PHONE_FALLBACK");
+          extraGuardrailNotes.push(
+            "AI tetap menulis janji menelepon tanpa START_CALL setelah 1x retry; diganti dengan balasan cadangan bebas-telepon.",
+          );
+        }
       }
     }
 
@@ -708,17 +813,27 @@ export class UniversalConversationEngine {
       ? config.nodes[appliedTransition.targetNodeId]
       : config.nodes[state.currentNodeId];
 
-    const callResolution = resolveAuthoritativeCallAction({
+    const prevScammerMsgText =
+      state.scammerMessages[state.scammerMessages.length - 1]?.text;
+
+    const callResolution = decideCall({
       previousPendingCallOffer: Boolean(state.pendingCallOffer),
       previousVoiceCallOfferedCount: previousOfferedCount,
       previousVoiceCallStarted: Boolean(state.voiceCallStarted),
+      previousCallCount: state.callCount,
+      previousCallSequence: state.callSequence,
+      activeCall: state.activeCall,
+      channel: params.channel,
       hadFirmSafeOrCompromised,
+      isTerminalNode: targetNodeCandidate?.isTerminal,
       currentStage: state.currentStage,
       targetStage: targetNodeCandidate?.stage ?? state.currentStage,
       classifiedIntent: classification.intent,
       rawStudentText: studentMessage.text,
       normalizedStudentText: classification.normalizedInput,
+      recentScammerText: prevScammerMsgText,
       aiProposedCallAction: aiProposal?.call_action,
+      aiStudentCallStance: aiProposal?.student_call_stance,
       transitionRequestsCallOffer: Boolean(
         appliedTransition?.effects?.requestVoiceCallEscalation &&
           !targetNodeCandidate?.isTerminal,
@@ -735,6 +850,15 @@ export class UniversalConversationEngine {
     const nextVoiceCallStarted = targetNodeCandidate?.isTerminal
       ? Boolean(state.voiceCallStarted)
       : callResolution.nextVoiceCallStarted;
+    const nextCallCount = targetNodeCandidate?.isTerminal
+      ? (state.callCount ?? (state.voiceCallStarted ? 1 : 0))
+      : callResolution.nextCallCount;
+    const nextCallSequence = targetNodeCandidate?.isTerminal
+      ? (state.callSequence ?? nextCallCount)
+      : callResolution.nextCallSequence;
+    const nextActiveCall = targetNodeCandidate?.isTerminal
+      ? false
+      : callResolution.nextActiveCall;
 
     const voiceCallEscalationRequested =
       resolvedCallAction === "OFFER_CALL" || resolvedCallAction === "START_CALL";
@@ -766,8 +890,10 @@ export class UniversalConversationEngine {
         });
       }
     }
-    if (resolvedCallAction === "START_CALL") {
+    if (resolvedCallAction === "OFFER_CALL" || callResolution.acceptedPendingOffer) {
       flagSet.add("VOICE_CALL_OFFERED_ONCE");
+    }
+    if (resolvedCallAction === "START_CALL") {
       flagSet.add("VOICE_CALL_STARTED");
     }
 
@@ -952,6 +1078,9 @@ export class UniversalConversationEngine {
             activeNode.stage === "APK_PERSUASION",
           variation,
           alreadyStartedIdempotent: callResolution.alreadyStartedIdempotent,
+          studentRequestedCallWhenDisallowed:
+            callResolution.studentStance === "REQUEST" ||
+            callResolution.studentStance === "ACCEPT",
         });
         extraFinalizeModifiers.push(
           "callPromiseConsistencyGuard:NON_PHONE_FALLBACK",
@@ -960,11 +1089,11 @@ export class UniversalConversationEngine {
     }
 
     const primaryScammerText = (() => {
-      if (resolvedCallAction === "START_CALL" && callResolution.acceptedPendingOffer) {
+      if (resolvedCallAction === "START_CALL") {
         const cleaned = stripEmojis(safetyCheckedText);
         if (
           providerMetadata.source === "AI_MODEL" &&
-          /\b(tele?pon|telp|hubungi|sambung)\b/i.test(cleaned)
+          /\b(tele?pon\w*|telp\w*|panggil\w*|hubungi|sambung\w*)\b/i.test(cleaned)
         ) {
           return cleaned;
         }
@@ -972,7 +1101,7 @@ export class UniversalConversationEngine {
       }
       if (voiceCallTriggeredThisTurn) {
         const cleaned = stripEmojis(safetyCheckedText);
-        return /\b(tele?pon\w*|ditele?pon\w*|menele?pon\w*|nele?pon\w*|telp\w*|voice\s*call|panggilan\s+suara)\b/i.test(
+        return /\b(tele?pon\w*|ditele?pon\w*|menele?pon\w*|nele?pon\w*|telp\w*|panggil\w*|voice\s*call|panggilan\s+suara)\b/i.test(
           cleaned,
         )
           ? cleaned
@@ -1151,6 +1280,9 @@ export class UniversalConversationEngine {
       pendingCallOffer: nextPendingCallOffer,
       voiceCallOfferedCount: nextVoiceCallOfferedCount,
       voiceCallStarted: nextVoiceCallStarted,
+      callCount: nextCallCount,
+      callSequence: nextCallSequence,
+      activeCall: nextActiveCall,
       contextMemory: nextContextMemory,
       lastDialoguePlan: dialoguePlan,
       lastTimingProfile: timingProfile,
