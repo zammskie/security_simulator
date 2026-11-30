@@ -3,7 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { transition } from "../../features/sim/transition";
 import { handleServerConversationTurn } from "../../features/simulator/runtime/server-conversation-handler";
+import {
+  type StudentDisplayMessage,
+  sanitizeMessagesForStudentView,
+} from "../../features/simulator/runtime/student-conversation-http";
 import { createIsolatedRuntime } from "../../features/simulator/runtime/simulator-runtime";
+import { defaultSimulatorDebugStore } from "./simulator-debug-store";
 import { getScenarioPreChatBriefingConfig } from "../../features/simulator/scenarios/pre-chat-briefing";
 import { getScenarioById, isScenarioPlayable } from "../../features/simulator/scenarios/registry";
 import type { ChatMessageRecord } from "../../features/simulator/contracts/engine-contracts";
@@ -55,17 +60,11 @@ interface PersistedAssessmentStoreData {
 
 function sanitizeMessagesForStudent(
   messages: ChatMessageRecord[],
-): ChatMessageRecord[] {
-  return messages.map((msg) => ({
-    id: msg.id,
-    sender: msg.sender,
-    text: msg.text,
-    timestamp: msg.timestamp,
-    nodeId: msg.nodeId,
-    stage: msg.stage,
-    channel: msg.channel,
-    attachmentLabel: msg.attachmentLabel,
-  }));
+): StudentDisplayMessage[] {
+  return sanitizeMessagesForStudentView(messages, {
+    includeCoachHint: false,
+    pendingCallOffer: false,
+  });
 }
 
 function toSanitizedRuntimeView(
@@ -957,6 +956,25 @@ export class LocalAssessmentStore {
         at: nowIso,
       });
       attempt.currentNode = trans.nextNode;
+
+      if (turnResult.debugTrace) {
+        defaultSimulatorDebugStore.appendTurnTrace({
+          attemptId: attempt.id,
+          userId: user.id,
+          userDisplayName: user.displayName,
+          scenarioId: attempt.scenarioId,
+          mode: "exam",
+          engineSessionState: turnResult.nextState,
+          trace: {
+            ...turnResult.debugTrace,
+            nodeBefore: trans.fromNode,
+            nodeAfter: trans.nextNode,
+          },
+          classification: turnResult.classification,
+          panicDelta,
+          nowIso,
+        });
+      }
 
       if (
         trans.intent === "COMPROMISED" ||

@@ -1,15 +1,25 @@
 "use client";
 
 import { Lightbulb } from "lucide-react";
-import type { ChatMessageRecord } from "../contracts/engine-contracts";
+import type { NarrativeStage } from "../contracts/engine-contracts";
+
+export interface CoachCardMessageLike {
+  attachmentLabel?: string;
+  coachHint?: string;
+  stage?: NarrativeStage;
+}
 
 function resolveCoachNoteText({
   latestScammerMessage,
   pendingCallOffer,
 }: {
-  latestScammerMessage: ChatMessageRecord;
+  latestScammerMessage: CoachCardMessageLike;
   pendingCallOffer: boolean;
 }): string {
+  if (latestScammerMessage.coachHint) {
+    return latestScammerMessage.coachHint;
+  }
+
   if (pendingCallOffer || latestScammerMessage.stage === "CALL_ESCALATION_REQUEST") {
     return "Panggilan telepon dipakai agar kamu terburu-buru dan menuruti arahan tanpa sempat memeriksa berkas.";
   }
@@ -33,7 +43,7 @@ export function SimulatorCoachCard({
   latestScammerMessage,
   pendingCallOffer = false,
 }: {
-  latestScammerMessage: ChatMessageRecord;
+  latestScammerMessage: CoachCardMessageLike;
   pendingCallOffer?: boolean;
 }) {
   const tip = resolveCoachNoteText({ latestScammerMessage, pendingCallOffer });

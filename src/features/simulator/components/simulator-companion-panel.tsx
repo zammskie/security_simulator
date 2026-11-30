@@ -2,7 +2,6 @@
 
 import {
   BookOpen,
-  Bug,
   CheckCircle2,
   ClipboardCheck,
   PauseCircle,
@@ -21,14 +20,11 @@ export interface SimulatorCompanionPanelProps {
   isSenderInspected: boolean;
   isFileInspected: boolean;
   isInactive: boolean;
-  canShowDevDebug: boolean;
-  debugMode: boolean;
   onChangeMode?: (next: SimMode) => void;
   onInspectSender: () => void;
   onRestart?: () => void;
   onFinishEarly: () => void;
   onPause?: () => void;
-  onToggleDebug?: () => void;
   compact?: boolean;
 }
 
@@ -38,21 +34,19 @@ export function SimulatorCompanionPanel({
   isSenderInspected,
   isFileInspected,
   isInactive,
-  canShowDevDebug,
-  debugMode,
   onInspectSender,
   onRestart,
   onFinishEarly,
   onPause,
-  onToggleDebug,
   compact = false,
 }: SimulatorCompanionPanelProps) {
-  const shortName = persona.displayName.split("—")[0]?.trim() || persona.displayName;
+  const shortName =
+    persona.displayName.split("—")[0]?.trim() || persona.displayName;
   const isExam = mode === "exam";
 
   return (
-    <div className={cn("flex flex-col gap-3.5", compact ? "p-3.5" : "")}>
-      {/* Info Konteks Simulator (Bukan Tombol Pemilih Mode) */}
+    <div className={cn("flex flex-col gap-3.5", compact ? "p-4" : "")}>
+      {/* Info Konteks Simulator */}
       <SurfaceCard className="space-y-2 p-4">
         <div className="flex items-center justify-between gap-2">
           <span
@@ -93,7 +87,9 @@ export function SimulatorCompanionPanel({
             <p className="truncate text-sm font-bold text-fg">
               {isExam ? "Pengirim Pesan" : shortName}
             </p>
-            <p className="num-tabular text-xs text-fg-muted">{persona.contactLabel}</p>
+            <p className="num-tabular text-xs text-fg-muted">
+              {persona.contactLabel}
+            </p>
           </div>
         </div>
 
@@ -119,8 +115,9 @@ export function SimulatorCompanionPanel({
 
         {isSenderInspected && (
           <div className="rounded-xl bg-surface-2 p-3 text-xs leading-relaxed text-fg-muted">
-            Nomor pribadi biasa (<span className="num-tabular">{persona.contactLabel}</span>),
-            bukan akun bisnis resmi ekspedisi.
+            Nomor pribadi biasa (
+            <span className="num-tabular">{persona.contactLabel}</span>), bukan
+            akun bisnis resmi ekspedisi.
           </div>
         )}
 
@@ -133,21 +130,20 @@ export function SimulatorCompanionPanel({
         )}
       </SurfaceCard>
 
-      {/* Kontrol Sesi (Pada Asesmen: hanya Akhiri Percakapan; tanpa Ulangi, Jeda, dan Debug) */}
-      <SurfaceCard className="space-y-2 p-4">
+      {/* Kontrol Sesi: Akhiri Percakapan selalu ada; Ulangi & Jeda hanya di Mode Edukasi */}
+      <SurfaceCard className="space-y-2 p-4" data-session-controls="true">
         <p className="text-xs font-bold text-fg">Kontrol Sesi</p>
         <div className="grid gap-2">
-          {!isInactive && (
-            <button
-              type="button"
-              data-finish-conversation-btn="true"
-              onClick={onFinishEarly}
-              className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-semibold text-fg transition-colors hover:border-brand hover:text-brand"
-            >
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>Akhiri Percakapan</span>
-            </button>
-          )}
+          <button
+            type="button"
+            data-finish-conversation-btn="true"
+            disabled={isInactive}
+            onClick={onFinishEarly}
+            className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-semibold text-fg transition-colors hover:border-brand hover:text-brand disabled:cursor-not-allowed disabled:opacity-55"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>Akhiri Percakapan</span>
+          </button>
 
           {!isExam && (
             <div className="grid grid-cols-2 gap-2">
@@ -161,36 +157,18 @@ export function SimulatorCompanionPanel({
                   <span>Ulangi</span>
                 </button>
               )}
-              {!isInactive && onPause ? (
+              {onPause && (
                 <button
                   type="button"
+                  disabled={isInactive}
                   onClick={onPause}
-                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-semibold text-fg-muted transition-colors hover:border-line-strong hover:text-fg"
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-semibold text-fg-muted transition-colors hover:border-line-strong hover:text-fg disabled:cursor-not-allowed disabled:opacity-55"
                 >
                   <PauseCircle className="h-3.5 w-3.5 shrink-0" />
                   <span>Jeda</span>
                 </button>
-              ) : (
-                <span />
               )}
             </div>
-          )}
-
-          {!isExam && canShowDevDebug && onToggleDebug && (
-            <button
-              type="button"
-              onClick={onToggleDebug}
-              aria-pressed={debugMode}
-              className={cn(
-                "inline-flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors",
-                debugMode
-                  ? "border-accent bg-accent-soft text-fg"
-                  : "border-line bg-canvas text-fg-muted hover:text-fg",
-              )}
-            >
-              <Bug className="h-3.5 w-3.5 shrink-0" />
-              <span>{debugMode ? "Tutup Debug (Dev)" : "Debug (Dev)"}</span>
-            </button>
           )}
         </div>
       </SurfaceCard>
@@ -199,8 +177,9 @@ export function SimulatorCompanionPanel({
       <div className="flex items-start gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-[11px] leading-relaxed text-fg-muted">
         <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
         <p>
-          Pesan dikirim ke AI & teks balasan dikirim ke penyedia layanan suara. Suara penipu
-          dihasilkan komputer (bukan rekaman manusia). Jangan ketik data pribadi asli.
+          Pesan dikirim ke AI & teks balasan dikirim ke penyedia layanan suara.
+          Suara penipu dihasilkan komputer (bukan rekaman manusia). Jangan ketik
+          data pribadi asli.
         </p>
       </div>
     </div>

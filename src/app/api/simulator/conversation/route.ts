@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { getServerAIConfigurationSummary } from "@/features/simulator/providers/ai-config";
-import { handleServerConversationTurn } from "@/features/simulator/runtime/server-conversation-handler";
+import { getActiveSessionUser } from "@/features/auth/session";
+import { handleStudentConversationHttpPost } from "@/features/simulator/runtime/student-conversation-http";
 
 export async function GET() {
   return NextResponse.json({
     ok: true,
-    aiStatus: getServerAIConfigurationSummary(),
+    available: true,
   });
 }
 
@@ -20,6 +20,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const result = await handleServerConversationTurn({ body });
+  const user = await getActiveSessionUser();
+  const result = await handleStudentConversationHttpPost({ body, user });
   return NextResponse.json(result.body, { status: result.status });
 }

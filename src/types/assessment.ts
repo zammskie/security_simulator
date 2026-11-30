@@ -1,6 +1,10 @@
 import type { SimIntentCategory, SimNodeCode } from "../features/sim/nodes";
 import type { ScenarioId } from "../features/simulator/engine/types";
-import type { ChatMessageRecord, SimulatorSessionState } from "../features/simulator/contracts/engine-contracts";
+import type {
+  ChatMessageRecord,
+  SimulatorSessionState,
+} from "../features/simulator/contracts/engine-contracts";
+import type { StudentDisplayMessage } from "../features/simulator/runtime/student-conversation-http";
 
 export type AssessmentSessionLabel = "pretest" | "posttest" | "latihan nilai";
 
@@ -138,7 +142,7 @@ export interface SanitizedStudentAssessmentRuntimeView {
   initialWallet: number;
   currentWallet: number;
   inspectedClues: ("profile" | "link" | "file")[];
-  messages: ChatMessageRecord[];
+  messages: StudentDisplayMessage[];
   pendingCallOffer: boolean;
   voiceCallStarted: boolean;
 }

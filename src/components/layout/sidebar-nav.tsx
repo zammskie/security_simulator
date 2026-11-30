@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -39,10 +39,66 @@ function isRouteActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function isFullscreenSimulatePath(pathname: string): boolean {
+export function isFullscreenSimulatePath(pathname: string): boolean {
   return (
     pathname.endsWith("/simulate") ||
     /^\/teacher\/practice\/[^/]+$/i.test(pathname)
+  );
+}
+
+/**
+ * Mengunci pembungkus halaman simulasi ke tinggi aktual layar (`100dvh` + `visualViewport`
+ * saat papan ketik HP terbuka) dengan `overflow-hidden` sehingga seluruh halaman tidak pernah
+ * ikut menggulir sebagai satu halaman panjang.
+ */
+export function SimulateAwareShellFrame({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const isSimulate = isFullscreenSimulatePath(pathname);
+  const [visualHeightPx, setVisualHeightPx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isSimulate || typeof window === "undefined") {
+      return undefined;
+    }
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+
+    const syncViewport = () => {
+      const nextH = Math.round(vv.height);
+      if (nextH > 180) {
+        setVisualHeightPx(nextH);
+      }
+    };
+
+    syncViewport();
+    vv.addEventListener("resize", syncViewport);
+    vv.addEventListener("scroll", syncViewport);
+    return () => {
+      vv.removeEventListener("resize", syncViewport);
+      vv.removeEventListener("scroll", syncViewport);
+    };
+  }, [isSimulate]);
+
+  if (!isSimulate) {
+    return (
+      <div className="min-h-dvh bg-canvas text-fg">
+        <div className="flex min-h-dvh">{children}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-simulate-viewport-locked="true"
+      style={
+        visualHeightPx
+          ? { height: `${visualHeightPx}px`, maxHeight: `${visualHeightPx}px` }
+          : undefined
+      }
+      className="h-dvh max-h-dvh overflow-hidden bg-canvas text-fg"
+    >
+      <div className="flex h-full min-h-0 overflow-hidden">{children}</div>
+    </div>
   );
 }
 
@@ -123,7 +179,7 @@ export function SimulateAwareTopBar({ children }: { children: ReactNode }) {
   return (
     <header
       className={cn(
-        "h-15 items-center justify-between border-b border-line bg-surface px-4 sm:px-6",
+        "h-15 shrink-0 items-center justify-between border-b border-line bg-surface px-4 sm:px-6",
         isSimulate ? "hidden md:flex" : "flex",
       )}
     >
@@ -140,7 +196,7 @@ export function SimulateAwareMain({ children }: { children: ReactNode }) {
       className={cn(
         "mx-auto w-full max-w-6xl flex-1",
         isSimulate
-          ? "px-0 py-0 md:px-6 md:pt-5 md:pb-8"
+          ? "flex min-h-0 flex-col overflow-hidden px-0 py-0 md:px-5 md:py-3"
           : "px-4 pt-5 pb-24 sm:px-6 md:pt-7 md:pb-12",
       )}
     >

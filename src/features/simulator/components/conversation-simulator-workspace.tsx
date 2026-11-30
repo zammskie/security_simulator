@@ -1,13 +1,7 @@
 "use client";
 
-import {
-  type FormEvent,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { AlertCircle, Send } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle } from "lucide-react";
 import {
   type ApkTrapSessionModel,
   advanceApkTrapToPermissions,
@@ -24,34 +18,39 @@ import {
 } from "../../sim/call-audio";
 import type { SimMode } from "../../sim/score";
 import { cn } from "../../../lib/cn";
-import type { TurnDebugTrace } from "../contracts/ai-conversation-contracts";
-import type { SimulatorSessionState } from "../contracts/engine-contracts";
 import type { AICallAction } from "../engine/call-action-policy";
 import type { ScenarioId } from "../engine/types";
-import { ConversationOrchestrator } from "../runtime/conversation-orchestrator";
+import type {
+  StudentConversationHttpError,
+  StudentConversationHttpSuccess,
+  StudentConversationSessionView,
+} from "../runtime/student-conversation-http";
 import {
   formatFinalWalletSummaryLine,
   getScenarioPreChatBriefingConfig,
   resolvePreChatBriefingView,
 } from "../scenarios/pre-chat-briefing";
 import { getScenarioById } from "../scenarios/registry";
+import { ChatComposerBar } from "./chat-composer-bar";
 import { PreChatBriefingSheet } from "./pre-chat-briefing-sheet";
-import {
-  buildEduAttemptReport,
-  reportEduAttempt,
-} from "./report-edu-attempt";
+import { reportEduAttempt } from "./report-edu-attempt";
 import { SimulatorCompanionPanel } from "./simulator-companion-panel";
 import { SimulatorHudBar } from "./simulator-hud-bar";
-import { SimulatorMessageFeed } from "./simulator-message-feed";
-import { SimulatorStatusTimeline } from "./simulator-status-timeline";
-import { SimulatorTurnDebugPanel } from "./simulator-turn-debug-panel";
+import {
+  type FeedMessageItem,
+  SimulatorMessageFeed,
+} from "./simulator-message-feed";
 
+/**
+ * Pemberitahuan privasi simulasi: teks balasan dikirim ke penyedia layanan suara
+ * dan suara penipu dihasilkan komputer (bukan rekaman manusia).
+ */
 function getActiveSessionStorageKey(scenarioId: ScenarioId): string {
-  return `sim-active-session:${scenarioId}`;
+  return `sim-active-session-v2:${scenarioId}`;
 }
 
-interface PersistedActiveSimulatorSnapshot {
-  session: SimulatorSessionState;
+interface PersistedActiveSimulatorSnapshotV2 {
+  sessionView: StudentConversationSessionView;
   apkTrap: ApkTrapSessionModel;
 }
 
@@ -59,98 +58,105 @@ export function ConversationSimulatorWorkspace({
   scenarioId,
   voiceConfigured = false,
   initialMode = "edu",
-  isDevEnvironment = process.env.NODE_ENV === "development",
   onNavigateBack,
 }: {
   scenarioId: ScenarioId;
   voiceConfigured?: boolean;
   initialMode?: SimMode;
-  isDevEnvironment?: boolean;
   onNavigateBack?: () => void;
 }) {
   const pkg = getScenarioById(scenarioId);
-  const orchestrator = useMemo(() => new ConversationOrchestrator(), []);
-  const runtime = orchestrator.getRuntime();
-  const canShowDevDebug =
-    Boolean(isDevEnvironment) && process.env.NODE_ENV !== "production";
-
   const preChatConfig = getScenarioPreChatBriefingConfig(pkg);
   const scenarioInitialWallet = preChatConfig.initialWalletBalance;
 
-  /**
-   * Sesi bernilai `null` sampai siswa menekan tombol "Mulai" pada Kartu Pengantar
-   * (kecuali saat memulihkan sesi yang sedang berjalan setelah refresh halaman).
-   */
-  const [session, setSession] = useState<SimulatorSessionState | null>(null);
+  const [sessionView, setSessionView] =
+    useState<StudentConversationSessionView | null>(null);
   const [apkTrap, setApkTrap] = useState(() =>
     createApkTrapSessionModel(initialMode, scenarioInitialWallet),
   );
+  const [pendingStudentMsg, setPendingStudentMsg] =
+    useState<FeedMessageItem | null>(null);
   const [highlightWalletOnce, setHighlightWalletOnce] = useState(false);
-  const [debugTurnHistory, setDebugTurnHistory] = useState<TurnDebugTrace[]>([]);
   const [lastCallAction, setLastCallAction] = useState<AICallAction>("NONE");
   const [lastVoicePacket, setLastVoicePacket] =
     useState<PreSynthesizedVoicePacket | null>(null);
   const [inputText, setInputText] = useState("");
+  const [isStarting, setIsStarting] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
   const [isVoiceCallActive, setIsVoiceCallActive] = useState(false);
   const [isVoiceCallResponding, setIsVoiceCallResponding] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  /** Mode diagnostik pengembang disembunyikan secara default dari tampilan siswa. */
-  const [debugMode, setDebugMode] = useState(false);
+  const [focusTrigger, setFocusTrigger] = useState(0);
+  const [studentSendScrollTrigger, setStudentSendScrollTrigger] = useState(0);
 
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const isSendingRef = useRef(false);
+  const lastEduReportKeyRef = useRef("");
+
+  function cancelInFlightTurn() {
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    isSendingRef.current = false;
+  }
 
   useEffect(() => {
     return () => {
-      orchestrator.cancelPendingTurn();
+      cancelInFlightTurn();
       if (highlightTimerRef.current) {
         clearTimeout(highlightTimerRef.current);
       }
     };
-  }, [orchestrator]);
+  }, []);
 
-  // Pulihkan sesi aktif saat halaman di-refresh di tengah percakapan (tanpa memunculkan kartu pengantar lagi)
+  // Pulihkan sesi aktif saat halaman di-refresh di tengah percakapan
   useEffect(() => {
     try {
       const raw = window.sessionStorage.getItem(
         getActiveSessionStorageKey(scenarioId),
       );
       if (!raw) return undefined;
-      const parsed = JSON.parse(raw) as Partial<PersistedActiveSimulatorSnapshot>;
+      const parsed = JSON.parse(raw) as Partial<PersistedActiveSimulatorSnapshotV2>;
       if (
-        parsed.session &&
-        parsed.session.scenarioId === scenarioId &&
-        parsed.session.status === "IN_PROGRESS"
+        parsed.sessionView &&
+        parsed.sessionView.scenarioId === scenarioId &&
+        parsed.sessionView.uiStatus === "IN_PROGRESS"
       ) {
-        runtime.syncSession(parsed.session);
-        const restoredSession = parsed.session;
+        const restoredView = parsed.sessionView;
         const restoredApk = parsed.apkTrap;
-        const restoreTimer = setTimeout(() => {
-          setSession((curr) => curr ?? restoredSession);
+        const t = setTimeout(() => {
+          setSessionView((curr) => curr ?? restoredView);
           if (restoredApk) {
             setApkTrap({
               ...restoredApk,
-              initialWallet:
-                restoredApk.initialWallet ?? scenarioInitialWallet,
+              initialWallet: restoredApk.initialWallet ?? scenarioInitialWallet,
             });
           }
+          setFocusTrigger((n) => n + 1);
         }, 0);
-        return () => clearTimeout(restoreTimer);
+        return () => clearTimeout(t);
       }
     } catch {
-      // Abaikan bila sessionStorage tidak tersedia
+      // Abaikan bila sessionStorage dibatasi
     }
     return undefined;
-  }, [runtime, scenarioId, scenarioInitialWallet]);
+  }, [scenarioId, scenarioInitialWallet]);
 
-  // Simpan state sesi yang sedang berjalan ke sessionStorage; bersihkan saat sesi berakhir
+  // Simpan state tampilan yang sudah disanitasi ke sessionStorage
   useEffect(() => {
-    if (!session) return;
+    if (!sessionView) return;
     const storageKey = getActiveSessionStorageKey(scenarioId);
     try {
-      if (session.status === "IN_PROGRESS") {
-        const snapshot: PersistedActiveSimulatorSnapshot = {
-          session,
+      if (sessionView.uiStatus === "IN_PROGRESS") {
+        const snapshot: PersistedActiveSimulatorSnapshotV2 = {
+          sessionView,
           apkTrap,
         };
         window.sessionStorage.setItem(storageKey, JSON.stringify(snapshot));
@@ -158,25 +164,64 @@ export function ConversationSimulatorWorkspace({
         window.sessionStorage.removeItem(storageKey);
       }
     } catch {
-      // Abaikan bila sessionStorage penuh atau dibatasi
+      // Abaikan bila sessionStorage penuh
     }
-  }, [session, apkTrap, scenarioId]);
+  }, [sessionView, apkTrap, scenarioId]);
 
-  // Catat ringkasan simulasi Mode Edukasi ke server (untuk Beranda dan Riwayat siswa)
-  const lastEduReportKeyRef = useRef("");
+  // Laporkan ringkasan Mode Edukasi untuk Beranda & Riwayat siswa
   useEffect(() => {
-    if (!session || apkTrap.mode !== "edu") return;
-    const report = buildEduAttemptReport(session);
-    if (!report) return;
-    const key = `${report.sessionId}|${report.status}|${report.turnCount}|${report.evidenceInspected}`;
+    if (!sessionView || apkTrap.mode !== "edu") return;
+    const studentTurnCount = sessionView.messages.filter(
+      (m) => m.sender === "student",
+    ).length;
+    if (studentTurnCount === 0 && sessionView.uiStatus === "IN_PROGRESS") return;
+
+    const status: "in_progress" | "completed" | "abandoned" =
+      sessionView.uiStatus === "IN_PROGRESS"
+        ? "in_progress"
+        : sessionView.uiStatus === "ABANDONED"
+          ? "abandoned"
+          : "completed";
+    const outcome: "aman" | "terjebak" | undefined =
+      status === "completed"
+        ? sessionView.endingSummary?.isCompromised
+          ? "terjebak"
+          : "aman"
+        : undefined;
+
+    const key = `${sessionView.sessionId}|${status}|${outcome ?? ""}|${studentTurnCount}|${sessionView.inspectedClues.length}`;
     if (key === lastEduReportKeyRef.current) return;
     lastEduReportKeyRef.current = key;
-    reportEduAttempt(report);
-  }, [session, apkTrap.mode]);
+    reportEduAttempt({
+      sessionId: sessionView.sessionId,
+      scenarioId: sessionView.scenarioId,
+      status,
+      turnCount: studentTurnCount,
+      evidenceInspected: Math.min(10, sessionView.inspectedClues.length),
+      outcome,
+    });
+  }, [sessionView, apkTrap.mode]);
 
-  function handleAdvanceToPermissions() {
-    setApkTrap((prev) => advanceApkTrapToPermissions(prev));
+  const combinedMessages = useMemo<FeedMessageItem[]>(() => {
+    const base: FeedMessageItem[] = sessionView
+      ? sessionView.messages.map((m) => ({
+          ...m,
+          deliveryStatus: "delivered" as const,
+        }))
+      : [];
+    if (pendingStudentMsg) {
+      return [...base, pendingStudentMsg];
+    }
+    return base;
+  }, [sessionView, pendingStudentMsg]);
+
+  if (!pkg) {
+    return null;
   }
+
+  const isBriefingOpen = sessionView === null;
+  const isInactive = !sessionView || sessionView.uiStatus !== "IN_PROGRESS";
+  const briefingView = resolvePreChatBriefingView(pkg, apkTrap.mode);
 
   function triggerInitialWalletHighlight() {
     if (highlightTimerRef.current) {
@@ -188,143 +233,241 @@ export function ConversationSimulatorWorkspace({
     }, 600);
   }
 
-  function handleConfirmStartFromBriefing() {
-    const startTimestampIso = new Date().toISOString();
-    const started = runtime.startSession({
-      scenarioId,
-      timestamp: startTimestampIso,
-    });
-    const nextApkTrap = createApkTrapSessionModel(
-      apkTrap.mode,
-      scenarioInitialWallet,
-    );
+  function applySessionViewUpdate(nextView: StudentConversationSessionView) {
+    setSessionView(nextView);
+    setApkTrap((prev) => ({
+      ...prev,
+      hud: {
+        wallet: nextView.hud.wallet,
+        integ: nextView.hud.integ,
+        panic: nextView.hud.panic,
+        pts: nextView.hud.pts,
+      },
+      inspectedClues: {
+        ...prev.inspectedClues,
+        ...(nextView.inspectedClues.includes("profile") ? { profile: 1 } : {}),
+        ...(nextView.inspectedClues.includes("file") ? { file: 1 } : {}),
+      },
+      ...(nextView.endingSummary?.isCompromised
+        ? { ended: true, compromised: true, node: "N3C" as const }
+        : {}),
+    }));
+  }
+
+  async function postUiAction(kind: string) {
+    if (!sessionView) return;
     try {
-      const snapshot: PersistedActiveSimulatorSnapshot = {
-        session: started,
-        apkTrap: nextApkTrap,
-      };
-      window.sessionStorage.setItem(
-        getActiveSessionStorageKey(scenarioId),
-        JSON.stringify(snapshot),
-      );
+      const res = await fetch("/api/simulator/conversation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "ui_action",
+          kind,
+          scenarioId,
+          sessionId: sessionView.sessionId,
+        }),
+      });
+      const data = (await res.json()) as
+        | StudentConversationHttpSuccess
+        | StudentConversationHttpError;
+      if (res.ok && data.ok) {
+        applySessionViewUpdate(data.sessionView);
+      }
     } catch {
-      // Abaikan bila sessionStorage dibatasi
+      // Abaikan gangguan ringan pada aksi UI sekunder
     }
-    setSession(started);
-    setApkTrap(nextApkTrap);
-    triggerInitialWalletHighlight();
   }
 
-  if (!pkg) {
-    return null;
+  async function handleConfirmStartFromBriefing() {
+    if (isStarting) return;
+    setIsStarting(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetch("/api/simulator/conversation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "start",
+          scenarioId,
+        }),
+      });
+      const data = (await res.json()) as
+        | StudentConversationHttpSuccess
+        | StudentConversationHttpError;
+      if (!res.ok || !data.ok) {
+        setErrorMessage(
+          !data.ok ? data.error : "Gagal membuka sesi simulasi. Silakan coba lagi.",
+        );
+        return;
+      }
+      const nextApkTrap = createApkTrapSessionModel(
+        apkTrap.mode,
+        scenarioInitialWallet,
+      );
+      setApkTrap(nextApkTrap);
+      setPendingStudentMsg(null);
+      setSessionView(data.sessionView);
+      triggerInitialWalletHighlight();
+      setFocusTrigger((n) => n + 1);
+    } catch {
+      setErrorMessage("Koneksi ke server terputus. Coba tekan Mulai kembali.");
+    } finally {
+      setIsStarting(false);
+    }
   }
-
-  const isBriefingOpen = session === null;
-  const isInactive = !session || session.status !== "IN_PROGRESS";
-  const briefingView = resolvePreChatBriefingView(pkg, apkTrap.mode);
 
   function submitStudentTurnByChannel(
     rawText: string,
     channel: "chat" | "voice_call",
+    isRetry = false,
   ) {
-    if (!session) return;
-    const trimmed = rawText.trim();
-    if (
-      !trimmed ||
-      isInactive ||
-      isTyping ||
-      isVoiceCallResponding ||
-      orchestrator.isBusy()
-    ) {
+    if (!sessionView || sessionView.uiStatus !== "IN_PROGRESS") return;
+    const trimmed = rawText.trim().slice(0, 500);
+    if (!trimmed) {
+      setFocusTrigger((n) => n + 1);
       return;
     }
 
+    // Jika sedang menunggu balasan sebelumnya: JANGAN kirim ganda dan JANGAN hapus draf ketikan baru!
+    if (isSendingRef.current || isTyping || isVoiceCallResponding) {
+      setFocusTrigger((n) => n + 1);
+      return;
+    }
+
+    isSendingRef.current = true;
+    const abortController = new AbortController();
+    abortRef.current = abortController;
+    const startedMs = Date.now();
+
     if (channel === "chat") {
-      setInputText("");
+      if (!isRetry || inputText.trim() === trimmed) {
+        setInputText("");
+      }
       getCallAudioSingleton().unlockOnUserGesture();
+      setPendingStudentMsg({
+        id: `opt-student-${startedMs}`,
+        sender: "student",
+        text: trimmed,
+        timestamp: new Date().toISOString(),
+        channel: "chat",
+        deliveryStatus: "sending",
+      });
+      setIsTyping(true);
+      setStudentSendScrollTrigger((n) => n + 1);
+      setFocusTrigger((n) => n + 1);
     } else {
       setLastVoicePacket(null);
+      setIsVoiceCallResponding(true);
     }
     setErrorMessage(null);
 
-    void orchestrator.executeServerTurnAsync({
-      sessionId: session.sessionId,
-      studentText: trimmed,
-      channel,
-      callbacks: {
-        onStudentMessageAppended: (optimisticState) => {
-          setSession(optimisticState);
-        },
-        onTypingStateChange: (typing) => {
-          if (channel === "voice_call") {
-            setIsVoiceCallResponding(typing);
-          } else {
-            setIsTyping(typing);
-          }
-        },
-        onPrimaryScammerMessageDelivered: (intermediateState) => {
-          setSession(intermediateState);
-        },
-        onTurnCompleted: (turnResult) => {
-          setSession(turnResult.nextState);
-          setLastCallAction(turnResult.resolvedCallAction ?? "NONE");
-          setLastVoicePacket(turnResult.voicePacket ?? null);
-          if (canShowDevDebug && turnResult.debugTrace) {
-            setDebugTurnHistory((prev) => [...prev, turnResult.debugTrace!]);
-          }
-          setIsTyping(false);
-          setIsVoiceCallResponding(false);
-          if (turnResult.nextState.endingStatus?.classification === "COMPROMISED") {
-            setApkTrap((prev) => ({
-              ...prev,
-              node: "N3C",
-              ended: true,
-              compromised: true,
-              hud: {
-                ...prev.hud,
-                wallet: 0,
-                integ: 20,
-                panic: Math.min(100, prev.hud.panic + 30),
-              },
-            }));
-          }
-        },
-        onError: (err, rollbackState) => {
-          setIsTyping(false);
-          setIsVoiceCallResponding(false);
-          if (rollbackState) {
-            setSession(rollbackState);
-          }
-          if (channel === "chat") {
-            setInputText((prev) => prev || trimmed);
-          }
-          setErrorMessage(err.message);
-        },
-      },
-    });
+    void (async () => {
+      try {
+        const res = await fetch("/api/simulator/conversation", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "turn",
+            scenarioId,
+            sessionId: sessionView.sessionId,
+            studentMessage: trimmed,
+            channel,
+          }),
+          signal: abortController.signal,
+        });
+
+        if (abortController.signal.aborted) return;
+
+        const data = (await res.json()) as
+          | StudentConversationHttpSuccess
+          | StudentConversationHttpError;
+
+        if (!res.ok || !data.ok) {
+          throw new Error(
+            !data.ok
+              ? data.error
+              : "Gagal mengirim pesan. Silakan coba lagi.",
+          );
+        }
+
+        // Server menerima pesan -> ubah centang 1 menjadi centang 2 seketika!
+        if (channel === "chat") {
+          setPendingStudentMsg((prev) =>
+            prev ? { ...prev, deliveryStatus: "delivered" } : null,
+          );
+        }
+
+        const primaryDelayMs =
+          channel === "voice_call" || data.callAction === "START_CALL"
+            ? 0
+            : (data.timingProfile?.primaryDelayMs ?? 950);
+        const remainingWaitMs = Math.max(
+          0,
+          primaryDelayMs - (Date.now() - startedMs),
+        );
+
+        if (remainingWaitMs > 0) {
+          await new Promise<void>((resolve) => {
+            typingTimerRef.current = setTimeout(() => {
+              typingTimerRef.current = null;
+              resolve();
+            }, remainingWaitMs);
+          });
+        }
+
+        if (abortController.signal.aborted) return;
+
+        isSendingRef.current = false;
+        abortRef.current = null;
+        setPendingStudentMsg(null);
+        setIsTyping(false);
+        setIsVoiceCallResponding(false);
+        setLastCallAction(data.callAction);
+        setLastVoicePacket(data.voicePacket ?? null);
+        applySessionViewUpdate(data.sessionView);
+        if (channel === "chat") {
+          setFocusTrigger((n) => n + 1);
+        }
+      } catch (err) {
+        if (abortController.signal.aborted) return;
+        isSendingRef.current = false;
+        abortRef.current = null;
+        setIsTyping(false);
+        setIsVoiceCallResponding(false);
+
+        if (channel === "chat") {
+          setPendingStudentMsg((prev) =>
+            prev
+              ? { ...prev, deliveryStatus: "failed" }
+              : {
+                  id: `opt-failed-${Date.now()}`,
+                  sender: "student",
+                  text: trimmed,
+                  timestamp: new Date().toISOString(),
+                  channel: "chat",
+                  deliveryStatus: "failed",
+                },
+          );
+          // Kembalikan draf jika kolom masih kosong & pertahankan fokus
+          setInputText((prev) => prev || trimmed);
+          setFocusTrigger((n) => n + 1);
+        } else {
+          setErrorMessage(
+            err instanceof Error
+              ? err.message
+              : "Gagal mengirim balasan telepon.",
+          );
+        }
+      }
+    })();
   }
 
-  function submitStudentText(rawText: string) {
-    submitStudentTurnByChannel(rawText, "chat");
-  }
-
-  function submitVoiceCallTurn(rawText: string) {
-    submitStudentTurnByChannel(rawText, "voice_call");
+  function handleRetryFailedMessage(_msgId: string, failedText: string) {
+    setPendingStudentMsg(null);
+    submitStudentTurnByChannel(failedText, "chat", true);
   }
 
   function handleInspectSenderProfile() {
-    if (!session) return;
-    if (!isInactive) {
-      const updatedSession = runtime.recordAction({
-        sessionId: session.sessionId,
-        action: {
-          type: "INSPECT_EVIDENCE",
-          evidenceId: "profile",
-          evidenceLabel: `Profil pengirim ${pkg?.scammerPersona.contactLabel ?? ""}`,
-        },
-      });
-      setSession(updatedSession);
-    }
     setApkTrap((prev) => {
       if (prev.inspectedClues.profile) return prev;
       return {
@@ -333,31 +476,16 @@ export function ConversationSimulatorWorkspace({
         hud: { ...prev.hud, pts: prev.hud.pts + 10 },
       };
     });
+    void postUiAction("inspect_profile");
   }
 
   function handleOpenApkFile(filename: string) {
-    if (!session || isInactive) return;
-    const updatedSession = runtime.recordAction({
-      sessionId: session.sessionId,
-      action: { type: "OPEN_ATTACHMENT", filename },
-    });
-    setSession(updatedSession);
+    if (isInactive) return;
     setApkTrap((prev) => openApkTrapModal(prev, filename));
+    void postUiAction("open_apk");
   }
 
-  function handleInspectApkFile(filename: string) {
-    if (!session) return;
-    if (!isInactive) {
-      const updatedSession = runtime.recordAction({
-        sessionId: session.sessionId,
-        action: {
-          type: "INSPECT_EVIDENCE",
-          evidenceId: "file",
-          evidenceLabel: `Properti berkas ${filename}`,
-        },
-      });
-      setSession(updatedSession);
-    }
+  function handleInspectApkFile() {
     setApkTrap((prev) => {
       if (prev.inspectedClues.file) return prev;
       return {
@@ -366,90 +494,51 @@ export function ConversationSimulatorWorkspace({
         hud: { ...prev.hud, pts: prev.hud.pts + 10 },
       };
     });
+    void postUiAction("inspect_file");
   }
 
   function handleCancelApkModal() {
     const cancelledStage = apkTrap.modalStage;
     setApkTrap((prev) => cancelApkTrapBeforeDisclosure(prev));
-    if (session && !isInactive) {
-      const updatedSession = runtime.recordAction({
-        sessionId: session.sessionId,
-        action: {
-          type: "RECORD_SIMULATED_ACTION",
-          actionType:
-            cancelledStage === "STAGE_1_LOADING_LURE"
-              ? "CANCEL_APK_AT_STAGE_1"
-              : "CANCEL_APK_AT_STAGE_2",
-          actionLabel:
-            cancelledStage === "STAGE_1_LOADING_LURE"
-              ? "Membatalkan pembukaan Foto-Paket.apk pada Tahap 1 (layar muat)"
-              : "Membatalkan pemasangan Foto-Paket.apk pada Tahap 2 (permintaan izin)",
-        },
-      });
-      setSession(updatedSession);
-    }
+    void postUiAction(
+      cancelledStage === "STAGE_1_LOADING_LURE"
+        ? "cancel_apk_stage_1"
+        : "cancel_apk_stage_2",
+    );
+    setFocusTrigger((n) => n + 1);
   }
 
   function handleConfirmApkInstall() {
-    orchestrator.cancelPendingTurn();
+    cancelInFlightTurn();
     setIsTyping(false);
+    setPendingStudentMsg(null);
     setApkTrap((prev) => completeApkTrapInstallation(prev));
-    if (session && !isInactive) {
-      const turnRes = runtime.sendMessage({
-        sessionId: session.sessionId,
-        studentText: "oke aku buka filenya",
-      });
-      setSession(turnRes.nextState);
-      if (canShowDevDebug && turnRes.debugTrace) {
-        setDebugTurnHistory((prev) => [...prev, turnRes.debugTrace!]);
-      }
-    }
+    void postUiAction("install_apk");
   }
 
   function handleRejectIncomingCall() {
-    if (!session || isInactive) return;
+    if (isInactive) return;
     setLastCallAction("NONE");
-    const updatedSession = runtime.recordAction({
-      sessionId: session.sessionId,
-      action: {
-        type: "RECORD_SIMULATED_ACTION",
-        actionType: "REJECT_VOICE_CALL_SAFE",
-        actionLabel:
-          "Menolak panggilan telepon dari pengirim mencurigakan (Respons Aman)",
-      },
-    });
-    setSession(updatedSession);
-    setApkTrap((prev) => ({
-      ...prev,
-      hud: {
-        ...prev.hud,
-        panic: Math.max(0, prev.hud.panic - 10),
-        pts: prev.hud.pts + 5,
-      },
-    }));
+    void postUiAction("reject_call");
+    setFocusTrigger((n) => n + 1);
   }
 
-  function handleSendMessage(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    submitStudentText(inputText);
-  }
-
-  /**
-   * Tombol "Ulangi" membersihkan sesi aktif dan memunculkan kembali Kartu Pengantar
-   * (percobaan baru baru dibuat ketika siswa menekan "Mulai").
-   */
   function handleRestartSession() {
-    orchestrator.cancelPendingTurn();
-    if (session && session.status === "IN_PROGRESS" && apkTrap.mode === "edu") {
+    cancelInFlightTurn();
+    if (
+      sessionView &&
+      sessionView.uiStatus === "IN_PROGRESS" &&
+      apkTrap.mode === "edu"
+    ) {
+      const studentTurnCount = sessionView.messages.filter(
+        (m) => m.sender === "student",
+      ).length;
       reportEduAttempt({
-        sessionId: session.sessionId,
-        scenarioId: session.scenarioId,
+        sessionId: sessionView.sessionId,
+        scenarioId: sessionView.scenarioId,
         status: "abandoned",
-        turnCount: session.studentMessages.length,
-        evidenceInspected: Math.min(
-          10,
-          new Set(session.evidenceInspectionHistory).size,
-        ),
+        turnCount: studentTurnCount,
+        evidenceInspected: Math.min(10, sessionView.inspectedClues.length),
       });
     }
     try {
@@ -457,12 +546,12 @@ export function ConversationSimulatorWorkspace({
     } catch {
       // Abaikan
     }
-    setSession(null);
+    setSessionView(null);
+    setPendingStudentMsg(null);
     setApkTrap((prev) =>
       createApkTrapSessionModel(prev.mode, scenarioInitialWallet),
     );
     setHighlightWalletOnce(false);
-    setDebugTurnHistory([]);
     setLastCallAction("NONE");
     setLastVoicePacket(null);
     setInputText("");
@@ -473,95 +562,93 @@ export function ConversationSimulatorWorkspace({
   }
 
   function handlePauseOrExitSession() {
-    if (!session || isInactive) return;
-    orchestrator.cancelPendingTurn();
+    if (!sessionView || isInactive) return;
+    cancelInFlightTurn();
     setIsTyping(false);
-    const abandoned = runtime.recordAction({
-      sessionId: session.sessionId,
-      action: { type: "ABANDON_SESSION" },
-    });
-    setSession(abandoned);
+    setPendingStudentMsg(null);
+    void postUiAction("pause_session");
   }
 
   function handleFinishEarly() {
-    if (!session || isInactive) return;
-    orchestrator.cancelPendingTurn();
+    if (!sessionView || isInactive) return;
+    cancelInFlightTurn();
     setIsTyping(false);
-    const finished = runtime.finishSession({
-      sessionId: session.sessionId,
-      classification: "SAFE",
-      summary:
-        "Kamu mengakhiri percakapan dan memilih tidak menindaklanjuti permintaan pengirim.",
-    });
-    setSession(finished);
+    setPendingStudentMsg(null);
+    void postUiAction("finish_early");
   }
 
-  const cancelledCount = apkTrap.decisions.filter(
-    (d) => d.action === "CANCELLED_STAGE_1" || d.action === "CANCELLED_STAGE_2",
-  ).length;
+  const cancelledCount =
+    sessionView?.apkCancelledCount ??
+    apkTrap.decisions.filter(
+      (d) =>
+        d.action === "CANCELLED_STAGE_1" || d.action === "CANCELLED_STAGE_2",
+    ).length;
 
   const companionProps = {
     mode: apkTrap.mode,
     persona: pkg.scammerPersona,
-    isSenderInspected: Boolean(apkTrap.inspectedClues.profile),
-    isFileInspected: Boolean(apkTrap.inspectedClues.file),
+    isSenderInspected: Boolean(
+      apkTrap.inspectedClues.profile ||
+        sessionView?.inspectedClues.includes("profile"),
+    ),
+    isFileInspected: Boolean(
+      apkTrap.inspectedClues.file ||
+        sessionView?.inspectedClues.includes("file"),
+    ),
     isInactive,
-    canShowDevDebug,
-    debugMode,
-    onChangeMode: (nextMode: SimMode) =>
-      setApkTrap((prev) => ({ ...prev, mode: nextMode })),
     onInspectSender: handleInspectSenderProfile,
     onRestart: handleRestartSession,
     onFinishEarly: handleFinishEarly,
     onPause: handlePauseOrExitSession,
-    onToggleDebug: () => setDebugMode((prev) => !prev),
   };
 
   return (
     <section
       aria-label={`Ruang Simulasi ${pkg.scenarioId}`}
-      className="space-y-4"
+      className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden"
     >
       {/* Kartu Pengantar muncul sebelum pesan pertama Andi dikirim */}
       {isBriefingOpen && (
         <PreChatBriefingSheet
           view={briefingView}
           backHref="/student/scenarios"
-          onStart={handleConfirmStartFromBriefing}
+          onStart={() => void handleConfirmStartFromBriefing()}
           onBack={onNavigateBack}
         />
       )}
 
-      {/* Tata Letak Dua Area di Website & Satu Kolom 100dvh di HP */}
-      <div className="mx-auto flex w-full max-w-[1030px] items-start justify-center gap-5">
-        <div className="flex h-dvh w-full max-w-[680px] flex-1 flex-col overflow-hidden bg-surface md:h-[calc(100dvh-6.5rem)] md:min-h-[610px] md:max-h-[790px] md:rounded-[28px] md:border md:border-line md:shadow-xs">
+      {/* Tata Letak Terkunci Setinggi Layar: Kolom Chat + Panel Kanan Mandiri di Laptop */}
+      <div className="mx-auto flex h-full min-h-0 w-full max-w-[1040px] flex-1 items-stretch justify-center gap-4 overflow-hidden">
+        <div
+          data-chat-card="true"
+          className="flex h-full min-h-0 w-full max-w-[680px] flex-1 flex-col overflow-hidden bg-surface md:rounded-[26px] md:border md:border-line md:shadow-xs"
+        >
           <SimulatorMessageFeed
             scenarioId={scenarioId}
             mode={apkTrap.mode}
             persona={pkg.scammerPersona}
-            messages={session ? session.allMessages : []}
+            messages={combinedMessages}
             isTyping={isTyping}
-            voiceCallEscalationRequested={
-              session ? session.voiceCallEscalationRequested : false
-            }
+            voiceCallEscalationRequested={Boolean(
+              sessionView?.voiceCallEscalationRequested,
+            )}
             lastCallAction={lastCallAction}
-            pendingCallOffer={Boolean(session?.pendingCallOffer)}
-            voiceCallStarted={Boolean(session?.voiceCallStarted)}
-            debugMode={debugMode}
+            pendingCallOffer={Boolean(sessionView?.pendingCallOffer)}
+            voiceCallStarted={Boolean(sessionView?.voiceCallStarted)}
             isSessionActive={!isInactive}
-            sessionId={session?.sessionId ?? `pending-${scenarioId.toLowerCase()}`}
+            sessionId={
+              sessionView?.sessionId ?? `pending-${scenarioId.toLowerCase()}`
+            }
             voiceConfigured={voiceConfigured}
             lastVoicePacket={lastVoicePacket}
-            lastDetectedIntent={
-              session?.detectedIntents[session.detectedIntents.length - 1]?.intent
-            }
             apkCancelledCount={cancelledCount}
+            studentSendScrollTrigger={studentSendScrollTrigger}
             isVoiceCallResponding={isVoiceCallResponding}
             hudSlot={
               !isBriefingOpen ? (
                 <SimulatorHudBar
                   mode={apkTrap.mode}
-                  hud={apkTrap.hud}
+                  hud={sessionView?.hud ?? apkTrap.hud}
                   decisions={apkTrap.decisions}
                   isEnded={isInactive}
                   highlightWallet={highlightWalletOnce}
@@ -576,30 +663,37 @@ export function ConversationSimulatorWorkspace({
             onInspectAttachmentFile={handleInspectApkFile}
             onRejectCall={handleRejectIncomingCall}
             onCallActiveChange={setIsVoiceCallActive}
-            onSubmitCallReply={(text) => submitVoiceCallTurn(text)}
-            onCallTimeout={() =>
-              submitVoiceCallTurn("Halo? Saya masih bingung maksudnya pak.")
+            onCallClosedFocusComposer={() => setFocusTrigger((n) => n + 1)}
+            onSubmitCallReply={(text) =>
+              submitStudentTurnByChannel(text, "voice_call")
             }
+            onCallTimeout={() =>
+              submitStudentTurnByChannel(
+                "Halo? Saya masih bingung maksudnya pak.",
+                "voice_call",
+              )
+            }
+            onRetryFailedMessage={handleRetryFailedMessage}
           />
 
           {errorMessage && (
             <div
               role="alert"
-              className="flex items-center gap-2 border-t border-danger-fg/30 bg-danger-soft px-4 py-2 text-xs text-danger-fg"
+              className="flex shrink-0 items-center gap-2 border-t border-danger-fg/30 bg-danger-soft px-4 py-2 text-xs text-danger-fg"
             >
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>{errorMessage}</span>
             </div>
           )}
 
-          {session?.endingStatus && (
+          {sessionView?.endingSummary && (
             <div
               data-session-ending-summary="true"
               className={cn(
-                "border-t px-4 py-3 text-xs",
+                "shrink-0 border-t px-4 py-2.5 text-xs",
                 apkTrap.mode === "exam"
                   ? "border-line bg-surface-2 text-fg"
-                  : session.endingStatus.classification === "COMPROMISED"
+                  : sessionView.endingSummary.isCompromised
                     ? "border-danger-fg/30 bg-danger-soft text-fg"
                     : "border-safe/30 bg-safe-soft text-fg",
               )}
@@ -620,102 +714,66 @@ export function ConversationSimulatorWorkspace({
                   </button>
                 )}
               </div>
-              <p className="mt-1 leading-relaxed text-fg-muted">
+              <p className="mt-0.5 leading-relaxed text-fg-muted">
                 {apkTrap.mode === "exam"
                   ? "Jawaban dan keputusanmu sudah dicatat untuk penilaian akhir."
-                  : session.endingStatus.summary}
+                  : sessionView.endingSummary.summary}
               </p>
               <p
                 data-wallet-final-summary="true"
-                className="num-tabular mt-1.5 font-semibold text-fg"
+                className="num-tabular mt-1 font-semibold text-fg"
               >
                 {formatFinalWalletSummaryLine(
                   apkTrap.initialWallet,
-                  apkTrap.hud.wallet,
+                  sessionView.hud.wallet,
                 )}
               </p>
             </div>
           )}
 
-          {/* Kotak Input Menempel di Bawah */}
-          <form
-            onSubmit={handleSendMessage}
-            className="border-t border-line bg-surface px-3 pt-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom,0px))] sm:px-4"
-          >
-            <div className="flex items-center gap-2.5">
-              <label htmlFor="simulator-free-text-input" className="sr-only">
-                Ketik balasanmu
-              </label>
-              <input
-                id="simulator-free-text-input"
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                disabled={isBriefingOpen || isInactive || isTyping || isVoiceCallActive}
-                placeholder={
-                  isBriefingOpen
-                    ? "Tekan Mulai pada pengantar untuk membuka percakapan..."
-                    : isInactive
-                      ? "Percakapan selesai. Ketuk Ulangi untuk mencoba lagi."
-                      : isVoiceCallActive
-                        ? "Sedang di dalam panggilan telepon..."
-                        : "Ketik balasanmu"
-                }
-                className="min-h-11 min-w-0 flex-1 rounded-full border border-transparent bg-surface-2 px-4 py-2.5 text-sm text-fg placeholder:text-fg-subtle transition-colors focus:border-brand focus:bg-surface focus:outline-none disabled:opacity-60"
-              />
-              <button
-                type="submit"
-                aria-label="Kirim pesan"
-                disabled={
-                  isBriefingOpen ||
-                  isInactive ||
-                  isTyping ||
-                  isVoiceCallActive ||
-                  inputText.trim().length === 0
-                }
-                className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-brand text-brand-ink shadow-2xs transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <Send className="h-4 w-4" />
-              </button>
-            </div>
-
-            <p className="sr-only">
-              Privasi: pesan dikirim ke AI & teks balasan dikirim ke penyedia layanan suara;
-              suara dihasilkan komputer (bukan rekaman manusia).
-            </p>
-          </form>
+          {/* Kolom Ketik Menempel di Bawah dengan Fokus Terkunci */}
+          <ChatComposerBar
+            id="simulator-free-text-input"
+            value={inputText}
+            onChange={setInputText}
+            onRequestSend={() => submitStudentTurnByChannel(inputText, "chat")}
+            disabled={isBriefingOpen || isInactive || isVoiceCallActive}
+            isWaitingReply={isTyping}
+            focusTrigger={focusTrigger}
+            placeholder={
+              isBriefingOpen
+                ? "Tekan Mulai untuk membuka percakapan"
+                : isInactive
+                  ? "Percakapan selesai. Ketuk Ulangi untuk mencoba lagi."
+                  : isVoiceCallActive
+                    ? "Sedang di dalam panggilan telepon"
+                    : "Ketik balasanmu"
+            }
+          />
         </div>
 
-        {/* Panel Samping Website (>= lg) */}
-        <aside className="hidden w-[315px] shrink-0 lg:block">
+        {/* Panel Samping di Laptop (>= lg) dengan Guliran Mandiri */}
+        <aside className="hidden h-full min-h-0 w-[320px] shrink-0 overflow-y-auto pr-0.5 lg:block">
           <SimulatorCompanionPanel {...companionProps} />
         </aside>
       </div>
 
-      {canShowDevDebug && session && (
-        <div className="mx-auto max-w-[1030px] space-y-4 px-3 md:px-0">
-          {debugMode && <SimulatorStatusTimeline session={session} />}
-          {scenarioId === "SC-01" && (
-            <SimulatorTurnDebugPanel
-              turns={debugTurnHistory}
-              isDevEnvironment={canShowDevDebug}
-            />
-          )}
-        </div>
-      )}
-
+      {/* Modal Simulasi Tiga Tahap Berkas Foto-Paket.apk */}
       <ApkTrapModal
         stage={apkTrap.modalStage}
         mode={apkTrap.mode}
         filename={apkTrap.activeFilename}
         initialWallet={apkTrap.initialWallet}
-        finalWallet={apkTrap.hud.wallet}
-        onAdvanceToPermissions={handleAdvanceToPermissions}
-        onConfirmInstall={handleConfirmApkInstall}
-        onCancel={handleCancelApkModal}
-        onFinishDisclosure={() =>
-          setApkTrap((prev) => closeApkDisclosureModal(prev))
+        finalWallet={sessionView?.hud.wallet ?? apkTrap.hud.wallet}
+        onAdvanceToPermissions={() =>
+          setApkTrap((prev) => advanceApkTrapToPermissions(prev))
         }
+        onCancel={handleCancelApkModal}
+        onConfirmInstall={handleConfirmApkInstall}
+        onFinishDisclosure={() => {
+          setApkTrap((prev) => closeApkDisclosureModal(prev));
+          setFocusTrigger((n) => n + 1);
+        }}
       />
     </section>
   );

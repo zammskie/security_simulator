@@ -129,7 +129,6 @@ export default async function StudentScenarioSimulatePage({
       scenarioId={pkg.scenarioId}
       voiceConfigured={voiceConfigured}
       initialMode="edu"
-      isDevEnvironment={process.env.NODE_ENV === "development"}
     />
   );
 }

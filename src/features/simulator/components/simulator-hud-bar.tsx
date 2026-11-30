@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Activity, Lock, Search, Shield, Wallet } from "lucide-react";
-import type { ApkReportDecision, SimHudSnapshot } from "../../sim/apk-trap";
+import type { ApkReportDecision } from "../../sim/apk-trap";
 import type { SimMode } from "../../sim/score";
 import { formatRupiahAmount } from "../scenarios/pre-chat-briefing";
 import { cn } from "../../../lib/cn";
@@ -15,7 +15,7 @@ export function SimulatorHudBar({
   highlightWallet = false,
 }: {
   mode: SimMode;
-  hud: SimHudSnapshot;
+  hud: { wallet: number; integ: number; panic?: number; pts?: number };
   decisions: ApkReportDecision[];
   isEnded: boolean;
   highlightWallet?: boolean;
@@ -88,6 +88,9 @@ export function SimulatorHudBar({
     );
   }
 
+  const panicVal = hud.panic ?? 0;
+  const ptsVal = hud.pts ?? 0;
+
   return (
     <div className="border-b border-line bg-surface">
       <button
@@ -152,10 +155,10 @@ export function SimulatorHudBar({
             <strong
               className={cn(
                 "num-tabular block text-[12px] font-bold leading-tight transition-colors duration-300 sm:text-[13px]",
-                hud.panic >= 30 ? "text-danger-fg" : "text-fg",
+                panicVal >= 30 ? "text-danger-fg" : "text-fg",
               )}
             >
-              {hud.panic}%
+              {panicVal}%
             </strong>
             <span className="block text-[11px] leading-tight text-fg-muted">
               Panik
@@ -167,7 +170,7 @@ export function SimulatorHudBar({
           <Search className="h-4 w-4 shrink-0 text-warn-fg" />
           <div>
             <strong className="num-tabular block text-[12px] font-bold leading-tight text-fg transition-colors duration-300 sm:text-[13px]">
-              {hud.pts}
+              {ptsVal}
             </strong>
             <span className="block text-[11px] leading-tight text-fg-muted">
               Poin

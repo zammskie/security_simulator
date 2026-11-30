@@ -360,7 +360,7 @@ describe("SC-01 CONVERSATION REALISM & ADAPTIVE RESPONSE SUITE (TESTS 01–14)",
     assert.notEqual(t1.scammerMessage.text, t2.scammerMessage.text);
   });
 
-  it("TEST 14: Student interface hides internal debug logs and technical intent labels by default", () => {
+  it("TEST 14: Student interface hides internal debug logs and technical intent labels unconditionally", () => {
     const workspaceFile = path.join(
       process.cwd(),
       "src/features/simulator/components/conversation-simulator-workspace.tsx",
@@ -373,13 +373,12 @@ describe("SC-01 CONVERSATION REALISM & ADAPTIVE RESPONSE SUITE (TESTS 01–14)",
     const workspaceSource = fs.readFileSync(workspaceFile, "utf8");
     const feedSource = fs.readFileSync(feedFile, "utf8");
 
-    // Debug mode is false by default
-    assert.ok(workspaceSource.includes("useState(false)"));
-    // StatusTimeline is only rendered when debugMode is truthy
-    assert.ok(workspaceSource.includes("{debugMode && <SimulatorStatusTimeline"));
-    // Message feed only renders technical stage/intent badges when debugMode is true
-    assert.ok(feedSource.includes("debugMode = false"));
-    assert.ok(feedSource.includes("{debugMode && ("));
+    assert.equal(workspaceSource.includes("SimulatorTurnDebugPanel"), false);
+    assert.equal(workspaceSource.includes("SimulatorStatusTimeline"), false);
+    assert.equal(workspaceSource.includes("debugMode"), false);
+    assert.equal(feedSource.includes("INTENT_CATEGORY_LABEL"), false);
+    assert.equal(feedSource.includes("NARRATIVE_STAGE_LABEL"), false);
+    assert.equal(feedSource.includes("debugMode"), false);
   });
 
   it("EXTRA: validates graph integrity and explicit simulated actions vs chat claims", () => {
@@ -4869,3 +4868,316 @@ describe("STUDENT BERANDA REDESIGN & SIMULASI NAMING SUITE (TES a–e)", () => {
     assert.equal(overview[0]?.status, "closed");
   });
 });
+
+describe("STUDENT DEBUG LOCKDOWN, TEACHER DEBUG 403 & WHATSAPP CHAT INVARIANTS (TES a–f)", () => {
+  it("TES a & A3/A4: Student UI & HTTP response never expose debug/engine internals even in development, and Session Controls follow Edu vs Exam rules", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { SimulatorCompanionPanel } = await import(
+      "../components/simulator-companion-panel"
+    );
+    const { SimulatorMessageFeed } = await import(
+      "../components/simulator-message-feed"
+    );
+    const { handleStudentConversationHttpPost } = await import(
+      "../runtime/student-conversation-http"
+    );
+    const { LocalSimulatorDebugStore } = await import(
+      "../../../lib/services/simulator-debug-store"
+    );
+    const { LocalAssessmentStore } = await import(
+      "../../../lib/services/assessment-store"
+    );
+    const { getScenarioById } = await import("../scenarios/registry");
+
+    const pkg = getScenarioById("SC-01")!;
+    const prevEnv = process.env.NODE_ENV;
+    const mutableEnv = process.env as Record<string, string | undefined>;
+
+    try {
+      mutableEnv.NODE_ENV = "development";
+
+      const eduControlsHtml = renderToStaticMarkup(
+        React.createElement(SimulatorCompanionPanel, {
+          mode: "edu",
+          persona: pkg.scammerPersona,
+          isSenderInspected: false,
+          isFileInspected: false,
+          isInactive: false,
+          onInspectSender: () => {},
+          onRestart: () => {},
+          onFinishEarly: () => {},
+          onPause: () => {},
+        }),
+      );
+      assert.equal(/debug|dev\b/i.test(eduControlsHtml), false);
+      assert.equal(eduControlsHtml.includes("Akhiri Percakapan"), true);
+      assert.equal(eduControlsHtml.includes("Ulangi"), true);
+      assert.equal(eduControlsHtml.includes("Jeda"), true);
+
+      const examControlsHtml = renderToStaticMarkup(
+        React.createElement(SimulatorCompanionPanel, {
+          mode: "exam",
+          persona: pkg.scammerPersona,
+          isSenderInspected: false,
+          isFileInspected: false,
+          isInactive: false,
+          onInspectSender: () => {},
+          onRestart: () => {},
+          onFinishEarly: () => {},
+          onPause: () => {},
+        }),
+      );
+      assert.equal(/debug|dev\b/i.test(examControlsHtml), false);
+      assert.equal(examControlsHtml.includes("Akhiri Percakapan"), true);
+      assert.equal(examControlsHtml.includes("Ulangi"), false);
+      assert.equal(examControlsHtml.includes("Jeda"), false);
+
+      // Uji respons HTTP simulasi siswa di mode development
+      const debugStore = new LocalSimulatorDebugStore({ persistPath: null });
+      const studentUser = {
+        id: "s-01",
+        role: "student" as const,
+        displayName: "Alya Putri Ramadhani",
+        shortName: "Alya",
+        subtitle: "Kelas X BC 1",
+        classId: "x-bc-1",
+        className: "X BC 1",
+      };
+
+      const startOut = await handleStudentConversationHttpPost({
+        body: { action: "start", scenarioId: "SC-01" },
+        user: studentUser,
+        debugStore,
+      });
+      assert.equal(startOut.status, 200);
+      assert.equal(startOut.body.ok, true);
+      if (!startOut.body.ok) return;
+
+      const turnOut = await handleStudentConversationHttpPost({
+        body: {
+          action: "turn",
+          scenarioId: "SC-01",
+          sessionId: startOut.body.sessionView.sessionId,
+          studentMessage: "Dari ekspedisi mana dan nomor resinya berapa?",
+          channel: "chat",
+        },
+        user: studentUser,
+        debugStore,
+      });
+      assert.equal(turnOut.status, 200);
+      assert.equal(turnOut.body.ok, true);
+
+      const serializedStudentPayload = JSON.stringify(turnOut.body);
+      const forbiddenKeys = [
+        "debugTrace",
+        "classification",
+        "classifiedIntent",
+        "detectedIntent",
+        "ASK_DETAILS",
+        "ASK_IDENTITY",
+        "REQUEST_VERIFICATION",
+        "nodeBefore",
+        "nodeAfter",
+        "nodeId",
+        "currentNodeId",
+        "appliedTransition",
+        "appliedModifiers",
+        "rawAiText",
+        "rawAiMessageText",
+        "preValidationText",
+        "latencyMs",
+        "modelName",
+        "providerMetadata",
+        "aiProposal",
+        "panicDelta",
+        "panic_delta",
+        "classificationReason",
+        "matchedKeywords",
+      ];
+      for (const forbidden of forbiddenKeys) {
+        assert.equal(
+          serializedStudentPayload.includes(forbidden),
+          false,
+          `Student API payload MUST NOT contain '${forbidden}' even in development`,
+        );
+      }
+
+      // Di Tugas dari guru: Panik & Poin Detektif tidak dikirim sama sekali
+      const assessStore = new LocalAssessmentStore({
+        persistPath: null,
+        seedDemoOpenSession: false,
+      });
+      const teacherUser = {
+        id: "t-01",
+        role: "admin" as const,
+        displayName: "Bu Rina",
+        shortName: "Bu Rina",
+        subtitle: "Guru",
+        classId: "x-bc-1",
+        className: "X BC 1",
+      };
+      const ses = assessStore.createSessionByTeacher(teacherUser, {
+        scenarioId: "SC-01",
+        title: "Uji Sanitasi Asesmen",
+        opensAt: new Date(Date.now() - 60_000).toISOString(),
+        closesAt: new Date(Date.now() + 3600_000).toISOString(),
+      });
+      const examRuntimeView = assessStore.startStudentAssessmentAttempt(
+        studentUser,
+        { sessionId: ses.id },
+      );
+      const serializedExamView = JSON.stringify(examRuntimeView);
+      assert.equal(serializedExamView.includes('"panic"'), false);
+      assert.equal(serializedExamView.includes('"pts"'), false);
+      assert.equal(serializedExamView.includes('"nodeId"'), false);
+      assert.equal(serializedExamView.includes('"stage"'), false);
+
+      // Verifikasi daftar pesan mendukung status 1 centang, 2 centang, dan Gagal terkirim + tanpa scrollIntoView
+      const feedSource = fs.readFileSync(
+        path.resolve(
+          process.cwd(),
+          "src/features/simulator/components/simulator-message-feed.tsx",
+        ),
+        "utf8",
+      );
+      assert.equal(
+        feedSource.includes("scrollIntoView"),
+        false,
+        "SimulatorMessageFeed MUST NOT call scrollIntoView (which shifts the outer page)",
+      );
+      assert.equal(feedSource.includes("window.scrollTo"), false);
+
+      const feedStatusesHtml = renderToStaticMarkup(
+        React.createElement(SimulatorMessageFeed, {
+          scenarioId: "SC-01",
+          mode: "edu",
+          persona: pkg.scammerPersona,
+          isTyping: true,
+          voiceCallEscalationRequested: false,
+          onRetryFailedMessage: () => {},
+          messages: [
+            {
+              id: "s-sending",
+              sender: "student",
+              text: "Pesan sedang dikirim",
+              timestamp: "2026-11-30T10:00:00.000Z",
+              deliveryStatus: "sending",
+            },
+            {
+              id: "s-delivered",
+              sender: "student",
+              text: "Pesan sudah diterima server",
+              timestamp: "2026-11-30T10:00:05.000Z",
+              deliveryStatus: "delivered",
+            },
+            {
+              id: "s-failed",
+              sender: "student",
+              text: "Pesan terkendala jaringan",
+              timestamp: "2026-11-30T10:00:10.000Z",
+              deliveryStatus: "failed",
+            },
+          ],
+        }),
+      );
+      assert.equal(feedStatusesHtml.includes('data-check-count="1"'), true);
+      assert.equal(feedStatusesHtml.includes('data-check-count="2"'), true);
+      assert.equal(feedStatusesHtml.includes("Gagal terkirim."), true);
+      assert.equal(feedStatusesHtml.includes("Coba lagi"), true);
+      assert.equal(feedStatusesHtml.includes("Andi sedang mengetik"), true);
+    } finally {
+      mutableEnv.NODE_ENV = prevEnv;
+    }
+  });
+
+  it("TES b: Teacher debug store enforces both role === 'admin' AND SIMULATOR_DEBUG=true (403 for students or disabled flag)", async () => {
+    const {
+      LocalSimulatorDebugStore,
+      SimulatorDebugHttpError,
+    } = await import("../../../lib/services/simulator-debug-store");
+    const { handleStudentConversationHttpPost } = await import(
+      "../runtime/student-conversation-http"
+    );
+
+    const debugStore = new LocalSimulatorDebugStore({ persistPath: null });
+    const studentUser = {
+      id: "s-01",
+      role: "student" as const,
+      displayName: "Alya Putri Ramadhani",
+      shortName: "Alya",
+      subtitle: "Kelas X BC 1",
+      classId: "x-bc-1",
+      className: "X BC 1",
+    };
+    const teacherUser = {
+      id: "t-01",
+      role: "admin" as const,
+      displayName: "Bu Rina",
+      shortName: "Bu Rina",
+      subtitle: "Guru",
+      classId: "x-bc-1",
+      className: "X BC 1",
+    };
+
+    const startRes = await handleStudentConversationHttpPost({
+      body: { action: "start", scenarioId: "SC-01" },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(startRes.body.ok, true);
+    if (!startRes.body.ok) return;
+    const attemptId = startRes.body.sessionView.sessionId;
+
+    await handleStudentConversationHttpPost({
+      body: {
+        action: "turn",
+        scenarioId: "SC-01",
+        sessionId: attemptId,
+        studentMessage: "Nomor resi resminya berapa pak?",
+        channel: "chat",
+      },
+      user: studentUser,
+      debugStore,
+    });
+
+    // 1. Siswa ditolak 403 meskipun SIMULATOR_DEBUG="true"
+    assert.throws(
+      () =>
+        debugStore.getAttemptDebugForTeacherOrThrow(
+          studentUser,
+          attemptId,
+          "true",
+        ),
+      (err: unknown) =>
+        err instanceof SimulatorDebugHttpError && err.status === 403,
+    );
+
+    // 2. Guru juga ditolak 403 bila SIMULATOR_DEBUG belum aktif ("false" / undefined)
+    assert.throws(
+      () =>
+        debugStore.getAttemptDebugForTeacherOrThrow(
+          teacherUser,
+          attemptId,
+          "false",
+        ),
+      (err: unknown) =>
+        err instanceof SimulatorDebugHttpError && err.status === 403,
+    );
+
+    // 3. Guru + SIMULATOR_DEBUG="true" berhasil membaca jejak lengkap per giliran
+    const record = debugStore.getAttemptDebugForTeacherOrThrow(
+      teacherUser,
+      attemptId,
+      "true",
+    );
+    assert.ok(record);
+    assert.equal(record.turns.length, 1);
+    assert.ok(record.turns[0]?.trace.classifiedIntent);
+    assert.ok(record.turns[0]?.trace.nodeBefore);
+    assert.ok(record.turns[0]?.trace.nodeAfter);
+  });
+});
+

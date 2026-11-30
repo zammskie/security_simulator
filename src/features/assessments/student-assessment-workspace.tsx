@@ -1,11 +1,9 @@
 "use client";
 
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Send } from "lucide-react";
-import {
-  type ApkTrapStage,
-} from "../sim/apk-trap";
+import { AlertCircle } from "lucide-react";
+import { type ApkTrapStage } from "../sim/apk-trap";
 import { ApkTrapModal } from "../sim/apk-trap-modal";
 import {
   type PreSynthesizedVoicePacket,
@@ -18,10 +16,14 @@ import {
   resolvePreChatBriefingView,
 } from "../simulator/scenarios/pre-chat-briefing";
 import { getScenarioById } from "../simulator/scenarios/registry";
+import { ChatComposerBar } from "../simulator/components/chat-composer-bar";
 import { PreChatBriefingSheet } from "../simulator/components/pre-chat-briefing-sheet";
 import { SimulatorCompanionPanel } from "../simulator/components/simulator-companion-panel";
 import { SimulatorHudBar } from "../simulator/components/simulator-hud-bar";
-import { SimulatorMessageFeed } from "../simulator/components/simulator-message-feed";
+import {
+  type FeedMessageItem,
+  SimulatorMessageFeed,
+} from "../simulator/components/simulator-message-feed";
 import type { SanitizedStudentAssessmentRuntimeView } from "../../types";
 import { AssessmentSubmittedCard } from "./assessment-submitted-card";
 
@@ -49,6 +51,8 @@ export function StudentAssessmentWorkspace({
 
   const [runtimeView, setRuntimeView] =
     useState<SanitizedStudentAssessmentRuntimeView | null>(initialRuntimeView);
+  const [pendingStudentMsg, setPendingStudentMsg] =
+    useState<FeedMessageItem | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [isVoiceCallActive, setIsVoiceCallActive] = useState(false);
@@ -61,8 +65,11 @@ export function StudentAssessmentWorkspace({
   const [highlightWalletOnce, setHighlightWalletOnce] = useState(false);
   const [inputText, setInputText] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [focusTrigger, setFocusTrigger] = useState(0);
+  const [studentSendScrollTrigger, setStudentSendScrollTrigger] = useState(0);
 
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sendingLockRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -93,16 +100,31 @@ export function StudentAssessmentWorkspace({
     return () => clearInterval(interval);
   }, [runtimeView, closesAt]);
 
+  const combinedMessages = useMemo<FeedMessageItem[]>(() => {
+    const base: FeedMessageItem[] = runtimeView
+      ? runtimeView.messages.map((m) => ({
+          ...m,
+          deliveryStatus: "delivered" as const,
+        }))
+      : [];
+    if (pendingStudentMsg) {
+      return [...base, pendingStudentMsg];
+    }
+    return base;
+  }, [runtimeView, pendingStudentMsg]);
+
   if (!pkg) return null;
 
   // Jika percobaan sudah selesai dikirim / ditutup otomatis -> tampilkan layar sederhana tanpa skor & tanpa Coach Note
   if (runtimeView && runtimeView.status !== "in_progress") {
     return (
-      <AssessmentSubmittedCard
-        sessionTitle={sessionTitle}
-        endedAt={runtimeView.endedAt}
-        autoClosed={runtimeView.status === "auto_closed"}
-      />
+      <div className="h-full overflow-y-auto py-4">
+        <AssessmentSubmittedCard
+          sessionTitle={sessionTitle}
+          endedAt={runtimeView.endedAt}
+          autoClosed={runtimeView.status === "auto_closed"}
+        />
+      </div>
     );
   }
 
@@ -139,6 +161,7 @@ export function StudentAssessmentWorkspace({
         () => setHighlightWalletOnce(false),
         600,
       );
+      setFocusTrigger((n) => n + 1);
     } catch {
       setErrorMessage("Koneksi ke server terputus. Coba tekan Mulai kembali.");
     } finally {
@@ -176,15 +199,39 @@ export function StudentAssessmentWorkspace({
     rawText: string,
     channel: "chat" | "voice_call",
     timeout = false,
+    isRetry = false,
   ) {
     if (!runtimeView || runtimeView.status !== "in_progress") return;
-    const trimmed = rawText.trim();
-    if (!trimmed || isSending || isVoiceCallResponding) return;
+    const trimmed = rawText.trim().slice(0, 500);
+    if (!trimmed) {
+      setFocusTrigger((n) => n + 1);
+      return;
+    }
+
+    if (sendingLockRef.current || isSending || isVoiceCallResponding) {
+      setFocusTrigger((n) => n + 1);
+      return;
+    }
+
+    sendingLockRef.current = true;
+    const startedMs = Date.now();
 
     if (channel === "chat") {
-      setInputText("");
+      if (!isRetry || inputText.trim() === trimmed) {
+        setInputText("");
+      }
       getCallAudioSingleton().unlockOnUserGesture();
+      setPendingStudentMsg({
+        id: `opt-exam-${startedMs}`,
+        sender: "student",
+        text: trimmed,
+        timestamp: new Date().toISOString(),
+        channel: "chat",
+        deliveryStatus: "sending",
+      });
       setIsSending(true);
+      setStudentSendScrollTrigger((n) => n + 1);
+      setFocusTrigger((n) => n + 1);
     } else {
       setIsVoiceCallResponding(true);
     }
@@ -197,18 +244,36 @@ export function StudentAssessmentWorkspace({
         channel,
         timeout,
       });
+      setPendingStudentMsg(null);
+      if (channel === "chat") {
+        setFocusTrigger((n) => n + 1);
+      }
     } catch (err) {
-      if (channel === "chat") setInputText((prev) => prev || trimmed);
-      setErrorMessage(err instanceof Error ? err.message : "Gagal mengirim pesan.");
+      if (channel === "chat") {
+        setPendingStudentMsg((prev) =>
+          prev
+            ? { ...prev, deliveryStatus: "failed" }
+            : {
+                id: `opt-exam-failed-${Date.now()}`,
+                sender: "student",
+                text: trimmed,
+                timestamp: new Date().toISOString(),
+                channel: "chat",
+                deliveryStatus: "failed",
+              },
+        );
+        setInputText((prev) => prev || trimmed);
+        setFocusTrigger((n) => n + 1);
+      } else {
+        setErrorMessage(
+          err instanceof Error ? err.message : "Gagal mengirim pesan.",
+        );
+      }
     } finally {
+      sendingLockRef.current = false;
       setIsSending(false);
       setIsVoiceCallResponding(false);
     }
-  }
-
-  function handleFormSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    void submitTurn(inputText, "chat");
   }
 
   const isBriefingOpen = runtimeView === null;
@@ -222,8 +287,6 @@ export function StudentAssessmentWorkspace({
     isSenderInspected: inspectedSet.has("profile"),
     isFileInspected: inspectedSet.has("file"),
     isInactive: isBriefingOpen,
-    canShowDevDebug: false,
-    debugMode: false,
     onInspectSender: () => {
       if (!isBriefingOpen) {
         void postAttemptAction({ action: "inspect_evidence", clue: "profile" });
@@ -237,7 +300,10 @@ export function StudentAssessmentWorkspace({
   };
 
   return (
-    <section aria-label={`Asesmen ${sessionTitle}`} className="space-y-4">
+    <section
+      aria-label={`Tugas ${sessionTitle}`}
+      className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden"
+    >
       {isBriefingOpen && (
         <PreChatBriefingSheet
           view={assessmentBriefingView}
@@ -247,23 +313,26 @@ export function StudentAssessmentWorkspace({
         />
       )}
 
-      <div className="mx-auto flex w-full max-w-[1030px] items-start justify-center gap-5">
-        <div className="flex h-dvh w-full max-w-[680px] flex-1 flex-col overflow-hidden bg-surface md:h-[calc(100dvh-6.5rem)] md:min-h-[610px] md:max-h-[790px] md:rounded-[28px] md:border md:border-line">
+      <div className="mx-auto flex h-full min-h-0 w-full max-w-[1040px] flex-1 items-stretch justify-center gap-4 overflow-hidden">
+        <div
+          data-chat-card="true"
+          className="flex h-full min-h-0 w-full max-w-[680px] flex-1 flex-col overflow-hidden bg-surface md:rounded-[26px] md:border md:border-line md:shadow-xs"
+        >
           <SimulatorMessageFeed
             scenarioId={scenarioId}
             mode="exam"
             persona={pkg.scammerPersona}
-            messages={runtimeView ? runtimeView.messages : []}
+            messages={combinedMessages}
             isTyping={isSending}
             voiceCallEscalationRequested={false}
             lastCallAction={lastCallAction}
             pendingCallOffer={Boolean(runtimeView?.pendingCallOffer)}
             voiceCallStarted={Boolean(runtimeView?.voiceCallStarted)}
-            debugMode={false}
             isSessionActive={!isBriefingOpen}
             sessionId={runtimeView?.attemptId ?? `pending-${sessionId}`}
             voiceConfigured={voiceConfigured}
             lastVoicePacket={lastVoicePacket}
+            studentSendScrollTrigger={studentSendScrollTrigger}
             isVoiceCallResponding={isVoiceCallResponding}
             hudSlot={
               !isBriefingOpen ? (
@@ -272,8 +341,6 @@ export function StudentAssessmentWorkspace({
                   hud={{
                     wallet: currentWallet,
                     integ: currentWallet === 0 ? 20 : 100,
-                    panic: 0,
-                    pts: 0,
                   }}
                   decisions={[]}
                   isEnded={false}
@@ -285,20 +352,28 @@ export function StudentAssessmentWorkspace({
               <SimulatorCompanionPanel {...companionProps} compact />
             }
             onInspectSenderProfile={() =>
-              void postAttemptAction({ action: "inspect_evidence", clue: "profile" })
+              void postAttemptAction({
+                action: "inspect_evidence",
+                clue: "profile",
+              })
             }
             onOpenAttachmentFile={(filename) => {
               setApkFilename(filename);
               setApkModalStage("STAGE_1_LOADING_LURE");
             }}
             onInspectAttachmentFile={() =>
-              void postAttemptAction({ action: "inspect_evidence", clue: "file" })
+              void postAttemptAction({
+                action: "inspect_evidence",
+                clue: "file",
+              })
             }
             onRejectCall={() => {
               setLastCallAction("NONE");
               void postAttemptAction({ action: "reject_call" });
+              setFocusTrigger((n) => n + 1);
             }}
             onCallActiveChange={setIsVoiceCallActive}
+            onCallClosedFocusComposer={() => setFocusTrigger((n) => n + 1)}
             onSubmitCallReply={(text) => void submitTurn(text, "voice_call")}
             onCallTimeout={() =>
               void submitTurn(
@@ -307,59 +382,41 @@ export function StudentAssessmentWorkspace({
                 true,
               )
             }
+            onRetryFailedMessage={(_id, text) => {
+              setPendingStudentMsg(null);
+              void submitTurn(text, "chat", false, true);
+            }}
           />
 
           {errorMessage && (
             <div
               role="alert"
-              className="flex items-center gap-2 border-t border-danger-fg/30 bg-danger-soft px-4 py-2 text-xs text-danger-fg"
+              className="flex shrink-0 items-center gap-2 border-t border-danger-fg/30 bg-danger-soft px-4 py-2 text-xs text-danger-fg"
             >
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>{errorMessage}</span>
             </div>
           )}
 
-          <form
-            onSubmit={handleFormSubmit}
-            className="border-t border-line bg-surface px-3 pt-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom,0px))] sm:px-4"
-          >
-            <div className="flex items-center gap-2.5">
-              <label htmlFor="assessment-free-text-input" className="sr-only">
-                Ketik balasanmu
-              </label>
-              <input
-                id="assessment-free-text-input"
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                disabled={isBriefingOpen || isSending || isVoiceCallActive}
-                placeholder={
-                  isBriefingOpen
-                    ? "Tekan Mulai pada kartu pengantar asesmen..."
-                    : isVoiceCallActive
-                      ? "Sedang di dalam panggilan telepon..."
-                      : "Ketik balasanmu"
-                }
-                className="min-h-11 min-w-0 flex-1 rounded-full border border-transparent bg-surface-2 px-4 py-2.5 text-sm text-fg placeholder:text-fg-subtle focus:border-brand focus:bg-surface focus:outline-none disabled:opacity-60"
-              />
-              <button
-                type="submit"
-                aria-label="Kirim pesan"
-                disabled={
-                  isBriefingOpen ||
-                  isSending ||
-                  isVoiceCallActive ||
-                  inputText.trim().length === 0
-                }
-                className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-brand text-brand-ink hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <Send className="h-4 w-4" />
-              </button>
-            </div>
-          </form>
+          <ChatComposerBar
+            id="assessment-free-text-input"
+            value={inputText}
+            onChange={setInputText}
+            onRequestSend={() => void submitTurn(inputText, "chat")}
+            disabled={isBriefingOpen || isVoiceCallActive}
+            isWaitingReply={isSending}
+            focusTrigger={focusTrigger}
+            placeholder={
+              isBriefingOpen
+                ? "Tekan Mulai untuk membuka percakapan"
+                : isVoiceCallActive
+                  ? "Sedang di dalam panggilan telepon"
+                  : "Ketik balasanmu"
+            }
+          />
         </div>
 
-        <aside className="hidden w-[315px] shrink-0 lg:block">
+        <aside className="hidden h-full min-h-0 w-[320px] shrink-0 overflow-y-auto pr-0.5 lg:block">
           <SimulatorCompanionPanel {...companionProps} />
         </aside>
       </div>
@@ -369,14 +426,20 @@ export function StudentAssessmentWorkspace({
         mode="exam"
         filename={apkFilename}
         initialWallet={preChatCfg.initialWalletBalance}
-        finalWallet={currentWallet}
+        finalWallet={0}
         onAdvanceToPermissions={() => setApkModalStage("STAGE_2_PERMISSIONS")}
-        onConfirmInstall={() => {
+        onCancel={() => {
           setApkModalStage("CLOSED");
+          setFocusTrigger((n) => n + 1);
+        }}
+        onConfirmInstall={() => {
+          setApkModalStage("STAGE_3_DISCLOSURE");
           void postAttemptAction({ action: "install_apk" });
         }}
-        onCancel={() => setApkModalStage("CLOSED")}
-        onFinishDisclosure={() => setApkModalStage("CLOSED")}
+        onFinishDisclosure={() => {
+          setApkModalStage("CLOSED");
+          setFocusTrigger((n) => n + 1);
+        }}
       />
     </section>
   );

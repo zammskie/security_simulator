@@ -17,7 +17,6 @@ export function TeacherPracticeClient({
       scenarioId={scenarioId}
       voiceConfigured={voiceConfigured}
       initialMode="edu"
-      isDevEnvironment={false}
       onNavigateBack={() => router.push("/teacher/practice")}
     />
   );

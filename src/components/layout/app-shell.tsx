@@ -9,6 +9,7 @@ import {
   DesktopAndTabletNav,
   MobileBottomNav,
   SimulateAwareMain,
+  SimulateAwareShellFrame,
   SimulateAwareTopBar,
 } from "./sidebar-nav";
 
@@ -53,94 +54,92 @@ export function AppShell({
   const initials = getInitials(user.displayName);
 
   return (
-    <div className="min-h-dvh bg-canvas text-fg">
-      <div className="flex min-h-dvh">
-        {/* Sidebar Website / Tablet (otomatis tersembunyi di HP) */}
-        <aside className="hidden shrink-0 flex-col border-r border-line bg-surface md:flex md:w-20 lg:w-64">
-          <div className="flex h-16 items-center gap-3 border-b border-line px-4">
-            <BrandShieldBadge />
-            <div className="hidden min-w-0 lg:block">
-              <p className="truncate font-display text-base font-bold text-fg">
+    <SimulateAwareShellFrame>
+      {/* Sidebar Website / Tablet (otomatis tersembunyi di HP) */}
+      <aside className="hidden shrink-0 flex-col overflow-y-auto border-r border-line bg-surface md:flex md:w-20 lg:w-64">
+        <div className="flex h-16 shrink-0 items-center gap-3 border-b border-line px-4">
+          <BrandShieldBadge />
+          <div className="hidden min-w-0 lg:block">
+            <p className="truncate font-display text-base font-bold text-fg">
+              Simulator Security
+            </p>
+            <p className="truncate text-xs text-fg-muted">
+              SMK Negeri 1 Semarang
+            </p>
+          </div>
+        </div>
+
+        <div className="hidden shrink-0 border-b border-line px-4 py-3.5 lg:flex lg:items-center lg:gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-brand-ink">
+            {initials}
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold text-fg">
+              {user.displayName}
+            </p>
+            <p className="truncate text-xs text-fg-muted">{user.subtitle}</p>
+          </div>
+        </div>
+
+        <div className="flex-1">
+          <DesktopAndTabletNav items={navItems} />
+        </div>
+
+        <div className="shrink-0 space-y-2 border-t border-line p-3">
+          <div className="flex justify-center lg:justify-start">
+            <ThemeToggle className="w-full justify-center lg:justify-start" />
+          </div>
+          <form action={clearPreviewRoleAction}>
+            <button
+              type="submit"
+              title="Keluar atau ganti akun"
+              className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-line bg-canvas px-3.5 py-2 text-xs font-semibold text-fg-muted transition-colors hover:border-brand hover:text-brand lg:justify-start"
+            >
+              <LogOut className="h-4 w-4 shrink-0" />
+              <span className="hidden truncate lg:inline">Keluar / Ganti Akun</span>
+            </button>
+          </form>
+        </div>
+      </aside>
+
+      {/* Area konten utama */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <SimulateAwareTopBar>
+          <div className="flex items-center gap-2.5">
+            <div className="md:hidden">
+              <BrandShieldBadge size="sm" />
+            </div>
+            <div>
+              <p className="font-display text-sm font-bold text-fg md:hidden">
                 Simulator Security
               </p>
-              <p className="truncate text-xs text-fg-muted">
-                SMK Negeri 1 Semarang
+              <p className="hidden text-sm font-medium text-fg-muted md:block">
+                SMK Negeri 1 Semarang · {user.subtitle}
               </p>
             </div>
           </div>
 
-          <div className="hidden border-b border-line px-4 py-3.5 lg:flex lg:items-center lg:gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-sm font-bold text-brand-ink">
-              {initials}
+          <div className="flex items-center gap-2">
+            <div className="md:hidden">
+              <ThemeToggle compact />
             </div>
-            <div className="min-w-0">
-              <p className="truncate text-sm font-bold text-fg">
-                {user.displayName}
-              </p>
-              <p className="truncate text-xs text-fg-muted">{user.subtitle}</p>
-            </div>
+            <Link
+              href="/login"
+              title="Profil & ganti akun"
+              className="inline-flex min-h-10 items-center gap-2 rounded-full border border-line bg-canvas px-3 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-brand hover:text-brand"
+            >
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-brand text-[11px] font-bold text-brand-ink">
+                {initials}
+              </span>
+              <span className="hidden sm:inline">{user.shortName}</span>
+            </Link>
           </div>
+        </SimulateAwareTopBar>
 
-          <div className="flex-1">
-            <DesktopAndTabletNav items={navItems} />
-          </div>
-
-          <div className="space-y-2 border-t border-line p-3">
-            <div className="flex justify-center lg:justify-start">
-              <ThemeToggle className="w-full justify-center lg:justify-start" />
-            </div>
-            <form action={clearPreviewRoleAction}>
-              <button
-                type="submit"
-                title="Keluar atau ganti akun"
-                className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-line bg-canvas px-3.5 py-2 text-xs font-semibold text-fg-muted transition-colors hover:border-brand hover:text-brand lg:justify-start"
-              >
-                <LogOut className="h-4 w-4 shrink-0" />
-                <span className="hidden truncate lg:inline">Keluar / Ganti Akun</span>
-              </button>
-            </form>
-          </div>
-        </aside>
-
-        {/* Area konten utama */}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <SimulateAwareTopBar>
-            <div className="flex items-center gap-2.5">
-              <div className="md:hidden">
-                <BrandShieldBadge size="sm" />
-              </div>
-              <div>
-                <p className="font-display text-sm font-bold text-fg md:hidden">
-                  Simulator Security
-                </p>
-                <p className="hidden text-sm font-medium text-fg-muted md:block">
-                  SMK Negeri 1 Semarang · {user.subtitle}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="md:hidden">
-                <ThemeToggle compact />
-              </div>
-              <Link
-                href="/login"
-                title="Profil & ganti akun"
-                className="inline-flex min-h-10 items-center gap-2 rounded-full border border-line bg-canvas px-3 py-1.5 text-xs font-semibold text-fg transition-colors hover:border-brand hover:text-brand"
-              >
-                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-brand text-[11px] font-bold text-brand-ink">
-                  {initials}
-                </span>
-                <span className="hidden sm:inline">{user.shortName}</span>
-              </Link>
-            </div>
-          </SimulateAwareTopBar>
-
-          <SimulateAwareMain>{children}</SimulateAwareMain>
-        </div>
+        <SimulateAwareMain>{children}</SimulateAwareMain>
       </div>
 
       <MobileBottomNav items={navItems} />
-    </div>
+    </SimulateAwareShellFrame>
   );
 }

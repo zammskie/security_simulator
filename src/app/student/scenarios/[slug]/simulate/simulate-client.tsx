@@ -9,12 +9,10 @@ export function SimulateRouteClient({
   scenarioId,
   voiceConfigured,
   initialMode,
-  isDevEnvironment,
 }: {
   scenarioId: ScenarioId;
   voiceConfigured: boolean;
   initialMode: SimMode;
-  isDevEnvironment: boolean;
 }) {
   const router = useRouter();
 
@@ -23,7 +21,6 @@ export function SimulateRouteClient({
       scenarioId={scenarioId}
       voiceConfigured={voiceConfigured}
       initialMode={initialMode}
-      isDevEnvironment={isDevEnvironment}
       onNavigateBack={() => router.push("/student/scenarios")}
     />
   );

@@ -1,6 +1,12 @@
 "use client";
 
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Mic, Phone, PhoneOff, Send, SlidersHorizontal, Volume2, VolumeX } from "lucide-react";
 import {
   CALL_ANSWER_TIMEOUT_SECONDS,
@@ -116,7 +122,7 @@ export function IncomingCallPlayer({
   const playerRef = useRef<TelephoneCallAudioPlayer | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognitionInstance | null>(null);
   const spokenBufferRef = useRef("");
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const answerLockRef = useRef(Boolean(autoAnswer));
   const submitLockRef = useRef(false);
@@ -240,8 +246,33 @@ export function IncomingCallPlayer({
     setIsListeningMic(false);
   }
 
+  function focusPhoneInputWithoutScroll() {
+    const el = inputRef.current;
+    if (!el || closeLockRef.current) return;
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      el.focus();
+    }
+  }
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const nextH = Math.min(104, Math.max(48, el.scrollHeight));
+    el.style.height = `${nextH}px`;
+    el.style.overflowY = el.scrollHeight > 104 ? "auto" : "hidden";
+  }, [replyText]);
+
+  useEffect(() => {
+    if (answered && !isClosing && !isScammerResponding) {
+      focusPhoneInputWithoutScroll();
+    }
+  }, [answered, isClosing, isScammerResponding, timerActive]);
+
   function dispatchSpokenTurn(rawTranscript: string) {
-    const trimmed = rawTranscript.trim().slice(0, 200);
+    const trimmed = rawTranscript.trim().slice(0, 500);
     if (
       !trimmed ||
       submitLockRef.current ||
@@ -250,6 +281,7 @@ export function IncomingCallPlayer({
       closeLockRef.current ||
       isClosing
     ) {
+      focusPhoneInputWithoutScroll();
       return;
     }
 
@@ -276,6 +308,7 @@ export function IncomingCallPlayer({
     setLiveMicTranscript("");
     spokenBufferRef.current = "";
     setReplyText("");
+    focusPhoneInputWithoutScroll();
 
     onSubmitReply(trimmed);
   }
@@ -643,6 +676,13 @@ export function IncomingCallPlayer({
     dispatchSpokenTurn(replyText);
   }
 
+  function handlePhoneInputKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key !== "Enter" || e.shiftKey) return;
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    dispatchSpokenTurn(replyText);
+  }
+
   const isWaitingAudioStart =
     isScammerResponding ||
     (callTurnPhase === "connecting" && syncedVisibleText.length === 0);
@@ -838,27 +878,36 @@ export function IncomingCallPlayer({
               {/* Input Jawaban di Telepon */}
               <form
                 onSubmit={handleFormSubmit}
-                className="composer cform flex items-center gap-2.5 pt-0.5"
+                className="composer cform flex items-end gap-2.5 pt-0.5"
               >
-                <input
+                <textarea
                   ref={inputRef}
-                  type="text"
-                  maxLength={200}
+                  rows={1}
+                  maxLength={500}
+                  enterKeyHint="send"
                   autoComplete="off"
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
+                  onKeyDown={handlePhoneInputKeyDown}
                   disabled={isClosing}
                   placeholder="Ketik jawabanmu di telepon"
-                  aria-label="Jawaban di telepon"
-                  className="min-h-12 min-w-0 flex-1 rounded-full bg-[#19214A] px-4 py-2.5 text-sm text-white placeholder:text-[#B4C0DF] focus:outline-2 focus:outline-[#F7C02B]"
+                  aria-label="Ketik jawabanmu di telepon"
+                  className="min-h-12 min-w-0 flex-1 resize-none rounded-[22px] bg-[#19214A] px-4 py-3 text-sm leading-snug text-white placeholder:text-[#CBD5F5] focus:outline-2 focus:outline-[#F7C02B]"
                 />
                 <button
                   type="submit"
-                  disabled={isSendDisabled}
+                  aria-disabled={isSendDisabled}
+                  disabled={isClosing}
+                  onPointerDown={(e) => e.preventDefault()}
+                  onMouseDown={(e) => e.preventDefault()}
                   aria-label="Kirim jawaban telepon"
-                  className="btn primary inline-flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#F7C02B] text-[#141B2D] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                  className={
+                    !isSendDisabled
+                      ? "btn primary inline-flex min-h-12 min-w-12 h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#F7C02B] text-[#141B2D] transition-opacity hover:opacity-90"
+                      : "btn inline-flex min-h-12 min-w-12 h-12 w-12 shrink-0 cursor-default items-center justify-center rounded-full border border-white/15 bg-[#19214A] text-[#CBD5F5]"
+                  }
                 >
-                  <Send className="h-4 w-4" />
+                  <Send className="h-4 w-4" aria-hidden="true" />
                 </button>
               </form>
 
