@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowRight, Clock, FileText, Lock, MessageCircle } from "lucide-react";
+import { ArrowRight, BookOpen, Clock, FileText, Lock, MessageCircle } from "lucide-react";
 import {
   Badge,
   ChannelBadge,
@@ -15,10 +15,8 @@ import {
   SegmentedFilter,
 } from "../../components/ui/controls";
 import { EmptyState } from "../../components/ui/feedback";
-import { cn } from "../../lib/cn";
 import type { ScenarioId, StudentScenarioState } from "../../types";
 import {
-  SCENARIO_MODE_STORAGE_KEY,
   ScenarioChatInboxList,
   type ScenarioListModeSelection,
   resolveScenarioCatalogCardView,
@@ -28,13 +26,11 @@ type AvailabilityFilter = "ALL" | "READY" | "UPCOMING";
 
 export function StudentScenariosCatalog({
   items,
-  initialSelectedMode = null,
+  initialSelectedMode = "edu",
 }: {
   items: StudentScenarioState[];
   initialSelectedMode?: ScenarioListModeSelection;
 }) {
-  const [selectedMode, setSelectedMode] =
-    useState<ScenarioListModeSelection>(initialSelectedMode);
   const [availability, setAvailability] = useState<AvailabilityFilter>("ALL");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<ScenarioId>(
@@ -49,7 +45,7 @@ export function StudentScenariosCatalog({
       if (availability === "READY" && !isReady) return false;
       if (availability === "UPCOMING" && isReady) return false;
       if (!normalized) return true;
-      const view = resolveScenarioCatalogCardView(entry, selectedMode);
+      const view = resolveScenarioCatalogCardView(entry, initialSelectedMode);
       return (
         view.cardTitle.toLowerCase().includes(normalized) ||
         view.cardDescription.toLowerCase().includes(normalized) ||
@@ -57,7 +53,7 @@ export function StudentScenariosCatalog({
         (view.categoryLabel?.toLowerCase().includes(normalized) ?? false)
       );
     });
-  }, [items, availability, query, selectedMode]);
+  }, [items, availability, query, initialSelectedMode]);
 
   const readyCount = items.filter(
     (i) => i.scenario.developmentStatus !== "PLANNED",
@@ -77,39 +73,19 @@ export function StudentScenariosCatalog({
 
   return (
     <div className="space-y-5">
-      {/* Bar Kontrol: Pemilih Mode (belum terpilih di awal agar bebas bocoran) + Pencarian */}
+      {/* Bar Kontrol: Chip Statis Mode Edukasi (Bukan Tombol Pemilih Mode) + Pencarian */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div
-          role="group"
-          aria-label="Pilih mode latihan"
-          className="inline-flex w-full gap-1 rounded-2xl bg-surface-2 p-1 sm:w-80"
-        >
-          {(["edu", "exam"] as const).map((option) => {
-            const active = selectedMode === option;
-            return (
-              <button
-                key={option}
-                type="button"
-                aria-pressed={active}
-                onClick={() => {
-                  setSelectedMode(option);
-                  try {
-                    sessionStorage.setItem(SCENARIO_MODE_STORAGE_KEY, option);
-                  } catch {
-                    // Abaikan jika penyimpanan sesi dibatasi
-                  }
-                }}
-                className={cn(
-                  "inline-flex min-h-10 flex-1 cursor-pointer items-center justify-center rounded-xl px-4 py-1.5 text-sm font-semibold transition-colors",
-                  active
-                    ? "bg-surface text-fg shadow-xs"
-                    : "text-fg-muted hover:text-fg",
-                )}
-              >
-                {option === "edu" ? "Edukasi" : "Asesmen"}
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            data-static-edu-chip="true"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-brand/25 bg-brand-soft px-3.5 py-1 text-xs font-bold text-brand"
+          >
+            <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Mode Edukasi</span>
+          </span>
+          <span className="text-xs text-fg-muted">
+            Latihan bebas berulang dengan panduan pelatih.
+          </span>
         </div>
 
         <SearchField
@@ -139,7 +115,7 @@ export function StudentScenariosCatalog({
           <div className="min-w-0 lg:col-span-7">
             <ScenarioChatInboxList
               items={filtered}
-              selectedMode={selectedMode}
+              selectedMode={initialSelectedMode}
               selectedId={activeEntry?.scenario.id}
               onSelectDesktopItem={setSelectedId}
             />
@@ -150,7 +126,7 @@ export function StudentScenariosCatalog({
               {(() => {
                 const cardView = resolveScenarioCatalogCardView(
                   activeEntry,
-                  selectedMode,
+                  initialSelectedMode,
                 );
                 const { scenario, attemptCount } = activeEntry;
 
@@ -184,7 +160,6 @@ export function StudentScenariosCatalog({
                       </div>
                     </div>
 
-                    {/* Cuplikan Gelembung Pesan / Deskripsi Netral */}
                     <div className="chat-dot-wallpaper rounded-2xl p-4">
                       <div className="max-w-sm rounded-2xl rounded-tl-sm bg-bubble-in p-3.5 shadow-xs">
                         <p className="text-sm leading-relaxed text-fg">
@@ -225,7 +200,7 @@ export function StudentScenariosCatalog({
                       {cardView.isPlayable ? (
                         <>
                           <ButtonLink
-                            href={`/student/scenarios/${scenario.id}/simulate?mode=${cardView.resolvedSimMode}`}
+                            href={`/student/scenarios/${scenario.id}/simulate`}
                             variant="primary"
                             size="lg"
                             fullWidth

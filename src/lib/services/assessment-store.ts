@@ -1,0 +1,813 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { transition } from "../../features/sim/transition";
+import { handleServerConversationTurn } from "../../features/simulator/runtime/server-conversation-handler";
+import { createIsolatedRuntime } from "../../features/simulator/runtime/simulator-runtime";
+import { getScenarioPreChatBriefingConfig } from "../../features/simulator/scenarios/pre-chat-briefing";
+import { getScenarioById, isScenarioPlayable } from "../../features/simulator/scenarios/registry";
+import type { ChatMessageRecord } from "../../features/simulator/contracts/engine-contracts";
+import type {
+  AssessmentAttemptRecord,
+  AssessmentAttemptRecordStatus,
+  AssessmentSecretEvaluation,
+  AssessmentSessionLabel,
+  AssessmentSessionRecord,
+  SanitizedStudentAssessmentRuntimeView,
+  ScenarioId,
+  SessionUser,
+  StudentAssessmentHistoryView,
+  StudentTeacherTaskItem,
+} from "../../types";
+import {
+  computeAssessmentSecretEvaluation,
+  mapEngineIntentToSimIntent,
+} from "./assessment-scoring";
+
+export class AssessmentHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "AssessmentHttpError";
+    this.status = status;
+  }
+}
+
+interface PersistedAssessmentStoreData {
+  seededDemo: boolean;
+  sessions: Record<string, AssessmentSessionRecord>;
+  attempts: Record<string, AssessmentAttemptRecord>;
+  evaluations: Record<string, AssessmentSecretEvaluation>;
+}
+
+function sanitizeMessagesForStudent(
+  messages: ChatMessageRecord[],
+): ChatMessageRecord[] {
+  return messages.map((msg) => ({
+    id: msg.id,
+    sender: msg.sender,
+    text: msg.text,
+    timestamp: msg.timestamp,
+    nodeId: msg.nodeId,
+    stage: msg.stage,
+    channel: msg.channel,
+    attachmentLabel: msg.attachmentLabel,
+  }));
+}
+
+function toSanitizedRuntimeView(
+  attempt: AssessmentAttemptRecord,
+  session: AssessmentSessionRecord,
+): SanitizedStudentAssessmentRuntimeView {
+  return {
+    attemptId: attempt.id,
+    sessionId: session.id,
+    sessionTitle: session.title,
+    scenarioId: attempt.scenarioId,
+    closesAt: session.closesAt,
+    status: attempt.status,
+    startedAt: attempt.startedAt,
+    endedAt: attempt.endedAt,
+    initialWallet: attempt.initialWallet,
+    currentWallet: attempt.currentWallet,
+    inspectedClues: [...attempt.inspectedClues],
+    messages: sanitizeMessagesForStudent(attempt.engineSessionState.allMessages),
+    pendingCallOffer: Boolean(attempt.engineSessionState.pendingCallOffer),
+    voiceCallStarted: Boolean(attempt.engineSessionState.voiceCallStarted),
+  };
+}
+
+export class LocalAssessmentStore {
+  private readonly persistPath: string | null;
+  private readonly seedDemoOpenSession: boolean;
+  private loaded = false;
+  private data: PersistedAssessmentStoreData = {
+    seededDemo: false,
+    sessions: {},
+    attempts: {},
+    evaluations: {},
+  };
+
+  constructor(options?: {
+    persistPath?: string | null;
+    seedDemoOpenSession?: boolean;
+  }) {
+    const defaultPath = path.join(
+      process.cwd(),
+      ".next",
+      "cache",
+      "assessments-local.json",
+    );
+    this.persistPath =
+      options && "persistPath" in options
+        ? (options.persistPath ?? null)
+        : defaultPath;
+    this.seedDemoOpenSession = options?.seedDemoOpenSession ?? true;
+  }
+
+  private ensureLoaded(): void {
+    if (this.loaded) return;
+    this.loaded = true;
+
+    if (this.persistPath) {
+      try {
+        if (fs.existsSync(this.persistPath)) {
+          const parsed = JSON.parse(
+            fs.readFileSync(this.persistPath, "utf8"),
+          ) as Partial<PersistedAssessmentStoreData>;
+          if (parsed && typeof parsed === "object") {
+            this.data = {
+              seededDemo: Boolean(parsed.seededDemo),
+              sessions: parsed.sessions ?? {},
+              attempts: parsed.attempts ?? {},
+              evaluations: parsed.evaluations ?? {},
+            };
+          }
+        }
+      } catch {
+        // Gunakan state kosong bila file cache belum tersedia
+      }
+    }
+
+    if (this.seedDemoOpenSession && !this.data.seededDemo) {
+      const nowMs = Date.now();
+      const demoId = "asesmen-xbc1-sc01";
+      this.data.seededDemo = true;
+      this.data.sessions[demoId] = {
+        id: demoId,
+        createdBy: "t-01",
+        scenarioId: "SC-01",
+        className: "X BC 1",
+        title: "Evaluasi Tanggap Pesan Masuk",
+        label: "pretest",
+        opensAt: new Date(nowMs - 2 * 3600_000).toISOString(),
+        closesAt: new Date(nowMs + 8 * 3600_000).toISOString(),
+        resultsReleased: false,
+        status: "open",
+        createdAt: new Date(nowMs - 2 * 3600_000).toISOString(),
+      };
+      this.persistToDisk();
+    }
+  }
+
+  private persistToDisk(): void {
+    if (!this.persistPath) return;
+    try {
+      fs.mkdirSync(path.dirname(this.persistPath), { recursive: true });
+      fs.writeFileSync(
+        this.persistPath,
+        JSON.stringify(this.data, null, 2),
+        "utf8",
+      );
+    } catch {
+      // Abaikan bila direktori tidak dapat ditulis
+    }
+  }
+
+  private findAttemptByStudentAndSession(
+    studentId: string,
+    sessionId: string,
+  ): AssessmentAttemptRecord | undefined {
+    return Object.values(this.data.attempts).find(
+      (a) => a.studentId === studentId && a.assessmentSessionId === sessionId,
+    );
+  }
+
+  private isSessionCurrentlyOpen(
+    session: AssessmentSessionRecord,
+    nowMs: number,
+  ): boolean {
+    return (
+      session.status === "open" &&
+      nowMs >= Date.parse(session.opensAt) &&
+      nowMs <= Date.parse(session.closesAt)
+    );
+  }
+
+  private finalizeAttemptInternal(
+    attempt: AssessmentAttemptRecord,
+    finalStatus: Exclude<AssessmentAttemptRecordStatus, "in_progress">,
+    nowIso: string,
+  ): void {
+    attempt.status = finalStatus;
+    attempt.endedAt = attempt.endedAt ?? nowIso;
+    if (attempt.engineSessionState.status === "IN_PROGRESS") {
+      attempt.engineSessionState = {
+        ...attempt.engineSessionState,
+        status: "COMPLETED",
+        endingStatus: {
+          classification: attempt.compromised ? "COMPROMISED" : "SAFE",
+          summary: "Percakapan asesmen telah dikirim.",
+          completedAt: nowIso,
+        },
+      };
+    }
+    const existingEval = this.data.evaluations[attempt.id];
+    this.data.evaluations[attempt.id] = computeAssessmentSecretEvaluation(
+      attempt,
+      existingEval
+        ? {
+            teacherNote: existingEval.teacherNote,
+            teacherNoteUpdatedAt: existingEval.teacherNoteUpdatedAt,
+          }
+        : undefined,
+    );
+    this.persistToDisk();
+  }
+
+  private autoCloseIfExpired(
+    attempt: AssessmentAttemptRecord,
+    session: AssessmentSessionRecord,
+    nowIso: string,
+  ): boolean {
+    if (attempt.status !== "in_progress") return false;
+    const nowMs = Date.parse(nowIso);
+    if (session.status !== "open" || nowMs > Date.parse(session.closesAt)) {
+      this.finalizeAttemptInternal(attempt, "auto_closed", nowIso);
+      return true;
+    }
+    return false;
+  }
+
+  createSessionByTeacher(
+    user: SessionUser | null,
+    input: {
+      id?: string;
+      scenarioId: ScenarioId;
+      className?: string;
+      title: string;
+      label?: AssessmentSessionLabel | null;
+      opensAt: string;
+      closesAt: string;
+    },
+    nowIso = new Date().toISOString(),
+  ): AssessmentSessionRecord {
+    this.ensureLoaded();
+    if (!user || user.role !== "admin") {
+      throw new AssessmentHttpError(403, "Hanya guru yang dapat membuka sesi asesmen.");
+    }
+    if (!isScenarioPlayable(input.scenarioId)) {
+      throw new AssessmentHttpError(400, "Skenario belum aktif untuk sesi asesmen.");
+    }
+    if (Date.parse(input.closesAt) <= Date.parse(input.opensAt)) {
+      throw new AssessmentHttpError(400, "Waktu tutup harus setelah waktu buka.");
+    }
+    const id = input.id ?? `asesmen-${crypto.randomUUID()}`;
+    const record: AssessmentSessionRecord = {
+      id,
+      createdBy: user.id,
+      scenarioId: input.scenarioId,
+      className: (input.className ?? "X BC 1").trim() || "X BC 1",
+      title: input.title.trim(),
+      label: input.label ?? null,
+      opensAt: input.opensAt,
+      closesAt: input.closesAt,
+      resultsReleased: false,
+      status: "open",
+      createdAt: nowIso,
+    };
+    this.data.sessions[id] = record;
+    this.persistToDisk();
+    return record;
+  }
+
+  setResultsReleasedByTeacher(
+    user: SessionUser | null,
+    sessionId: string,
+    released: boolean,
+  ): AssessmentSessionRecord {
+    this.ensureLoaded();
+    if (!user || user.role !== "admin") {
+      throw new AssessmentHttpError(403, "Hanya guru yang dapat merilis hasil asesmen.");
+    }
+    const session = this.data.sessions[sessionId];
+    if (!session || session.createdBy !== user.id) {
+      throw new AssessmentHttpError(403, "Anda tidak memiliki akses ke sesi asesmen ini.");
+    }
+    session.resultsReleased = released;
+    this.persistToDisk();
+    return session;
+  }
+
+  listActiveTasksForStudent(
+    user: SessionUser | null,
+    nowIso = new Date().toISOString(),
+  ): StudentTeacherTaskItem[] {
+    this.ensureLoaded();
+    if (!user || user.role !== "student" || !user.className) return [];
+    const nowMs = Date.parse(nowIso);
+
+    const activeSessions = Object.values(this.data.sessions)
+      .filter(
+        (s) =>
+          s.className === user.className &&
+          this.isSessionCurrentlyOpen(s, nowMs),
+      )
+      .sort((a, b) => Date.parse(a.closesAt) - Date.parse(b.closesAt));
+
+    return activeSessions.map((session) => {
+      const existing = this.findAttemptByStudentAndSession(user.id, session.id);
+      if (existing) {
+        this.autoCloseIfExpired(existing, session, nowIso);
+      }
+      const pkg = getScenarioById(session.scenarioId);
+      const neutralName = getScenarioPreChatBriefingConfig(pkg).neutralCardTitle;
+
+      let attemptStatus: StudentTeacherTaskItem["attemptStatus"] = "not_started";
+      if (existing) {
+        attemptStatus =
+          existing.status === "in_progress" ? "in_progress" : "submitted";
+      }
+
+      return {
+        sessionId: session.id,
+        title: session.title,
+        label: session.label,
+        scenarioId: session.scenarioId,
+        neutralScenarioName: neutralName,
+        opensAt: session.opensAt,
+        closesAt: session.closesAt,
+        attemptStatus,
+        attemptId: existing?.id,
+      };
+    });
+  }
+
+  resolveStudentAssessmentEntry(
+    user: SessionUser | null,
+    params: { mode?: string; sessionId?: string; scenarioId?: ScenarioId },
+    nowIso = new Date().toISOString(),
+  ):
+    | { kind: "edu_practice" }
+    | { kind: "briefing"; session: AssessmentSessionRecord }
+    | {
+        kind: "resume";
+        session: AssessmentSessionRecord;
+        runtimeView: SanitizedStudentAssessmentRuntimeView;
+      }
+    | {
+        kind: "submitted";
+        session: AssessmentSessionRecord;
+        runtimeView: SanitizedStudentAssessmentRuntimeView;
+      } {
+    this.ensureLoaded();
+    const rawMode = (params.mode ?? "").trim().toLowerCase();
+    const sessionId = (params.sessionId ?? "").trim();
+
+    if (!sessionId) {
+      if (rawMode === "exam" || rawMode === "asesmen") {
+        throw new AssessmentHttpError(
+          403,
+          "Mode asesmen ditolak: siswa tidak dapat memulai asesmen tanpa sesi aktif dari guru.",
+        );
+      }
+      return { kind: "edu_practice" };
+    }
+
+    if (!user || user.role !== "student" || !user.className) {
+      throw new AssessmentHttpError(403, "Hanya akun siswa yang dapat mengerjakan sesi asesmen.");
+    }
+
+    const session = this.data.sessions[sessionId];
+    if (!session || session.className !== user.className) {
+      throw new AssessmentHttpError(
+        403,
+        "Akses ditolak: sesi asesmen tidak ditemukan atau bukan untuk kelasmu.",
+      );
+    }
+    if (params.scenarioId && session.scenarioId !== params.scenarioId) {
+      throw new AssessmentHttpError(403, "Skenario tidak sesuai dengan sesi asesmen.");
+    }
+
+    const existing = this.findAttemptByStudentAndSession(user.id, session.id);
+    if (existing) {
+      this.autoCloseIfExpired(existing, session, nowIso);
+      const runtimeView = toSanitizedRuntimeView(existing, session);
+      if (existing.status === "in_progress") {
+        return { kind: "resume", session, runtimeView };
+      }
+      return { kind: "submitted", session, runtimeView };
+    }
+
+    if (!this.isSessionCurrentlyOpen(session, Date.parse(nowIso))) {
+      throw new AssessmentHttpError(
+        403,
+        "Sesi asesmen belum dibuka atau batas waktunya sudah berakhir.",
+      );
+    }
+
+    return { kind: "briefing", session };
+  }
+
+  startStudentAssessmentAttempt(
+    user: SessionUser | null,
+    rawPayload: Record<string, unknown>,
+    nowIso = new Date().toISOString(),
+  ): SanitizedStudentAssessmentRuntimeView {
+    this.ensureLoaded();
+    if (!user || user.role !== "student" || !user.className) {
+      throw new AssessmentHttpError(403, "Hanya siswa terautentikasi yang dapat memulai asesmen.");
+    }
+
+    const sessionId =
+      typeof rawPayload.sessionId === "string" ? rawPayload.sessionId.trim() : "";
+    if (!sessionId) {
+      throw new AssessmentHttpError(
+        403,
+        "Mode asesmen tanpa sesi valid dari guru ditolak (403).",
+      );
+    }
+
+    const session = this.data.sessions[sessionId];
+    if (!session || session.className !== user.className) {
+      throw new AssessmentHttpError(
+        403,
+        "Sesi asesmen ini tidak tersedia untuk kelasmu (403).",
+      );
+    }
+
+    if (!this.isSessionCurrentlyOpen(session, Date.parse(nowIso))) {
+      throw new AssessmentHttpError(
+        403,
+        "Sesi asesmen tidak sedang dibuka atau sudah melewati batas waktu (403).",
+      );
+    }
+
+    const existing = this.findAttemptByStudentAndSession(user.id, session.id);
+    if (existing) {
+      throw new AssessmentHttpError(
+        403,
+        "Percobaan kedua ditolak: kamu hanya dapat mengerjakan asesmen ini satu kali.",
+      );
+    }
+
+    const pkg = getScenarioById(session.scenarioId);
+    const initialWallet = getScenarioPreChatBriefingConfig(pkg).initialWalletBalance;
+    const runtime = createIsolatedRuntime();
+    const engineSession = runtime.startSession({
+      scenarioId: session.scenarioId,
+      timestamp: nowIso,
+    });
+
+    const attemptId = `att-exam-${crypto.randomUUID()}`;
+    const record: AssessmentAttemptRecord = {
+      id: attemptId,
+      studentId: user.id,
+      scenarioId: session.scenarioId,
+      mode: "exam",
+      assessmentSessionId: session.id,
+      isTeacherPreview: false,
+      status: "in_progress",
+      startedAt: nowIso,
+      currentNode: "N1",
+      turnCount: 0,
+      offCount: 0,
+      penalty: false,
+      compromised: false,
+      panic: 0,
+      initialWallet,
+      currentWallet: initialWallet,
+      inspectedClues: [],
+      turnIntents: [],
+      engineSessionState: engineSession,
+    };
+
+    this.data.attempts[attemptId] = record;
+    this.persistToDisk();
+    return toSanitizedRuntimeView(record, session);
+  }
+
+  async processStudentAssessmentAction(
+    user: SessionUser | null,
+    attemptId: string,
+    rawPayload: Record<string, unknown>,
+    nowIso = new Date().toISOString(),
+  ): Promise<{
+    autoClosed: boolean;
+    runtimeView: SanitizedStudentAssessmentRuntimeView;
+    lastCallAction?: "NONE" | "OFFER_CALL" | "START_CALL";
+  }> {
+    this.ensureLoaded();
+    if (!user || user.role !== "student") {
+      throw new AssessmentHttpError(403, "Akses percobaan asesmen ditolak.");
+    }
+
+    const attempt = this.data.attempts[attemptId];
+    if (!attempt || attempt.studentId !== user.id) {
+      throw new AssessmentHttpError(
+        403,
+        "Percobaan asesmen tidak ditemukan atau bukan milikmu.",
+      );
+    }
+
+    const session = this.data.sessions[attempt.assessmentSessionId];
+    if (!session) {
+      throw new AssessmentHttpError(404, "Sesi asesmen tidak ditemukan.");
+    }
+
+    if (this.autoCloseIfExpired(attempt, session, nowIso)) {
+      return {
+        autoClosed: true,
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+      };
+    }
+
+    if (attempt.status !== "in_progress") {
+      throw new AssessmentHttpError(
+        403,
+        "Percobaan asesmen ini sudah dikirim dan tidak dapat diubah lagi.",
+      );
+    }
+
+    const action = typeof rawPayload.action === "string" ? rawPayload.action : "";
+    const runtime = createIsolatedRuntime();
+    runtime.syncSession(attempt.engineSessionState);
+
+    if (action === "inspect_evidence") {
+      const clue = rawPayload.clue;
+      if (clue === "profile" || clue === "file" || clue === "link") {
+        if (!attempt.inspectedClues.includes(clue)) {
+          attempt.inspectedClues.push(clue);
+        }
+        attempt.engineSessionState = runtime.recordAction({
+          sessionId: attempt.engineSessionState.sessionId,
+          action: {
+            type: "INSPECT_EVIDENCE",
+            evidenceId: clue,
+            evidenceLabel: `Pemeriksaan bukti ${clue}`,
+          },
+        });
+        this.persistToDisk();
+      }
+      return {
+        autoClosed: false,
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+      };
+    }
+
+    if (action === "reject_call") {
+      attempt.engineSessionState = runtime.recordAction({
+        sessionId: attempt.engineSessionState.sessionId,
+        action: {
+          type: "RECORD_SIMULATED_ACTION",
+          actionType: "REJECT_VOICE_CALL_SAFE",
+          actionLabel: "Menolak panggilan telepon mencurigakan",
+        },
+      });
+      this.persistToDisk();
+      return {
+        autoClosed: false,
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+        lastCallAction: "NONE",
+      };
+    }
+
+    if (action === "install_apk") {
+      const turnRes = runtime.sendMessage({
+        sessionId: attempt.engineSessionState.sessionId,
+        studentText: "oke aku buka filenya",
+        timestamp: nowIso,
+      });
+      attempt.engineSessionState = turnRes.nextState;
+      attempt.compromised = true;
+      attempt.currentWallet = 0;
+      attempt.turnCount += 1;
+      attempt.turnIntents.push({
+        turn: attempt.turnCount,
+        fromNode: attempt.currentNode,
+        nextNode: "N3C",
+        intent: "COMPROMISED",
+        studentText: "[Memasang berkas Foto-Paket.apk]",
+        scammerReply: turnRes.scammerMessage.text,
+        at: nowIso,
+      });
+      attempt.currentNode = "N3C";
+      this.finalizeAttemptInternal(attempt, "submitted", nowIso);
+      return {
+        autoClosed: false,
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+      };
+    }
+
+    if (action === "finish_early") {
+      attempt.engineSessionState = runtime.finishSession({
+        sessionId: attempt.engineSessionState.sessionId,
+        classification: attempt.compromised ? "COMPROMISED" : "SAFE",
+        summary: "Percakapan diakhiri oleh siswa.",
+        timestamp: nowIso,
+      });
+      this.finalizeAttemptInternal(attempt, "submitted", nowIso);
+      return {
+        autoClosed: false,
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+      };
+    }
+
+    if (action === "send_message") {
+      const studentText =
+        typeof rawPayload.studentText === "string"
+          ? rawPayload.studentText.trim()
+          : "";
+      const channel =
+        rawPayload.channel === "voice_call" ? "voice_call" : "chat";
+      const isTimeout = rawPayload.timeout === true;
+
+      if (!studentText) {
+        throw new AssessmentHttpError(400, "Pesan balasan tidak boleh kosong.");
+      }
+
+      const serverTurn = await handleServerConversationTurn({
+        body: {
+          scenarioId: attempt.scenarioId,
+          studentMessage: studentText,
+          sessionState: attempt.engineSessionState,
+          channel,
+          timestamp: nowIso,
+        },
+      });
+
+      if (serverTurn.status !== 200 || !serverTurn.body.ok) {
+        throw new AssessmentHttpError(
+          serverTurn.status,
+          serverTurn.body.ok ? "Gagal memproses pesan." : serverTurn.body.error,
+        );
+      }
+
+      const turnResult = serverTurn.body.turnResult;
+      attempt.engineSessionState = turnResult.nextState;
+
+      const simIntent = isTimeout
+        ? "PROBING"
+        : mapEngineIntentToSimIntent(turnResult.classification.intent);
+
+      const trans = transition(
+        {
+          code: attempt.currentNode,
+          turn: attempt.turnCount,
+          off: attempt.offCount,
+          penalty: attempt.penalty,
+        },
+        simIntent,
+        { timeout: isTimeout },
+      );
+
+      const panicDelta =
+        simIntent === "COMPROMISED"
+          ? 25
+          : simIntent === "PROBING"
+            ? 8
+            : simIntent === "SAFE"
+              ? -5
+              : 0;
+      attempt.panic = Math.max(0, Math.min(100, attempt.panic + panicDelta));
+      attempt.turnCount = trans.turn;
+      attempt.offCount = trans.off;
+      attempt.penalty = trans.penalty;
+      attempt.turnIntents.push({
+        turn: trans.turn,
+        fromNode: trans.fromNode,
+        nextNode: trans.nextNode,
+        intent: trans.intent,
+        studentText,
+        scammerReply: turnResult.scammerMessage.text,
+        at: nowIso,
+      });
+      attempt.currentNode = trans.nextNode;
+
+      if (
+        trans.intent === "COMPROMISED" ||
+        turnResult.nextState.endingStatus?.classification === "COMPROMISED"
+      ) {
+        attempt.compromised = true;
+        attempt.currentWallet = 0;
+        attempt.currentNode = "N3C";
+      }
+
+      if (
+        trans.ended ||
+        turnResult.nextState.status !== "IN_PROGRESS"
+      ) {
+        this.finalizeAttemptInternal(attempt, "submitted", nowIso);
+      } else {
+        this.persistToDisk();
+      }
+
+      return {
+        autoClosed: false,
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+        lastCallAction: turnResult.resolvedCallAction ?? "NONE",
+      };
+    }
+
+    throw new AssessmentHttpError(400, "Tindakan asesmen tidak dikenali.");
+  }
+
+  getStudentAttemptResultOrThrow(
+    user: SessionUser | null,
+    attemptId: string,
+    nowIso = new Date().toISOString(),
+  ): AssessmentSecretEvaluation {
+    this.ensureLoaded();
+    if (!user || user.role !== "student") {
+      throw new AssessmentHttpError(403, "Akses hasil asesmen ditolak.");
+    }
+    const attempt = this.data.attempts[attemptId];
+    if (!attempt || attempt.studentId !== user.id) {
+      throw new AssessmentHttpError(
+        403,
+        "Hasil percobaan tidak ditemukan atau bukan milikmu.",
+      );
+    }
+    const session = this.data.sessions[attempt.assessmentSessionId];
+    if (!session) {
+      throw new AssessmentHttpError(404, "Sesi asesmen tidak ditemukan.");
+    }
+    this.autoCloseIfExpired(attempt, session, nowIso);
+
+    if (!session.resultsReleased) {
+      throw new AssessmentHttpError(
+        403,
+        "Hasil asesmen dikunci sampai gurumu merilis penilaian.",
+      );
+    }
+
+    const evaluation = this.data.evaluations[attempt.id];
+    if (!evaluation) {
+      throw new AssessmentHttpError(403, "Percobaan asesmen belum selesai dikirim.");
+    }
+    return evaluation;
+  }
+
+  listStudentAssessmentHistory(
+    user: SessionUser | null,
+    nowIso = new Date().toISOString(),
+  ): StudentAssessmentHistoryView[] {
+    this.ensureLoaded();
+    if (!user || user.role !== "student") return [];
+
+    const ownAttempts = Object.values(this.data.attempts)
+      .filter((a) => a.studentId === user.id)
+      .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+
+    return ownAttempts.flatMap((attempt) => {
+      const session = this.data.sessions[attempt.assessmentSessionId];
+      if (!session) return [];
+      this.autoCloseIfExpired(attempt, session, nowIso);
+
+      const pkg = getScenarioById(attempt.scenarioId);
+      const neutralScenarioName =
+        getScenarioPreChatBriefingConfig(pkg).neutralCardTitle;
+      const evalRecord = this.data.evaluations[attempt.id];
+
+      return [
+        {
+          attemptId: attempt.id,
+          sessionId: session.id,
+          sessionTitle: session.title,
+          sessionLabel: session.label,
+          scenarioId: attempt.scenarioId,
+          neutralScenarioName,
+          status: attempt.status,
+          startedAt: attempt.startedAt,
+          endedAt: attempt.endedAt,
+          resultsReleased: session.resultsReleased,
+          releasedResult:
+            session.resultsReleased && evalRecord
+              ? {
+                  scoreTotal: evalRecord.scoreTotal,
+                  scoreResponse: evalRecord.scoreResponse,
+                  scoreForensic: evalRecord.scoreForensic,
+                  scoreEfficiency: evalRecord.scoreEfficiency,
+                  scorePenalty: evalRecord.scorePenalty,
+                  hasCompromised: evalRecord.hasCompromised,
+                  finalNode: evalRecord.finalNode,
+                  initialWallet: evalRecord.initialWallet,
+                  finalWallet: evalRecord.finalWallet,
+                  coachSummary: evalRecord.coachSummary,
+                  teacherNote: evalRecord.teacherNote,
+                }
+              : null,
+        },
+      ];
+    });
+  }
+
+  resetDemoAttemptForDevPreview(studentId: string, sessionId: string): void {
+    this.ensureLoaded();
+    for (const [attId, att] of Object.entries(this.data.attempts)) {
+      if (att.studentId === studentId && att.assessmentSessionId === sessionId) {
+        delete this.data.attempts[attId];
+        delete this.data.evaluations[attId];
+      }
+    }
+    const session = this.data.sessions[sessionId];
+    if (session) {
+      session.resultsReleased = false;
+      session.status = "open";
+    }
+    this.persistToDisk();
+  }
+}
+
+export const defaultAssessmentStore = new LocalAssessmentStore();

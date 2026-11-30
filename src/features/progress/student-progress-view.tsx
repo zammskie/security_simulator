@@ -11,26 +11,34 @@ import {
   ScenarioStatusPill,
   SectionHeader,
   SurfaceCard,
-} from "@/components/ui";
+} from "../../components/ui";
+import { StudentAssessmentHistorySection } from "../assessments/student-assessment-history-section";
 import {
   ENDING_CLASSIFICATION_LABEL,
   formatDate,
   formatDateTime,
   formatTime,
-} from "@/lib/format";
-import type { StudentProgress } from "@/types";
+} from "../../lib/format";
+import type {
+  StudentAssessmentHistoryView,
+  StudentProgress,
+} from "../../types";
 
 export function StudentProgressView({
   progress,
+  assessmentHistory = [],
 }: {
   progress: StudentProgress;
+  assessmentHistory?: StudentAssessmentHistoryView[];
 }) {
   return (
     <div className="space-y-6">
       <PageHeader
         title="Riwayat & Rapor Latihan"
-        description="Lihat hasil keputusanmu di ruang chat, bukti yang berhasil kamu periksa, serta progres bacaan materi."
+        description="Lihat hasil keputusanmu di ruang chat, status asesmen dari guru, serta progres bacaan materi."
       />
+
+      <StudentAssessmentHistorySection items={assessmentHistory} />
 
       {/* Ringkasan Cepat */}
       <div className="grid gap-4 sm:grid-cols-3">

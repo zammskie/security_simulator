@@ -6,6 +6,7 @@ import {
 } from "@/features/auth/session";
 import { StudentProgressView } from "@/features/progress";
 import { getServices } from "@/lib/services";
+import { defaultAssessmentStore } from "@/lib/services/assessment-store";
 
 export const metadata: Metadata = {
   title: "Progres & Riwayat Interaksi",
@@ -21,5 +22,12 @@ export default async function StudentProgressPage() {
     notFound();
   }
 
-  return <StudentProgressView progress={progress} />;
+  const assessmentHistory = defaultAssessmentStore.listStudentAssessmentHistory(user);
+
+  return (
+    <StudentProgressView
+      progress={progress}
+      assessmentHistory={assessmentHistory}
+    />
+  );
 }

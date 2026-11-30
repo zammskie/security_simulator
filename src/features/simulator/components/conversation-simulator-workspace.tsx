@@ -569,16 +569,18 @@ export function ConversationSimulatorWorkspace({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-bold">
                   {apkTrap.mode === "exam"
-                    ? "Sesi selesai · Hasil terkunci di rapor"
+                    ? "Sudah dikirim. Hasil akan dibuka oleh gurumu."
                     : "Percakapan selesai"}
                 </p>
-                <button
-                  type="button"
-                  onClick={handleRestartSession}
-                  className="cursor-pointer font-bold text-brand hover:underline"
-                >
-                  Ulangi
-                </button>
+                {apkTrap.mode !== "exam" && (
+                  <button
+                    type="button"
+                    onClick={handleRestartSession}
+                    className="cursor-pointer font-bold text-brand hover:underline"
+                  >
+                    Ulangi
+                  </button>
+                )}
               </div>
               <p className="mt-1 leading-relaxed text-fg-muted">
                 {apkTrap.mode === "exam"

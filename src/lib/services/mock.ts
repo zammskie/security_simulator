@@ -1,4 +1,5 @@
 import {
+  ALL_STUDENTS,
   ASSIGNMENTS,
   ATTEMPTS,
   CLASS_GROUPS,
@@ -176,10 +177,12 @@ export const mockServices: AppServices = {
           displayName: teacher.fullName,
           shortName: "Bu Rina",
           subtitle: `Guru ${teacher.subject} · ${group.name}`,
+          classId: group.id,
+          className: group.name,
         };
       }
       const student =
-        STUDENTS.find((s) => s.id === (studentId ?? PREVIEW_STUDENT_ID)) ?? STUDENTS[0]!;
+        ALL_STUDENTS.find((s) => s.id === (studentId ?? PREVIEW_STUDENT_ID)) ?? STUDENTS[0]!;
       const group = CLASS_GROUPS.find((c) => c.id === student.classId) ?? CLASS_GROUPS[0]!;
       return {
         id: student.id,
@@ -187,6 +190,8 @@ export const mockServices: AppServices = {
         displayName: student.fullName,
         shortName: student.nickname,
         subtitle: `Kelas ${group.name} · NIS ${student.nis}`,
+        classId: group.id,
+        className: group.name,
       };
     },
     async getPreviewStudents() {

@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { EmptyState, SearchField } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { MATERIAL_CATEGORY_LABEL } from "../../lib/format";
 import type { MaterialCategory, StudentMaterialState } from "../../types";
 import {
-  SCENARIO_MODE_STORAGE_KEY,
   type ScenarioListModeSelection,
   resolveLinkedScenarioPracticeLabel,
 } from "../scenarios/scenario-card-view";
@@ -31,7 +30,7 @@ const ALL_MATERIAL_CATEGORIES: MaterialCategory[] = [
 export function StudentMaterialsList({
   items,
   materialPointsTotal = 0,
-  initialScenarioMode = null,
+  initialScenarioMode = "edu",
 }: {
   items: StudentMaterialState[];
   materialPointsTotal?: number;
@@ -39,23 +38,7 @@ export function StudentMaterialsList({
 }) {
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("ALL");
   const [query, setQuery] = useState("");
-  const [scenarioMode, setScenarioMode] =
-    useState<ScenarioListModeSelection>(initialScenarioMode);
-
-  useEffect(() => {
-    if (initialScenarioMode !== null) return;
-    const timer = setTimeout(() => {
-      try {
-        const stored = sessionStorage.getItem(SCENARIO_MODE_STORAGE_KEY);
-        if (stored === "edu" || stored === "exam") {
-          setScenarioMode(stored);
-        }
-      } catch {
-        // Abaikan jika penyimpanan sesi dibatasi
-      }
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [initialScenarioMode]);
+  const scenarioMode = initialScenarioMode;
 
   const firstRecommendedId = useMemo(
     () =>

@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { ChevronRight, Lock } from "lucide-react";
-import { Badge, SurfaceCard } from "@/components/ui";
-import { cn } from "@/lib/cn";
-import type { ScenarioId, StudentScenarioState } from "@/types";
+import { Badge, SurfaceCard } from "../../components/ui";
+import { cn } from "../../lib/cn";
+import type { ScenarioId, StudentScenarioState } from "../../types";
 import {
   SCENARIO_MODE_STORAGE_KEY,
   type ScenarioListModeSelection,
@@ -40,7 +40,7 @@ export function ScenarioChatInboxList({
         const cardView = resolveScenarioCatalogCardView(entry, selectedMode);
         const isSelected = selectedId === scenario.id;
         const targetHref = cardView.isPlayable
-          ? `/student/scenarios/${scenario.id}/simulate?mode=${cardView.resolvedSimMode}`
+          ? `/student/scenarios/${scenario.id}/simulate`
           : `/student/scenarios/${scenario.id}`;
 
         return (
@@ -113,9 +113,6 @@ export function ScenarioChatInboxList({
                     <Badge tone="neutral">
                       sekitar {scenario.estimatedMinutes} menit
                     </Badge>
-                    {selectedMode === "exam" && (
-                      <Badge tone="warn">Mode Asesmen</Badge>
-                    )}
                     {attemptCount > 0 && (
                       <span className="num-tabular text-xs text-fg-subtle">
                         · {attemptCount}x dicoba

@@ -1,8 +1,10 @@
 "use client";
 
 import {
+  BookOpen,
   Bug,
   CheckCircle2,
+  ClipboardCheck,
   PauseCircle,
   RotateCcw,
   Search,
@@ -21,12 +23,12 @@ export interface SimulatorCompanionPanelProps {
   isInactive: boolean;
   canShowDevDebug: boolean;
   debugMode: boolean;
-  onChangeMode: (next: SimMode) => void;
+  onChangeMode?: (next: SimMode) => void;
   onInspectSender: () => void;
-  onRestart: () => void;
+  onRestart?: () => void;
   onFinishEarly: () => void;
-  onPause: () => void;
-  onToggleDebug: () => void;
+  onPause?: () => void;
+  onToggleDebug?: () => void;
   compact?: boolean;
 }
 
@@ -38,7 +40,6 @@ export function SimulatorCompanionPanel({
   isInactive,
   canShowDevDebug,
   debugMode,
-  onChangeMode,
   onInspectSender,
   onRestart,
   onFinishEarly,
@@ -47,48 +48,38 @@ export function SimulatorCompanionPanel({
   compact = false,
 }: SimulatorCompanionPanelProps) {
   const shortName = persona.displayName.split("—")[0]?.trim() || persona.displayName;
+  const isExam = mode === "exam";
 
   return (
     <div className={cn("flex flex-col gap-3.5", compact ? "p-3.5" : "")}>
-      {/* Mode Latihan */}
-      <SurfaceCard className="space-y-2.5 p-4">
-        <p className="text-xs font-bold text-fg">Mode Latihan</p>
-        <div
-          role="group"
-          aria-label="Pilih mode simulasi"
-          className="grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1"
-        >
-          <button
-            type="button"
-            onClick={() => onChangeMode("edu")}
-            aria-pressed={mode === "edu"}
+      {/* Info Mode Statis (Bukan Tombol Pemilih Mode) */}
+      <SurfaceCard className="space-y-2 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <span
             className={cn(
-              "min-h-10 cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold transition-colors",
-              mode === "edu"
-                ? "bg-surface text-brand shadow-2xs"
-                : "text-fg-muted hover:text-fg",
+              "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold",
+              isExam
+                ? "bg-accent-soft text-warn-fg"
+                : "bg-brand-soft text-brand",
             )}
           >
-            Edukasi
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeMode("exam")}
-            aria-pressed={mode === "exam"}
-            className={cn(
-              "min-h-10 cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold transition-colors",
-              mode === "exam"
-                ? "bg-surface text-fg shadow-2xs"
-                : "text-fg-muted hover:text-fg",
+            {isExam ? (
+              <>
+                <ClipboardCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Asesmen Guru</span>
+              </>
+            ) : (
+              <>
+                <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Mode Edukasi</span>
+              </>
             )}
-          >
-            Asesmen
-          </button>
+          </span>
         </div>
         <p className="text-xs leading-relaxed text-fg-muted">
-          {mode === "edu"
-            ? "Catatan pelatih dan indikator tampil selama ngobrol."
-            : "Tanpa bantuan selama sesi. Skor dibuka di rapor akhir."}
+          {isExam
+            ? "Satu kali pengerjaan tanpa petunjuk. Hasil penilaian dibuka oleh gurumu."
+            : "Catatan pelatih dan indikator tampil selama ngobrol."}
         </p>
       </SurfaceCard>
 
@@ -96,10 +87,12 @@ export function SimulatorCompanionPanel({
       <SurfaceCard className="space-y-3 p-4">
         <div className="flex items-center gap-3">
           <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent font-display text-sm font-bold text-accent-ink">
-            KK
+            {isExam ? "PK" : "KK"}
           </span>
           <div className="min-w-0">
-            <p className="truncate text-sm font-bold text-fg">{shortName}</p>
+            <p className="truncate text-sm font-bold text-fg">
+              {isExam ? "Pengirim Pesan" : shortName}
+            </p>
             <p className="num-tabular text-xs text-fg-muted">{persona.contactLabel}</p>
           </div>
         </div>
@@ -117,7 +110,9 @@ export function SimulatorCompanionPanel({
           <Search className="h-4 w-4 shrink-0" />
           <span>
             {isSenderInspected
-              ? "Profil Pengirim Sudah Diperiksa (+10)"
+              ? isExam
+                ? "Profil Pengirim Sudah Diperiksa"
+                : "Profil Pengirim Sudah Diperiksa (+10)"
               : "Periksa Profil Pengirim"}
           </span>
         </button>
@@ -125,24 +120,27 @@ export function SimulatorCompanionPanel({
         {isSenderInspected && (
           <div className="rounded-xl bg-surface-2 p-3 text-xs leading-relaxed text-fg-muted">
             Nomor pribadi biasa (<span className="num-tabular">{persona.contactLabel}</span>),
-            bukan akun bisnis resmi ekspedisi, dan tidak terhubung ke sistem resi toko.
+            bukan akun bisnis resmi ekspedisi.
           </div>
         )}
 
         {isFileInspected && (
           <p className="text-xs font-semibold text-safe">
-            Properti berkas lampiran sudah diperiksa (+10).
+            {isExam
+              ? "Properti berkas lampiran sudah diperiksa."
+              : "Properti berkas lampiran sudah diperiksa (+10)."}
           </p>
         )}
       </SurfaceCard>
 
-      {/* Kontrol Sesi */}
+      {/* Kontrol Sesi (Pada Asesmen: hanya Akhiri Percakapan; tanpa Ulangi, Jeda, dan Debug) */}
       <SurfaceCard className="space-y-2 p-4">
         <p className="text-xs font-bold text-fg">Kontrol Sesi</p>
         <div className="grid gap-2">
           {!isInactive && (
             <button
               type="button"
+              data-finish-conversation-btn="true"
               onClick={onFinishEarly}
               className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-semibold text-fg transition-colors hover:border-brand hover:text-brand"
             >
@@ -150,30 +148,35 @@ export function SimulatorCompanionPanel({
               <span>Akhiri Percakapan</span>
             </button>
           )}
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={onRestart}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-semibold text-fg transition-colors hover:border-brand hover:text-brand"
-            >
-              <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-              <span>Ulangi</span>
-            </button>
-            {!isInactive ? (
-              <button
-                type="button"
-                onClick={onPause}
-                className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-semibold text-fg-muted transition-colors hover:border-line-strong hover:text-fg"
-              >
-                <PauseCircle className="h-3.5 w-3.5 shrink-0" />
-                <span>Jeda</span>
-              </button>
-            ) : (
-              <span />
-            )}
-          </div>
 
-          {canShowDevDebug && (
+          {!isExam && (
+            <div className="grid grid-cols-2 gap-2">
+              {onRestart && (
+                <button
+                  type="button"
+                  onClick={onRestart}
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-semibold text-fg transition-colors hover:border-brand hover:text-brand"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                  <span>Ulangi</span>
+                </button>
+              )}
+              {!isInactive && onPause ? (
+                <button
+                  type="button"
+                  onClick={onPause}
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-semibold text-fg-muted transition-colors hover:border-line-strong hover:text-fg"
+                >
+                  <PauseCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>Jeda</span>
+                </button>
+              ) : (
+                <span />
+              )}
+            </div>
+          )}
+
+          {!isExam && canShowDevDebug && onToggleDebug && (
             <button
               type="button"
               onClick={onToggleDebug}

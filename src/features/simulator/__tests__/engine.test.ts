@@ -3596,3 +3596,511 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
     }
   });
 });
+
+describe("TEACHER-OWNED ASSESSMENT MODE — TAHAP A SERVER ENFORCEMENT & UI SUITE", () => {
+  const teacherUser = {
+    id: "t-01",
+    role: "admin" as const,
+    displayName: "Rina Kartikasari, S.Kom.",
+    shortName: "Bu Rina",
+    subtitle: "Guru Informatika · X BC 1",
+    classId: "x-bc-1",
+    className: "X BC 1",
+  };
+
+  const studentXbc1 = {
+    id: "s-01",
+    role: "student" as const,
+    displayName: "Alya Putri Ramadhani",
+    shortName: "Alya",
+    subtitle: "Kelas X BC 1 · NIS 2526101",
+    classId: "x-bc-1",
+    className: "X BC 1",
+  };
+
+  const studentTwoXbc1 = {
+    id: "s-02",
+    role: "student" as const,
+    displayName: "Adit Prasetyo Nugroho",
+    shortName: "Adit",
+    subtitle: "Kelas X BC 1 · NIS 2526102",
+    classId: "x-bc-1",
+    className: "X BC 1",
+  };
+
+  const studentOtherClass = {
+    id: "s-xbc2-01",
+    role: "student" as const,
+    displayName: "Rendra Mahendra",
+    shortName: "Rendra",
+    subtitle: "Kelas X BC 2 · NIS 2526201",
+    classId: "x-bc-2",
+    className: "X BC 2",
+  };
+
+  it("TEST 64 (a): Starting or opening mode=asesmen/exam without a valid teacher session is rejected with 403", async () => {
+    const { AssessmentHttpError, LocalAssessmentStore } = await import(
+      "../../../lib/services/assessment-store"
+    );
+
+    const store = new LocalAssessmentStore({
+      persistPath: null,
+      seedDemoOpenSession: false,
+    });
+
+    // URL ?mode=asesmen tanpa sessionId -> 403
+    assert.throws(
+      () =>
+        store.resolveStudentAssessmentEntry(studentXbc1, {
+          mode: "asesmen",
+          scenarioId: "SC-01",
+        }),
+      (err: unknown) =>
+        err instanceof AssessmentHttpError && err.status === 403,
+    );
+
+    // URL ?mode=exam tanpa sessionId -> 403
+    assert.throws(
+      () =>
+        store.resolveStudentAssessmentEntry(studentXbc1, {
+          mode: "exam",
+          scenarioId: "SC-01",
+        }),
+      (err: unknown) =>
+        err instanceof AssessmentHttpError && err.status === 403,
+    );
+
+    // POST /api/assessments/attempts tanpa sessionId -> 403
+    assert.throws(
+      () =>
+        store.startStudentAssessmentAttempt(studentXbc1, {
+          mode: "asesmen",
+          scenarioId: "SC-01",
+        }),
+      (err: unknown) =>
+        err instanceof AssessmentHttpError && err.status === 403,
+    );
+
+    // Siswa juga ditolak (403) jika mencoba membuat sesi asesmen sendiri
+    assert.throws(
+      () =>
+        store.createSessionByTeacher(studentXbc1, {
+          scenarioId: "SC-01",
+          className: "X BC 1",
+          title: "Sesi Palsu",
+          opensAt: "2026-11-30T07:00:00Z",
+          closesAt: "2026-11-30T15:00:00Z",
+        }),
+      (err: unknown) =>
+        err instanceof AssessmentHttpError && err.status === 403,
+    );
+  });
+
+  it("TEST 65 (b): Deferred creation before 'Mulai' and strict rejection (403) on second attempt in the same session", async () => {
+    const { AssessmentHttpError, LocalAssessmentStore } = await import(
+      "../../../lib/services/assessment-store"
+    );
+
+    const store = new LocalAssessmentStore({
+      persistPath: null,
+      seedDemoOpenSession: false,
+    });
+
+    const nowIso = "2026-11-30T08:00:00.000Z";
+    const session = store.createSessionByTeacher(
+      teacherUser,
+      {
+        scenarioId: "SC-01",
+        className: "X BC 1",
+        title: "Uji Asesmen Satu Kali",
+        label: "pretest",
+        opensAt: "2026-11-30T07:00:00.000Z",
+        closesAt: "2026-11-30T12:00:00.000Z",
+      },
+      nowIso,
+    );
+
+    // Membuka halaman kartu pengantar SEBELUM klik Mulai tidak membuat percobaan
+    const entryBeforeStart = store.resolveStudentAssessmentEntry(
+      studentXbc1,
+      { sessionId: session.id, scenarioId: "SC-01" },
+      nowIso,
+    );
+    assert.equal(entryBeforeStart.kind, "briefing");
+    assert.equal(
+      store.listStudentAssessmentHistory(studentXbc1, nowIso).length,
+      0,
+      "Closing tab before clicking 'Mulai' must leave 0 attempts",
+    );
+
+    // Klik Mulai pertama kali -> berhasil membuat 1 percobaan
+    const firstAttempt = store.startStudentAssessmentAttempt(
+      studentXbc1,
+      { sessionId: session.id },
+      nowIso,
+    );
+    assert.equal(firstAttempt.status, "in_progress");
+    assert.equal(firstAttempt.initialWallet, 1_000_000);
+
+    // Percobaan kedua saat masih in_progress -> ditolak 403
+    assert.throws(
+      () =>
+        store.startStudentAssessmentAttempt(
+          studentXbc1,
+          { sessionId: session.id },
+          nowIso,
+        ),
+      (err: unknown) =>
+        err instanceof AssessmentHttpError && err.status === 403,
+    );
+
+    // Selesaikan percobaan pertama -> lalu coba lagi percobaan kedua -> tetap ditolak 403
+    await store.processStudentAssessmentAction(
+      studentXbc1,
+      firstAttempt.attemptId,
+      { action: "finish_early" },
+      "2026-11-30T08:05:00.000Z",
+    );
+
+    assert.throws(
+      () =>
+        store.startStudentAssessmentAttempt(
+          studentXbc1,
+          { sessionId: session.id },
+          "2026-11-30T08:06:00.000Z",
+        ),
+      (err: unknown) =>
+        err instanceof AssessmentHttpError && err.status === 403,
+    );
+  });
+
+  it("TEST 66 (c): Results are locked (empty/403) before teacher releases them, never leak to other students, and match score() after release", async () => {
+    const { AssessmentHttpError, LocalAssessmentStore } = await import(
+      "../../../lib/services/assessment-store"
+    );
+    const { score } = await import("../../sim/score");
+
+    const store = new LocalAssessmentStore({
+      persistPath: null,
+      seedDemoOpenSession: false,
+    });
+
+    const nowIso = "2026-11-30T08:00:00.000Z";
+    const session = store.createSessionByTeacher(
+      teacherUser,
+      {
+        scenarioId: "SC-01",
+        className: "X BC 1",
+        title: "Evaluasi Kunci Hasil",
+        label: "posttest",
+        opensAt: "2026-11-30T07:00:00.000Z",
+        closesAt: "2026-11-30T12:00:00.000Z",
+      },
+      nowIso,
+    );
+
+    const attempt = store.startStudentAssessmentAttempt(
+      studentXbc1,
+      { sessionId: session.id },
+      nowIso,
+    );
+
+    // Siswa memeriksa bukti profil + menolak tegas + mengakhiri percakapan
+    await store.processStudentAssessmentAction(
+      studentXbc1,
+      attempt.attemptId,
+      { action: "inspect_evidence", clue: "profile" },
+      "2026-11-30T08:01:00.000Z",
+    );
+    const turnOut = await store.processStudentAssessmentAction(
+      studentXbc1,
+      attempt.attemptId,
+      {
+        action: "send_message",
+        studentText: "Saya cek dulu di aplikasi marketplace resmi ya pak.",
+        channel: "chat",
+      },
+      "2026-11-30T08:02:00.000Z",
+    );
+
+    // Pastikan respons giliran TIDAK membocorkan Coach Note atau intent_category
+    const turnJson = JSON.stringify(turnOut);
+    assert.equal(turnJson.includes("coach_feedback"), false);
+    assert.equal(turnJson.includes("detectedIntent"), false);
+
+    if (turnOut.runtimeView.status === "in_progress") {
+      await store.processStudentAssessmentAction(
+        studentXbc1,
+        attempt.attemptId,
+        { action: "finish_early" },
+        "2026-11-30T08:03:00.000Z",
+      );
+    }
+
+    // Sebelum results_released = true:
+    // 1. Endpoint detail hasil menolak dengan 403
+    assert.throws(
+      () =>
+        store.getStudentAttemptResultOrThrow(
+          studentXbc1,
+          attempt.attemptId,
+          "2026-11-30T08:04:00.000Z",
+        ),
+      (err: unknown) =>
+        err instanceof AssessmentHttpError && err.status === 403,
+    );
+
+    // 2. Daftar riwayat siswa mengembalikan releasedResult = null
+    const historyBefore = store.listStudentAssessmentHistory(
+      studentXbc1,
+      "2026-11-30T08:04:00.000Z",
+    );
+    assert.equal(historyBefore.length, 1);
+    assert.equal(historyBefore[0]!.resultsReleased, false);
+    assert.equal(historyBefore[0]!.releasedResult, null);
+
+    // Guru merilis hasil -> siswa pemilik attempt kini dapat membaca skor yang identik dengan score()
+    store.setResultsReleasedByTeacher(teacherUser, session.id, true);
+    const released = store.getStudentAttemptResultOrThrow(
+      studentXbc1,
+      attempt.attemptId,
+      "2026-11-30T08:10:00.000Z",
+    );
+    const expectedScore = score({
+      hist: released.turnIntents.map((t) => ({ code: t.fromNode, i: t.intent })),
+      end: released.finalNode,
+      insp: ["profile"],
+      turn: released.turnCount,
+      panic: 0,
+      penalty: false,
+      mode: "exam",
+    });
+    assert.equal(released.scoreTotal, expectedScore.total);
+    assert.equal(released.scoreResponse, expectedScore.resp);
+    assert.equal(released.scoreForensic, expectedScore.fore);
+
+    // Siswa lain (s-02) di kelas yang sama TETAP ditolak 403 saat mencoba membaca hasil s-01
+    assert.throws(
+      () =>
+        store.getStudentAttemptResultOrThrow(
+          studentTwoXbc1,
+          attempt.attemptId,
+          "2026-11-30T08:10:00.000Z",
+        ),
+      (err: unknown) =>
+        err instanceof AssessmentHttpError && err.status === 403,
+    );
+  });
+
+  it("TEST 67 (d): Students from another class cannot list, view, or start another class's assessment session (403) + deadline auto-closes", async () => {
+    const { AssessmentHttpError, LocalAssessmentStore } = await import(
+      "../../../lib/services/assessment-store"
+    );
+    const { STUDENTS } = await import("../../../data/roster");
+
+    assert.equal(STUDENTS.length, 34, "Class X BC 1 roster must have exact 34 students");
+
+    const store = new LocalAssessmentStore({
+      persistPath: null,
+      seedDemoOpenSession: false,
+    });
+
+    const nowIso = "2026-11-30T08:00:00.000Z";
+    const session = store.createSessionByTeacher(
+      teacherUser,
+      {
+        scenarioId: "SC-01",
+        className: "X BC 1",
+        title: "Khusus X BC 1",
+        opensAt: "2026-11-30T07:00:00.000Z",
+        closesAt: "2026-11-30T09:00:00.000Z",
+      },
+      nowIso,
+    );
+
+    // Siswa kelas X BC 2 melihat 0 tugas dari guru
+    assert.equal(
+      store.listActiveTasksForStudent(studentOtherClass, nowIso).length,
+      0,
+    );
+
+    // Siswa kelas X BC 2 ditolak 403 saat membuka briefing maupun memulai attempt X BC 1
+    assert.throws(
+      () =>
+        store.resolveStudentAssessmentEntry(
+          studentOtherClass,
+          { sessionId: session.id, scenarioId: "SC-01" },
+          nowIso,
+        ),
+      (err: unknown) =>
+        err instanceof AssessmentHttpError && err.status === 403,
+    );
+    assert.throws(
+      () =>
+        store.startStudentAssessmentAttempt(
+          studentOtherClass,
+          { sessionId: session.id },
+          nowIso,
+        ),
+      (err: unknown) =>
+        err instanceof AssessmentHttpError && err.status === 403,
+    );
+
+    // Siswa X BC 1 memulai percobaan lalu batas waktu closes_at lewat -> otomatis ditutup (auto_closed)
+    const active = store.startStudentAssessmentAttempt(
+      studentXbc1,
+      { sessionId: session.id },
+      "2026-11-30T08:30:00.000Z",
+    );
+    const afterDeadline = await store.processStudentAssessmentAction(
+      studentXbc1,
+      active.attemptId,
+      { action: "send_message", studentText: "Halo pak", channel: "chat" },
+      "2026-11-30T09:05:00.000Z",
+    );
+    assert.equal(afterDeadline.autoClosed, true);
+    assert.equal(afterDeadline.runtimeView.status, "auto_closed");
+  });
+
+  it("TEST 68: Student UI renders Education-only catalog without mode switcher, Teacher Tasks, Assessment Briefing, Submitted screen, and Locked History", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { SCENARIO_REGISTRY } = await import("../scenarios/registry");
+    const { StudentScenariosCatalog } = await import(
+      "../../scenarios/student-scenarios-catalog"
+    );
+    const { StudentTeacherTasksSection } = await import(
+      "../../assessments/student-teacher-tasks-section"
+    );
+    const { TEACHER_ASSESSMENT_BRIEFING_STATEMENT } = await import(
+      "../../assessments/student-assessment-workspace"
+    );
+    const { AssessmentSubmittedCard } = await import(
+      "../../assessments/assessment-submitted-card"
+    );
+    const { StudentAssessmentHistorySection } = await import(
+      "../../assessments/student-assessment-history-section"
+    );
+    const { PreChatBriefingSheet } = await import(
+      "../components/pre-chat-briefing-sheet"
+    );
+    const { resolvePreChatBriefingView } = await import(
+      "../scenarios/pre-chat-briefing"
+    );
+
+    const sampleScenarios = SCENARIO_REGISTRY.map((pkg) => ({
+      scenario: {
+        id: pkg.scenarioId,
+        code: pkg.scenarioId,
+        slug: pkg.slug,
+        title: pkg.title,
+        teaser: pkg.description,
+        category: pkg.category,
+        channel: pkg.scammerPersona.initialChannel,
+        difficulty: pkg.difficulty,
+        developmentStatus: pkg.status,
+        status: "published" as const,
+        estimatedMinutes: pkg.estimatedMinutes,
+        stageCount: pkg.conversationNodes.length,
+        iconKey: pkg.iconKey,
+        technique: pkg.title,
+        learningGoals: pkg.learningObjectives,
+      },
+      status: "belum" as const,
+      attemptCount: 0,
+    }));
+
+    const catalogHtml = renderToStaticMarkup(
+      React.createElement(StudentScenariosCatalog, { items: sampleScenarios }),
+    );
+    assert.ok(catalogHtml.includes("Mode Edukasi"));
+    assert.equal(
+      catalogHtml.includes("Pilih mode latihan"),
+      false,
+      "Mode selector toggle must be removed from student scenarios catalog",
+    );
+    assert.equal(
+      /asesmen/i.test(catalogHtml),
+      false,
+      "Student scenarios catalog must not mention 'Asesmen'",
+    );
+
+    // Bagian Tugas dari guru: kosong -> tidak tampil sama sekali
+    const emptyTasksHtml = renderToStaticMarkup(
+      React.createElement(StudentTeacherTasksSection, { tasks: [] }),
+    );
+    assert.equal(emptyTasksHtml, "");
+
+    // Bagian Tugas dari guru: ada sesi -> tampil judul, nama netral, batas waktu, status, tombol Mulai
+    const activeTasksHtml = renderToStaticMarkup(
+      React.createElement(StudentTeacherTasksSection, {
+        tasks: [
+          {
+            sessionId: "ses-1",
+            title: "Evaluasi Kelas X BC 1",
+            label: "pretest",
+            scenarioId: "SC-01",
+            neutralScenarioName: "Pesan dari kurir",
+            opensAt: "2026-11-30T06:00:00.000Z",
+            closesAt: "2026-11-30T07:30:00.000Z",
+            attemptStatus: "not_started",
+          },
+        ],
+      }),
+    );
+    assert.ok(activeTasksHtml.includes("Tugas dari guru"));
+    assert.ok(activeTasksHtml.includes("Evaluasi Kelas X BC 1"));
+    assert.ok(activeTasksHtml.includes("Pesan dari kurir"));
+    assert.ok(activeTasksHtml.includes("Ditutup 14.30"));
+    assert.ok(activeTasksHtml.includes("Belum dikerjakan"));
+    assert.ok(activeTasksHtml.includes(">Mulai<"));
+    assert.equal(/penipuan|scam/i.test(activeTasksHtml), false);
+
+    // Kartu Pengantar Asesmen
+    const briefView = {
+      ...resolvePreChatBriefingView(scenarioSC01, "exam"),
+      modeFootnote: TEACHER_ASSESSMENT_BRIEFING_STATEMENT,
+    };
+    const briefHtml = renderToStaticMarkup(
+      React.createElement(PreChatBriefingSheet, {
+        view: briefView,
+        onStart: () => {},
+      }),
+    );
+    assert.ok(briefHtml.includes(TEACHER_ASSESSMENT_BRIEFING_STATEMENT));
+
+    // Layar setelah dikirim
+    const submittedHtml = renderToStaticMarkup(
+      React.createElement(AssessmentSubmittedCard, {
+        sessionTitle: "Evaluasi Kelas X BC 1",
+      }),
+    );
+    assert.ok(
+      submittedHtml.includes("Sudah dikirim. Hasil akan dibuka oleh gurumu."),
+    );
+    assert.equal(/skor|catatan pelatih|ulangi/i.test(submittedHtml), false);
+
+    // Riwayat terkunci
+    const lockedHistoryHtml = renderToStaticMarkup(
+      React.createElement(StudentAssessmentHistorySection, {
+        items: [
+          {
+            attemptId: "att-1",
+            sessionId: "ses-1",
+            sessionTitle: "Evaluasi Kelas X BC 1",
+            sessionLabel: "pretest",
+            scenarioId: "SC-01",
+            neutralScenarioName: "Pesan dari kurir",
+            status: "submitted",
+            startedAt: "2026-11-30T07:00:00.000Z",
+            endedAt: "2026-11-30T07:08:00.000Z",
+            resultsReleased: false,
+            releasedResult: null,
+          },
+        ],
+      }),
+    );
+    assert.ok(lockedHistoryHtml.includes("Menunggu penilaian guru"));
+    assert.equal(lockedHistoryHtml.includes("/100"), false);
+  });
+});

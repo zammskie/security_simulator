@@ -47,15 +47,41 @@ export function SimulatorHudBar({
     };
   }, [hud.wallet, hud.integ]);
 
+  // Mode Asesmen: tampilkan Saldo saja (sembunyikan Panik & Poin Detektif agar tidak membocorkan petunjuk)
   if (mode === "exam") {
     return (
-      <div className="flex min-h-[44px] items-center justify-between gap-2 border-b border-line bg-surface-2/65 px-3.5 py-2 text-xs text-fg-muted">
-        <span className="inline-flex items-center gap-1.5 font-medium">
-          <Lock className="h-3.5 w-3.5 shrink-0 text-warn-fg" />
+      <div className="flex min-h-[50px] items-center justify-between gap-3 border-b border-line bg-surface px-3.5 py-2 sm:px-4">
+        <div
+          data-hud-wallet="true"
+          data-wallet-highlighted={highlightWallet ? "true" : "false"}
+          className={cn(
+            "flex shrink-0 items-center gap-1.5 rounded-xl px-1.5 py-1 transition-colors duration-300",
+            highlightWallet && "hud-wallet-highlight-once",
+            walletDropPulse && "bg-danger-soft",
+          )}
+        >
+          <Wallet className="h-4 w-4 shrink-0 text-brand" />
+          <div>
+            <strong
+              className={cn(
+                "num-tabular block text-[12px] font-bold leading-tight sm:text-[13px]",
+                hud.wallet === 0 ? "text-danger-fg" : "text-fg",
+              )}
+            >
+              {formatRupiahAmount(hud.wallet)}
+            </strong>
+            <span className="block text-[11px] leading-tight text-fg-muted">
+              Saldo
+            </span>
+          </div>
+        </div>
+
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-fg-muted">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-warn-fg" aria-hidden="true" />
           <span>
             {isEnded
-              ? `Mode Asesmen selesai · ${decisions.length} keputusan tersimpan di rapor`
-              : "Mode Asesmen · Indikator dan catatan pelatih dikunci sampai selesai"}
+              ? "Asesmen telah dikirim"
+              : "Asesmen guru · Tanpa petunjuk selama sesi"}
           </span>
         </span>
       </div>
