@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
-import { defaultClonedVoiceService } from "@/features/sim/voice-service";
+import {
+  defaultClonedVoiceService,
+  validateVoiceRequestBody,
+} from "@/features/sim/voice-service";
+import { defaultSimulatorDebugStore } from "@/lib/services/simulator-debug-store";
 
 /**
  * POST /api/simulation/voice
- * Menerima `{ text, sessionId }`, memanggil penyedia layanan suara server
- * (`VOICE_PROVIDER` = `"gemini"` | `"elevenlabs"` | `"none"` dengan `VOICE_API_KEY`,
+ * Menerima `{ text, sessionId, attemptId?, turnIndex?, callDirection? }`, memanggil penyedia
+ * layanan suara server (`VOICE_PROVIDER` = `"gemini"` | `"elevenlabs"` | `"none"` dengan `VOICE_API_KEY`,
  * `VOICE_MODEL`, `VOICE_NAME`, `VOICE_STYLE`), menerapkan cache `hash(teks + suara + gaya)`
- * serta batas 10 panggilan per sesi, dan mengembalikan audio siap putar (`audio/wav` / `audio/mpeg`).
+ * serta batas 10 panggilan per sesi, mencatat `voice_source` di store server khusus guru/penelitian,
+ * dan mengembalikan audio siap putar (`audio/wav` / `audio/mpeg`).
  */
 export async function POST(request: Request) {
   try {
@@ -24,7 +29,25 @@ export async function POST(request: Request) {
       );
     }
 
+    const parsed = validateVoiceRequestBody(body);
     const outcome = await defaultClonedVoiceService.synthesize({ body });
+
+    if (parsed.valid) {
+      const { text, sessionId, attemptId, turnIndex } = parsed.payload;
+      const resolvedAttemptId =
+        attemptId || sessionId.replace(/-call-\d+$/, "");
+      defaultSimulatorDebugStore.recordVoiceTurnTelemetry({
+        attemptId: resolvedAttemptId,
+        callId: sessionId,
+        turnIndex: turnIndex ?? 0,
+        text,
+        voiceSource: outcome.ok ? "tts" : "clip",
+        fallbackReason: outcome.ok ? null : outcome.code,
+        voiceProvider: outcome.ok ? outcome.provider : null,
+        voiceName: outcome.ok ? outcome.voiceName : null,
+      });
+    }
+
     if (!outcome.ok) {
       return NextResponse.json(
         {

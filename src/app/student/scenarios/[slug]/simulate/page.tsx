@@ -4,7 +4,6 @@ import { ArrowLeft, ShieldAlert } from "lucide-react";
 import { ButtonLink, Callout, PageHeader, SurfaceCard } from "@/components/ui";
 import { StudentAssessmentWorkspace } from "@/features/assessments/student-assessment-workspace";
 import { requireRoleSession } from "@/features/auth/session";
-import { readServerVoiceConfig } from "@/features/sim/voice-service";
 import {
   isScenarioPlayable,
   resolveScenarioPackage,
@@ -35,7 +34,9 @@ export default async function StudentScenarioSimulatePage({
   }
 
   const playable = isScenarioPlayable(pkg.scenarioId);
-  const voiceConfigured = readServerVoiceConfig().isConfigured;
+  // Selalu arahkan panggilan telepon ke /api/simulation/voice terlebih dahulu;
+  // bila kunci API dimatikan, server mencatat voice_source="clip" lalu klien jatuh ke klip cadangan.
+  const voiceConfigured = true;
 
   if (!playable) {
     return (

@@ -177,6 +177,9 @@ export interface VoiceCacheEntry {
 export interface VoiceRequestPayload {
   text: string;
   sessionId: string;
+  attemptId?: string;
+  turnIndex?: number;
+  callDirection?: "student_initiated" | "scammer_initiated";
 }
 
 export type VoiceValidationResult =
@@ -233,11 +236,31 @@ export function validateVoiceRequestBody(body: unknown): VoiceValidationResult {
     };
   }
 
+  const rawAttemptId =
+    typeof rec.attemptId === "string" && rec.attemptId.trim().length <= 128
+      ? rec.attemptId.trim()
+      : undefined;
+  const rawTurnIndex =
+    typeof rec.turnIndex === "number" &&
+    Number.isInteger(rec.turnIndex) &&
+    rec.turnIndex >= 0 &&
+    rec.turnIndex <= 50
+      ? rec.turnIndex
+      : undefined;
+  const rawDirection =
+    rec.callDirection === "student_initiated" ||
+    rec.callDirection === "scammer_initiated"
+      ? rec.callDirection
+      : undefined;
+
   return {
     valid: true,
     payload: {
       text: rawText,
       sessionId: rawSessionId,
+      ...(rawAttemptId ? { attemptId: rawAttemptId } : {}),
+      ...(rawTurnIndex !== undefined ? { turnIndex: rawTurnIndex } : {}),
+      ...(rawDirection ? { callDirection: rawDirection } : {}),
     },
   };
 }
@@ -251,6 +274,8 @@ export type VoiceSynthesizeOutcome =
       cacheHit: boolean;
       hash: string;
       sessionCallCount: number;
+      provider: VoiceProviderId;
+      voiceName: string;
     }
   | {
       ok: false;
@@ -278,6 +303,10 @@ export type VoiceSynthesizeOutcome =
  */
 export class ClonedVoiceSynthesisService {
   private readonly cache = new Map<string, VoiceCacheEntry>();
+  private readonly inFlight = new Map<
+    string,
+    Promise<{ ok: true; entry: VoiceCacheEntry } | { ok: false; outcome: Extract<VoiceSynthesizeOutcome, { ok: false }> }>
+  >();
   private readonly sessionCounts = new Map<string, number>();
   private readonly maxCallsPerSession: number;
   private autoEnrolledVoiceId: string | null = null;
@@ -297,6 +326,7 @@ export class ClonedVoiceSynthesisService {
 
   clearAll(): void {
     this.cache.clear();
+    this.inFlight.clear();
     this.sessionCounts.clear();
     this.autoEnrolledVoiceId = null;
   }
@@ -378,6 +408,7 @@ export class ClonedVoiceSynthesisService {
       isConfigured: boolean;
     };
     fetchFn?: VoiceFetchLike;
+    prewarmOnly?: boolean;
   }): Promise<VoiceSynthesizeOutcome> {
     const validation = validateVoiceRequestBody(params.body);
     if (!validation.valid) {
@@ -391,7 +422,7 @@ export class ClonedVoiceSynthesisService {
 
     const { text, sessionId } = validation.payload;
     const currentCount = this.sessionCounts.get(sessionId) ?? 0;
-    if (currentCount >= this.maxCallsPerSession) {
+    if (!params.prewarmOnly && currentCount >= this.maxCallsPerSession) {
       return {
         ok: false,
         status: 429,
@@ -430,18 +461,24 @@ export class ClonedVoiceSynthesisService {
         }
       : baseCfg;
 
+    const resolvedVoiceLabel =
+      config.provider === "gemini"
+        ? config.voiceName || DEFAULT_GEMINI_MALE_VOICE
+        : config.voiceId || "andi";
     const activeVoiceIdentity =
       config.provider === "gemini"
-        ? `${config.voiceModel}:${config.voiceName}`
-        : config.voiceId || "andi";
+        ? `${config.voiceModel}:${resolvedVoiceLabel}`
+        : resolvedVoiceLabel;
     const activeStyle = config.provider === "gemini" ? config.voiceStyle : "";
     const hash = hashVoiceText(text, activeVoiceIdentity, activeStyle);
 
     // 1. Cek cache berdasarkan hash(teks + suara + gaya) terlebih dahulu
     const cached = this.cache.get(hash);
     if (cached) {
-      const nextCount = currentCount + 1;
-      this.sessionCounts.set(sessionId, nextCount);
+      const nextCount = params.prewarmOnly ? currentCount : currentCount + 1;
+      if (!params.prewarmOnly) {
+        this.sessionCounts.set(sessionId, nextCount);
+      }
       return {
         ok: true,
         status: 200,
@@ -450,6 +487,8 @@ export class ClonedVoiceSynthesisService {
         cacheHit: true,
         hash,
         sessionCallCount: nextCount,
+        provider: config.provider,
+        voiceName: resolvedVoiceLabel,
       };
     }
 
@@ -468,130 +507,203 @@ export class ClonedVoiceSynthesisService {
       };
     }
 
+    const canShareInFlight = !params.fetchFn;
+    if (canShareInFlight) {
+      const running = this.inFlight.get(hash);
+      if (running) {
+        const sharedRes = await running;
+        if (!sharedRes.ok) {
+          return sharedRes.outcome;
+        }
+        const latestCount = this.sessionCounts.get(sessionId) ?? 0;
+        const nextCount = params.prewarmOnly ? latestCount : latestCount + 1;
+        if (!params.prewarmOnly) {
+          this.sessionCounts.set(sessionId, nextCount);
+        }
+        return {
+          ok: true,
+          status: 200,
+          audioBytes: sharedRes.entry.audioBytes,
+          contentType: sharedRes.entry.contentType,
+          cacheHit: true,
+          hash,
+          sessionCallCount: nextCount,
+          provider: config.provider,
+          voiceName: resolvedVoiceLabel,
+        };
+      }
+    }
+
     const fetchFn = params.fetchFn ?? fetch;
     const timeoutMs = Math.max(
       1000,
       Math.min(config.timeoutMs || VOICE_TIMEOUT_MS, 30000),
     );
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    try {
-      let audioBytes: Uint8Array;
-      let contentType: string;
+    const runUpstreamSynthesis = async (): Promise<
+      | { ok: true; entry: VoiceCacheEntry }
+      | { ok: false; outcome: Extract<VoiceSynthesizeOutcome, { ok: false }> }
+    > => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-      if (config.provider === "gemini") {
-        const geminiRes = await synthesizeGeminiSpeechToWav({
-          apiKey: config.apiKey,
-          model: config.voiceModel || DEFAULT_GEMINI_VOICE_MODEL,
-          voiceName: config.voiceName || DEFAULT_GEMINI_MALE_VOICE,
-          voiceStyle: config.voiceStyle || DEFAULT_INDONESIAN_VOICE_STYLE,
-          text,
-          baseUrl: config.baseUrl,
-          fetchFn: params.fetchFn,
-          signal: controller.signal,
-        });
+      try {
+        let audioBytes: Uint8Array;
+        let contentType: string;
 
-        if (!geminiRes.ok) {
-          return {
-            ok: false,
-            status: geminiRes.status === 429 ? 429 : 502,
-            code: "VOICE_PROVIDER_FAILED",
-            error: `Penyedia Gemini TTS gagal: ${geminiRes.error}`,
-          };
-        }
-
-        audioBytes = geminiRes.wavBytes;
-        contentType = "audio/wav";
-      } else {
-        const effectiveVoiceId =
-          await this.resolveOrAutoEnrollElevenLabsVoiceId({
-            config,
-            fetchFn,
+        if (config.provider === "gemini") {
+          const geminiRes = await synthesizeGeminiSpeechToWav({
+            apiKey: config.apiKey,
+            model: config.voiceModel || DEFAULT_GEMINI_VOICE_MODEL,
+            voiceName: resolvedVoiceLabel,
+            voiceStyle: config.voiceStyle || DEFAULT_INDONESIAN_VOICE_STYLE,
+            text,
+            baseUrl: config.baseUrl,
+            fetchFn: params.fetchFn,
             signal: controller.signal,
           });
 
-        if (!effectiveVoiceId) {
-          return {
-            ok: false,
-            status: 503,
-            code: "VOICE_NOT_CONFIGURED",
-            error: "VOICE_ID untuk penyedia ElevenLabs belum tersedia.",
-          };
-        }
+          if (!geminiRes.ok) {
+            return {
+              ok: false,
+              outcome: {
+                ok: false,
+                status: geminiRes.status === 429 ? 429 : 502,
+                code: "VOICE_PROVIDER_FAILED",
+                error: `Penyedia Gemini TTS gagal: ${geminiRes.error}`,
+              },
+            };
+          }
 
-        const base = config.baseUrl.replace(/\/+$/, "");
-        const response = await fetchFn(
-          `${base}/text-to-speech/${encodeURIComponent(effectiveVoiceId)}`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Accept: "audio/mpeg",
-              "xi-api-key": config.apiKey,
+          audioBytes = geminiRes.wavBytes;
+          contentType = "audio/wav";
+        } else {
+          const effectiveVoiceId =
+            await this.resolveOrAutoEnrollElevenLabsVoiceId({
+              config,
+              fetchFn,
+              signal: controller.signal,
+            });
+
+          if (!effectiveVoiceId) {
+            return {
+              ok: false,
+              outcome: {
+                ok: false,
+                status: 503,
+                code: "VOICE_NOT_CONFIGURED",
+                error: "VOICE_ID untuk penyedia ElevenLabs belum tersedia.",
+              },
+            };
+          }
+
+          const base = config.baseUrl.replace(/\/+$/, "");
+          const response = await fetchFn(
+            `${base}/text-to-speech/${encodeURIComponent(effectiveVoiceId)}`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "audio/mpeg",
+                "xi-api-key": config.apiKey,
+              },
+              body: JSON.stringify({
+                text,
+                model_id: "eleven_multilingual_v2",
+                voice_settings: { stability: 0.45, similarity_boost: 0.8 },
+              }),
+              signal: controller.signal,
             },
-            body: JSON.stringify({
-              text,
-              model_id: "eleven_multilingual_v2",
-              voice_settings: { stability: 0.45, similarity_boost: 0.8 },
-            }),
-            signal: controller.signal,
+          );
+
+          if (!response.ok) {
+            return {
+              ok: false,
+              outcome: {
+                ok: false,
+                status: response.status === 429 ? 429 : 502,
+                code: "VOICE_PROVIDER_FAILED",
+                error: `Penyedia layanan suara mengembalikan HTTP ${response.status}.`,
+              },
+            };
+          }
+
+          audioBytes = new Uint8Array(await response.arrayBuffer());
+          if (audioBytes.byteLength === 0) {
+            return {
+              ok: false,
+              outcome: {
+                ok: false,
+                status: 502,
+                code: "VOICE_PROVIDER_FAILED",
+                error: "Respons audio dari penyedia layanan suara kosong.",
+              },
+            };
+          }
+          contentType = response.headers.get("content-type") || "audio/mpeg";
+        }
+
+        const entry: VoiceCacheEntry = {
+          hash,
+          audioBytes,
+          contentType,
+          createdAt: Date.now(),
+        };
+        this.cache.set(hash, entry);
+        return { ok: true, entry };
+      } catch (err) {
+        const isAbort = err instanceof Error && err.name === "AbortError";
+        return {
+          ok: false,
+          outcome: {
+            ok: false,
+            status: isAbort ? 504 : 502,
+            code: isAbort ? "VOICE_TIMEOUT" : "VOICE_PROVIDER_FAILED",
+            error: isAbort
+              ? `Permintaan layanan suara melewati batas waktu ${timeoutMs} ms.`
+              : "Gagal menghubungi penyedia layanan suara.",
           },
-        );
-
-        if (!response.ok) {
-          return {
-            ok: false,
-            status: response.status === 429 ? 429 : 502,
-            code: "VOICE_PROVIDER_FAILED",
-            error: `Penyedia layanan suara mengembalikan HTTP ${response.status}.`,
-          };
-        }
-
-        audioBytes = new Uint8Array(await response.arrayBuffer());
-        if (audioBytes.byteLength === 0) {
-          return {
-            ok: false,
-            status: 502,
-            code: "VOICE_PROVIDER_FAILED",
-            error: "Respons audio dari penyedia layanan suara kosong.",
-          };
-        }
-        contentType = response.headers.get("content-type") || "audio/mpeg";
+        };
+      } finally {
+        clearTimeout(timer);
       }
+    };
 
-      this.cache.set(hash, {
-        hash,
-        audioBytes,
-        contentType,
-        createdAt: Date.now(),
-      });
-
-      const nextCount = currentCount + 1;
-      this.sessionCounts.set(sessionId, nextCount);
-
-      return {
-        ok: true,
-        status: 200,
-        audioBytes,
-        contentType,
-        cacheHit: false,
-        hash,
-        sessionCallCount: nextCount,
-      };
-    } catch (err) {
-      const isAbort = err instanceof Error && err.name === "AbortError";
-      return {
-        ok: false,
-        status: isAbort ? 504 : 502,
-        code: isAbort ? "VOICE_TIMEOUT" : "VOICE_PROVIDER_FAILED",
-        error: isAbort
-          ? `Permintaan layanan suara melewati batas waktu ${timeoutMs} ms.`
-          : "Gagal menghubungi penyedia layanan suara.",
-      };
-    } finally {
-      clearTimeout(timer);
+    const synthesisPromise = runUpstreamSynthesis();
+    if (canShareInFlight) {
+      this.inFlight.set(hash, synthesisPromise);
     }
+
+    let upstreamRes: Awaited<typeof synthesisPromise>;
+    try {
+      upstreamRes = await synthesisPromise;
+    } finally {
+      if (canShareInFlight) {
+        this.inFlight.delete(hash);
+      }
+    }
+
+    if (!upstreamRes.ok) {
+      return upstreamRes.outcome;
+    }
+
+    const latestCount = this.sessionCounts.get(sessionId) ?? 0;
+    const nextCount = params.prewarmOnly ? latestCount : latestCount + 1;
+    if (!params.prewarmOnly) {
+      this.sessionCounts.set(sessionId, nextCount);
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      audioBytes: upstreamRes.entry.audioBytes,
+      contentType: upstreamRes.entry.contentType,
+      cacheHit: false,
+      hash,
+      sessionCallCount: nextCount,
+      provider: config.provider,
+      voiceName: resolvedVoiceLabel,
+    };
   }
 }
 

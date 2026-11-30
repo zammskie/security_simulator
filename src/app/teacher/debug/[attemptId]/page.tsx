@@ -216,6 +216,102 @@ export default async function TeacherAttemptDebugPage({
               </tbody>
             </table>
           </SurfaceCard>
+
+          {(record.callLogs?.length || record.voiceTurns?.length) ? (
+            <SurfaceCard className="space-y-3 p-4" data-debug-voice-logs="true">
+              <p className="text-xs font-bold text-fg">
+                Telemetri Suara Panggilan & Transkrip (Khusus Guru & Penelitian)
+              </p>
+              {record.callLogs && record.callLogs.length > 0 ? (
+                <div className="space-y-2.5">
+                  {record.callLogs.map((log) => (
+                    <div
+                      key={log.callId}
+                      className="space-y-1.5 rounded-xl border border-line bg-canvas p-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-fg">
+                        <span>
+                          {log.callId} · {log.direction} ·{" "}
+                          {log.answered
+                            ? `durasi ${log.durationSeconds} dtk`
+                            : "tidak dijawab"}
+                        </span>
+                        <span className="num-tabular text-fg-muted">
+                          {formatDateTime(log.endedAt)}
+                        </span>
+                      </div>
+                      {log.entries.map((entry, idx) => (
+                        <div
+                          key={`${log.callId}-${idx}`}
+                          className="rounded-lg bg-surface px-2.5 py-1.5"
+                        >
+                          <span className="font-bold text-fg">
+                            {entry.speaker}:{" "}
+                          </span>
+                          <span className="text-fg">{entry.text}</span>
+                          {entry.voiceSource && (
+                            <span className="ml-2 font-mono text-[11px] text-brand">
+                              [voice_source={entry.voiceSource}
+                              {entry.voiceName ? ` · voice=${entry.voiceName}` : ""}
+                              {entry.fallbackReason
+                                ? ` · reason=${entry.fallbackReason}`
+                                : ""}
+                              ]
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-1.5 text-xs">
+                  {(record.voiceTurns ?? []).map((vt, idx) => (
+                    <div
+                      key={`${vt.callId}-${vt.turnIndex}-${idx}`}
+                      className="rounded-xl border border-line bg-canvas px-3 py-2"
+                    >
+                      <span className="font-mono font-bold text-brand">
+                        voice_source={vt.voiceSource}
+                        {vt.voiceName ? ` (${vt.voiceName})` : ""}
+                        {vt.fallbackReason ? ` · reason=${vt.fallbackReason}` : ""}
+                      </span>
+                      <p className="mt-1 text-fg">{vt.text}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </SurfaceCard>
+          ) : null}
+
+          {record.coachNoteEvents && record.coachNoteEvents.length > 0 && (
+            <SurfaceCard className="space-y-2.5 p-4" data-debug-coach-telemetry="true">
+              <p className="text-xs font-bold text-fg">
+                Telemetri Penelitian Catatan Pelatih (Waktu Tampil & Dibuka Siswa)
+              </p>
+              <div className="space-y-1.5 text-xs">
+                {record.coachNoteEvents.map((ev) => (
+                  <div
+                    key={ev.noteId}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-3 py-2"
+                  >
+                    <div className="max-w-xl">
+                      <span className="font-bold text-fg">
+                        Giliran #{ev.turnNumber}:{" "}
+                      </span>
+                      <span className="text-fg-muted">{ev.text}</span>
+                    </div>
+                    <div className="num-tabular font-mono text-[11px] text-fg">
+                      tampil: {formatDateTime(ev.shownAt)} · dibuka:{" "}
+                      {ev.openedByStudent && ev.openedAt
+                        ? `Ya (${formatDateTime(ev.openedAt)})`
+                        : "Belum"}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </SurfaceCard>
+          )}
         </div>
       )}
     </div>

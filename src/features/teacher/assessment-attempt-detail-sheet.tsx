@@ -4,11 +4,13 @@ import { useState } from "react";
 import {
   CheckCircle2,
   MessageSquareQuote,
+  Phone,
   ShieldAlert,
   ShieldCheck,
   X,
 } from "lucide-react";
 import { Badge, Button } from "../../components/ui";
+import { formatCallDuration } from "../sim/call-speech-recognition";
 import { cn } from "../../lib/cn";
 import { formatDateTime, formatTime } from "../../lib/format";
 import { formatFinalWalletSummaryLine } from "../simulator/scenarios/pre-chat-briefing";
@@ -245,6 +247,80 @@ export function AssessmentAttemptDetailSheet({
               })}
             </div>
           </div>
+
+          {/* 3B. Transkrip Lengkap Panggilan Suara (Khusus Guru, Tidak Tampil di Chat Siswa) */}
+          {detail.callLogs && detail.callLogs.length > 0 && (
+            <div className="space-y-2" data-teacher-call-logs="true">
+              <h3 className="flex items-center gap-1.5 text-xs font-bold tracking-wide text-fg uppercase">
+                <Phone className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+                <span>
+                  Transkrip Panggilan Suara ({detail.callLogs.length} panggilan)
+                </span>
+              </h3>
+              <div className="space-y-2.5">
+                {detail.callLogs.map((callLog, idx) => (
+                  <div
+                    key={callLog.callId}
+                    className="space-y-2 rounded-xl border border-line bg-canvas p-3.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-fg">
+                          Panggilan #{idx + 1} (
+                          {callLog.direction === "student_initiated"
+                            ? "Siswa menelepon dulu"
+                            : "Penipu menelepon dulu"}
+                          )
+                        </span>
+                        <Badge tone={callLog.answered ? "signal" : "warn"}>
+                          {callLog.answered
+                            ? `Dijawab · ${formatCallDuration(callLog.durationSeconds)}`
+                            : "Tidak dijawab"}
+                        </Badge>
+                      </div>
+                      <span className="num-tabular text-[11px] text-fg-muted">
+                        {formatTime(callLog.endedAt)}
+                      </span>
+                    </div>
+
+                    {callLog.entries.length === 0 ? (
+                      <p className="text-fg-muted">
+                        Tidak ada ucapan tercatat pada panggilan ini.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {callLog.entries.map((entry, eIdx) => (
+                          <div
+                            key={`${callLog.callId}-${eIdx}`}
+                            className="rounded-lg border border-line/70 bg-surface px-3 py-2"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <span className="font-bold text-fg">
+                                {entry.speaker === "student"
+                                  ? detail.fullName
+                                  : "Andi (Skenario)"}
+                              </span>
+                              {entry.speaker === "scammer" && entry.voiceSource && (
+                                <span className="font-mono font-semibold text-brand">
+                                  voice_source={entry.voiceSource}
+                                  {entry.fallbackReason
+                                    ? ` (${entry.fallbackReason})`
+                                    : ""}
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-1 leading-relaxed text-fg">
+                              {entry.text}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* 4. Catatan Teks Guru */}
           <div className="space-y-2 border-t border-line pt-4">

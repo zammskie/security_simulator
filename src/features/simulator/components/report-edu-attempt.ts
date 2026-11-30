@@ -8,6 +8,7 @@ export interface EduAttemptReportPayload {
   evidenceInspected: number;
   outcome?: "aman" | "terjebak";
   startedAt?: string;
+  coachNotes?: string[];
 }
 
 /** Menyusun laporan ringkas dari state sesi. Mengembalikan null bila status belum dikenali. */

@@ -13,6 +13,8 @@ import { SurfaceCard } from "../../../components/ui/card";
 import type { SimMode } from "../../sim/score";
 import { cn } from "../../../lib/cn";
 import type { ScammerPersonaConfig } from "../engine/types";
+import type { StudentCoachNoteItem } from "../runtime/student-conversation-http";
+import { CoachNotesList } from "./coach-notes-list";
 
 export interface SimulatorCompanionPanelProps {
   mode: SimMode;
@@ -20,6 +22,9 @@ export interface SimulatorCompanionPanelProps {
   isSenderInspected: boolean;
   isFileInspected: boolean;
   isInactive: boolean;
+  coachNotes?: readonly StudentCoachNoteItem[];
+  seenCoachNoteIds?: ReadonlySet<string>;
+  onMarkCoachNotesViewed?: () => void;
   onChangeMode?: (next: SimMode) => void;
   onInspectSender: () => void;
   onRestart?: () => void;
@@ -34,6 +39,9 @@ export function SimulatorCompanionPanel({
   isSenderInspected,
   isFileInspected,
   isInactive,
+  coachNotes = [],
+  seenCoachNoteIds,
+  onMarkCoachNotesViewed,
   onInspectSender,
   onRestart,
   onFinishEarly,
@@ -43,11 +51,15 @@ export function SimulatorCompanionPanel({
   const shortName =
     persona.displayName.split("—")[0]?.trim() || persona.displayName;
   const isExam = mode === "exam";
+  const resolvedSeenSet = seenCoachNoteIds ?? new Set<string>();
 
   return (
     <div className={cn("flex flex-col gap-3.5", compact ? "p-4" : "")}>
-      {/* Info Konteks Simulator */}
-      <SurfaceCard className="space-y-2 p-4">
+      {/* Info Konteks Simulator & Daftar Catatan Pelatih (Laptop) */}
+      <SurfaceCard
+        className="space-y-3 p-4"
+        data-companion-mode-card={isExam ? "exam" : "edu"}
+      >
         <div className="flex items-center justify-between gap-2">
           <span
             className={cn(
@@ -73,8 +85,20 @@ export function SimulatorCompanionPanel({
         <p className="text-xs leading-relaxed text-fg-muted">
           {isExam
             ? "Satu kali pengerjaan tanpa petunjuk. Hasil penilaian dicek oleh gurumu."
-            : "Catatan pelatih dan indikator tampil selama ngobrol."}
+            : compact
+              ? "Buka ikon lampu di bagian atas chat untuk membaca catatan pelatih."
+              : "Catatan pelatih tampil per giliran di bawah ini tanpa mengganggu obrolan."}
         </p>
+
+        {!isExam && !compact && (
+          <div className="chat-scroll max-h-[290px] overflow-y-auto border-t border-line pt-3 pr-0.5">
+            <CoachNotesList
+              notes={coachNotes}
+              seenNoteIds={resolvedSeenSet}
+              onMarkAllViewed={onMarkCoachNotesViewed}
+            />
+          </div>
+        )}
       </SurfaceCard>
 
       {/* Pemeriksaan Bukti Pengirim */}

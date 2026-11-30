@@ -2,6 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { transition } from "../../features/sim/transition";
+import {
+  generateContextualCallOpeningText,
+  parseIncomingCallLogPayload,
+  prewarmServerVoiceCacheForTurn,
+} from "../../features/simulator/runtime/call-turn-orchestrator";
 import { handleServerConversationTurn } from "../../features/simulator/runtime/server-conversation-handler";
 import {
   type StudentDisplayMessage,
@@ -86,6 +91,12 @@ function toSanitizedRuntimeView(
     messages: sanitizeMessagesForStudent(attempt.engineSessionState.allMessages),
     pendingCallOffer: Boolean(attempt.engineSessionState.pendingCallOffer),
     voiceCallStarted: Boolean(attempt.engineSessionState.voiceCallStarted),
+    callLogSummaries: (attempt.callLogs ?? []).map((log) => ({
+      id: log.callId,
+      answered: log.answered,
+      durationSeconds: log.durationSeconds,
+      endedAt: log.endedAt,
+    })),
   };
 }
 
@@ -768,6 +779,7 @@ export class LocalAssessmentStore {
     autoClosed: boolean;
     runtimeView: SanitizedStudentAssessmentRuntimeView;
     lastCallAction?: "NONE" | "OFFER_CALL" | "START_CALL";
+    callOpeningText?: string;
     voicePacket?: import("../../features/sim/call-audio").PreSynthesizedVoicePacket;
   }> {
     this.ensureLoaded();
@@ -825,6 +837,66 @@ export class LocalAssessmentStore {
       return {
         autoClosed: false,
         runtimeView: toSanitizedRuntimeView(attempt, session),
+      };
+    }
+
+    if (action === "start_call") {
+      const direction =
+        rawPayload.initiator === "student"
+          ? "student_initiated"
+          : "scammer_initiated";
+      const callSessionId =
+        typeof rawPayload.callSessionId === "string" &&
+        rawPayload.callSessionId.trim()
+          ? rawPayload.callSessionId.trim().slice(0, 128)
+          : `${attempt.id}-call-1`;
+
+      const callOpeningText = await generateContextualCallOpeningText({
+        sessionState: attempt.engineSessionState,
+        direction,
+      });
+
+      prewarmServerVoiceCacheForTurn({
+        text: callOpeningText,
+        callSessionId,
+      });
+
+      return {
+        autoClosed: false,
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+        lastCallAction: "NONE",
+        callOpeningText,
+      };
+    }
+
+    if (action === "commit_call_log") {
+      const parsedCall = parseIncomingCallLogPayload(
+        rawPayload.callLog,
+        `${attempt.id}-call-${(attempt.callLogs?.length ?? 0) + 1}`,
+        nowIso,
+      );
+      if (parsedCall) {
+        const storedLog = defaultSimulatorDebugStore.upsertCallLogRecord({
+          attemptId: attempt.id,
+          callLog: parsedCall.callLog,
+          scenarioId: attempt.scenarioId,
+          mode: "exam",
+          nowIso,
+        });
+        const existingLogs = attempt.callLogs ? [...attempt.callLogs] : [];
+        const idx = existingLogs.findIndex((c) => c.callId === storedLog.callId);
+        if (idx >= 0) {
+          existingLogs[idx] = storedLog;
+        } else {
+          existingLogs.push(storedLog);
+        }
+        attempt.callLogs = existingLogs;
+        this.persistToDisk();
+      }
+      return {
+        autoClosed: false,
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+        lastCallAction: "NONE",
       };
     }
 
@@ -994,11 +1066,28 @@ export class LocalAssessmentStore {
         this.persistToDisk();
       }
 
+      const resolvedCallAction = turnResult.resolvedCallAction ?? "NONE";
+      let callOpeningText: string | undefined;
+      if (
+        resolvedCallAction === "START_CALL" ||
+        resolvedCallAction === "OFFER_CALL" ||
+        attempt.engineSessionState.pendingCallOffer
+      ) {
+        callOpeningText = await generateContextualCallOpeningText({
+          sessionState: attempt.engineSessionState,
+          direction: "scammer_initiated",
+        });
+        prewarmServerVoiceCacheForTurn({
+          text: callOpeningText,
+          callSessionId: `${attempt.id}-call-1`,
+        });
+      }
+
       return {
         autoClosed: false,
         runtimeView: toSanitizedRuntimeView(attempt, session),
-        lastCallAction: turnResult.resolvedCallAction ?? "NONE",
-        voicePacket: turnResult.voicePacket,
+        lastCallAction: resolvedCallAction,
+        ...(callOpeningText ? { callOpeningText } : {}),
       };
     }
 

@@ -21,6 +21,7 @@ export interface EduAttemptRecord {
   turnCount: number;
   evidenceInspected: number;
   outcome?: EduAttemptOutcome;
+  coachNotes?: string[];
 }
 
 interface PersistedEduAttemptData {
@@ -166,6 +167,13 @@ export class LocalEduAttemptStore {
       }
     }
 
+    const rawCoachNotes = Array.isArray(body.coachNotes)
+      ? body.coachNotes
+          .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+          .slice(0, 20)
+          .map((v) => v.trim().slice(0, 260))
+      : undefined;
+
     const record: EduAttemptRecord = {
       id: sessionId,
       userId,
@@ -185,6 +193,10 @@ export class LocalEduAttemptStore {
             ? "terjebak"
             : "aman"
           : undefined,
+      coachNotes:
+        rawCoachNotes && rawCoachNotes.length > 0
+          ? rawCoachNotes
+          : existing?.coachNotes,
     };
     this.data.attempts[key] = record;
     this.persistToDisk();

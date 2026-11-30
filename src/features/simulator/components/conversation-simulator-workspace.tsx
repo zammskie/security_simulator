@@ -16,6 +16,7 @@ import {
   type PreSynthesizedVoicePacket,
   getCallAudioSingleton,
 } from "../../sim/call-audio";
+import type { CommittedCallSessionPayload } from "../../sim/incoming-call-player";
 import type { SimMode } from "../../sim/score";
 import { cn } from "../../../lib/cn";
 import type { AICallAction } from "../engine/call-action-policy";
@@ -56,7 +57,7 @@ interface PersistedActiveSimulatorSnapshotV2 {
 
 export function ConversationSimulatorWorkspace({
   scenarioId,
-  voiceConfigured = false,
+  voiceConfigured = true,
   initialMode = "edu",
   onNavigateBack,
 }: {
@@ -80,6 +81,12 @@ export function ConversationSimulatorWorkspace({
   const [lastCallAction, setLastCallAction] = useState<AICallAction>("NONE");
   const [lastVoicePacket, setLastVoicePacket] =
     useState<PreSynthesizedVoicePacket | null>(null);
+  const [serverCallOpeningText, setServerCallOpeningText] = useState<
+    string | undefined
+  >(undefined);
+  const [seenCoachNoteIds, setSeenCoachNoteIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [inputText, setInputText] = useState("");
   const [isStarting, setIsStarting] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
@@ -189,7 +196,8 @@ export function ConversationSimulatorWorkspace({
           : "aman"
         : undefined;
 
-    const key = `${sessionView.sessionId}|${status}|${outcome ?? ""}|${studentTurnCount}|${sessionView.inspectedClues.length}`;
+    const coachTexts = (sessionView.coachNotes ?? []).map((n) => n.text);
+    const key = `${sessionView.sessionId}|${status}|${outcome ?? ""}|${studentTurnCount}|${sessionView.inspectedClues.length}|${coachTexts.length}`;
     if (key === lastEduReportKeyRef.current) return;
     lastEduReportKeyRef.current = key;
     reportEduAttempt({
@@ -199,6 +207,7 @@ export function ConversationSimulatorWorkspace({
       turnCount: studentTurnCount,
       evidenceInspected: Math.min(10, sessionView.inspectedClues.length),
       outcome,
+      coachNotes: coachTexts,
     });
   }, [sessionView, apkTrap.mode]);
 
@@ -254,7 +263,10 @@ export function ConversationSimulatorWorkspace({
     }));
   }
 
-  async function postUiAction(kind: string) {
+  async function postUiAction(
+    kind: string,
+    extraPayload?: Record<string, unknown>,
+  ) {
     if (!sessionView) return;
     try {
       const res = await fetch("/api/simulator/conversation", {
@@ -265,6 +277,7 @@ export function ConversationSimulatorWorkspace({
           kind,
           scenarioId,
           sessionId: sessionView.sessionId,
+          ...(extraPayload ?? {}),
         }),
       });
       const data = (await res.json()) as
@@ -276,6 +289,55 @@ export function ConversationSimulatorWorkspace({
     } catch {
       // Abaikan gangguan ringan pada aksi UI sekunder
     }
+  }
+
+  async function handleRequestCallOpening(
+    initiator: "student" | "scammer",
+    callSessionId: string,
+  ): Promise<string | null> {
+    if (!sessionView) return null;
+    try {
+      const res = await fetch("/api/simulator/conversation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "start_call",
+          initiator,
+          callSessionId,
+          scenarioId,
+          sessionId: sessionView.sessionId,
+        }),
+      });
+      const data = (await res.json()) as
+        | StudentConversationHttpSuccess
+        | StudentConversationHttpError;
+      if (res.ok && data.ok && data.callOpeningText) {
+        setServerCallOpeningText(data.callOpeningText);
+        return data.callOpeningText;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  function handleCommitCallSession(payload: CommittedCallSessionPayload) {
+    void postUiAction("commit_call_log", { callLog: payload });
+  }
+
+  function handleMarkCoachNotesViewed() {
+    const notes = sessionView?.coachNotes ?? [];
+    if (notes.length === 0) return;
+    const unreadIds = notes
+      .filter((n) => !seenCoachNoteIds.has(n.id))
+      .map((n) => n.id);
+    if (unreadIds.length === 0) return;
+    setSeenCoachNoteIds((prev) => {
+      const next = new Set(prev);
+      for (const id of unreadIds) next.add(id);
+      return next;
+    });
+    void postUiAction("coach_notes_opened", { noteIds: unreadIds });
   }
 
   async function handleConfirmStartFromBriefing() {
@@ -306,6 +368,8 @@ export function ConversationSimulatorWorkspace({
       );
       setApkTrap(nextApkTrap);
       setPendingStudentMsg(null);
+      setSeenCoachNoteIds(new Set());
+      setServerCallOpeningText(undefined);
       setSessionView(data.sessionView);
       triggerInitialWalletHighlight();
       setFocusTrigger((n) => n + 1);
@@ -424,6 +488,9 @@ export function ConversationSimulatorWorkspace({
         setIsVoiceCallResponding(false);
         setLastCallAction(data.callAction);
         setLastVoicePacket(data.voicePacket ?? null);
+        if (data.callOpeningText) {
+          setServerCallOpeningText(data.callOpeningText);
+        }
         applySessionViewUpdate(data.sessionView);
         if (channel === "chat") {
           setFocusTrigger((n) => n + 1);
@@ -554,6 +621,8 @@ export function ConversationSimulatorWorkspace({
     setHighlightWalletOnce(false);
     setLastCallAction("NONE");
     setLastVoicePacket(null);
+    setServerCallOpeningText(undefined);
+    setSeenCoachNoteIds(new Set());
     setInputText("");
     setIsTyping(false);
     setIsVoiceCallActive(false);
@@ -584,6 +653,9 @@ export function ConversationSimulatorWorkspace({
         d.action === "CANCELLED_STAGE_1" || d.action === "CANCELLED_STAGE_2",
     ).length;
 
+  const activeCoachNotes =
+    apkTrap.mode === "edu" ? (sessionView?.coachNotes ?? []) : [];
+
   const companionProps = {
     mode: apkTrap.mode,
     persona: pkg.scammerPersona,
@@ -596,6 +668,9 @@ export function ConversationSimulatorWorkspace({
         sessionView?.inspectedClues.includes("file"),
     ),
     isInactive,
+    coachNotes: activeCoachNotes,
+    seenCoachNoteIds,
+    onMarkCoachNotesViewed: handleMarkCoachNotesViewed,
     onInspectSender: handleInspectSenderProfile,
     onRestart: handleRestartSession,
     onFinishEarly: handleFinishEarly,
@@ -641,6 +716,13 @@ export function ConversationSimulatorWorkspace({
             }
             voiceConfigured={voiceConfigured}
             lastVoicePacket={lastVoicePacket}
+            serverCallOpeningText={serverCallOpeningText}
+            callLogSummaries={sessionView?.callLogSummaries ?? []}
+            coachNotes={activeCoachNotes}
+            seenCoachNoteIds={seenCoachNoteIds}
+            onMarkCoachNotesViewed={handleMarkCoachNotesViewed}
+            onRequestCallOpening={handleRequestCallOpening}
+            onCommitCallSession={handleCommitCallSession}
             apkCancelledCount={cancelledCount}
             studentSendScrollTrigger={studentSendScrollTrigger}
             isVoiceCallResponding={isVoiceCallResponding}
@@ -753,7 +835,7 @@ export function ConversationSimulatorWorkspace({
         </div>
 
         {/* Panel Samping di Laptop (>= lg) dengan Guliran Mandiri */}
-        <aside className="hidden h-full min-h-0 w-[320px] shrink-0 overflow-y-auto pr-0.5 lg:block">
+        <aside className="chat-scroll hidden h-full min-h-0 w-[320px] shrink-0 overflow-y-auto pr-0.5 lg:block">
           <SimulatorCompanionPanel {...companionProps} />
         </aside>
       </div>

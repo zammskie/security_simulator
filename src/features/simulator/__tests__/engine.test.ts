@@ -5179,5 +5179,625 @@ describe("STUDENT DEBUG LOCKDOWN, TEACHER DEBUG 403 & WHATSAPP CHAT INVARIANTS (
     assert.ok(record.turns[0]?.trace.nodeBefore);
     assert.ok(record.turns[0]?.trace.nodeAfter);
   });
+
+  it("ChatComposerBar suppresses browser AI writing suggestions ('Ask Edge to help me write') via single-line <input> + writingsuggestions='false' and switches to <textarea> only on multiline", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { ChatComposerBar } = await import(
+      "../components/chat-composer-bar"
+    );
+
+    const singleLineHtml = renderToStaticMarkup(
+      React.createElement(ChatComposerBar, {
+        value: "",
+        onChange: () => {},
+        onRequestSend: () => {},
+      }),
+    );
+    assert.equal(
+      singleLineHtml.includes("<input ") && singleLineHtml.includes('type="text"'),
+      true,
+      "Empty/single-line composer MUST render <input type='text'> so Edge Compose never triggers 'Ask Edge to help me write'",
+    );
+    assert.equal(singleLineHtml.includes("<textarea"), false);
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const composerSrc = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "src/features/simulator/components/chat-composer-bar.tsx",
+      ),
+      "utf8",
+    );
+    assert.equal(
+      composerSrc.includes('setAttribute("writingsuggestions", "false")'),
+      true,
+    );
+    assert.equal(composerSrc.includes("spellCheck: false"), true);
+    assert.equal(singleLineHtml.includes('data-ms-editor="false"'), true);
+    assert.equal(singleLineHtml.includes("<form"), false);
+
+    const multiLineHtml = renderToStaticMarkup(
+      React.createElement(ChatComposerBar, {
+        value: "Baris satu\nBaris dua",
+        onChange: () => {},
+        onRequestSend: () => {},
+      }),
+    );
+    assert.equal(multiLineHtml.includes("<textarea"), true);
+    assert.equal(multiLineHtml.includes('data-ms-editor="false"'), true);
+  });
 });
+
+describe("UNIFIED CALL VOICE (PUCK), WA CALL LOG, COACH NOTE PANEL & NO-SCROLL PHONE UI (A4 & TES AKHIR)", () => {
+  it("A4(a, b, c, d): Student-first & scammer-first calls both hit /api/simulation/voice with Puck (voice_source=tts, 0 clip selection before TTS), and missing API key falls back to clip (voice_source=clip)", async () => {
+    const {
+      TelephoneCallAudioPlayer,
+      getFallbackClipSelectionCountForTests,
+      resetFallbackClipSelectionCountForTests,
+    } = await import("../../sim/call-audio");
+    const { ClonedVoiceSynthesisService } = await import(
+      "../../sim/voice-service"
+    );
+    const { handleStudentConversationHttpPost } = await import(
+      "../runtime/student-conversation-http"
+    );
+    const { LocalSimulatorDebugStore } = await import(
+      "../../../lib/services/simulator-debug-store"
+    );
+
+    const debugStore = new LocalSimulatorDebugStore({ persistPath: null });
+    const studentUser = {
+      id: "s-01",
+      role: "student" as const,
+      displayName: "Alya Putri Ramadhani",
+      shortName: "Alya",
+      subtitle: "X BC 1",
+    };
+
+    const startedRes = await handleStudentConversationHttpPost({
+      body: { action: "start", scenarioId: "SC-01" },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(startedRes.body.ok, true);
+    if (!startedRes.body.ok) return;
+    const sessionId = startedRes.body.sessionView.sessionId;
+
+    // (a) Siswa menelepon lebih dulu -> kalimat pembuka kontekstual, TIDAK mengulang "Saya telepon biar lebih cepat"
+    const studentCallOpen = await handleStudentConversationHttpPost({
+      body: {
+        action: "start_call",
+        initiator: "student",
+        callSessionId: `${sessionId}-call-1`,
+        scenarioId: "SC-01",
+        sessionId,
+      },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(studentCallOpen.body.ok, true);
+    if (!studentCallOpen.body.ok) return;
+    assert.ok(studentCallOpen.body.callOpeningText);
+    assert.equal(
+      /saya\s+tele?pon\s+biar/i.test(studentCallOpen.body.callOpeningText!),
+      false,
+      "Student-initiated callback opening must NEVER claim Andi called first",
+    );
+    assert.equal(
+      JSON.stringify(studentCallOpen.body).includes("voice_source"),
+      false,
+      "Student HTTP payload must never leak voice_source",
+    );
+
+    // (b) Penipu menelepon lebih dulu -> kalimat pembuka kontekstual
+    const scammerCallOpen = await handleStudentConversationHttpPost({
+      body: {
+        action: "start_call",
+        initiator: "scammer",
+        callSessionId: `${sessionId}-call-2`,
+        scenarioId: "SC-01",
+        sessionId,
+      },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(scammerCallOpen.body.ok, true);
+    if (!scammerCallOpen.body.ok) return;
+    assert.ok(scammerCallOpen.body.callOpeningText);
+
+    // Verifikasi layanan TTS memakai voice "Puck" dan kedua arah memanggil /api/simulation/voice tanpa menyentuh call-clips.json
+    const synthService = new ClonedVoiceSynthesisService();
+    const rawPcm = new Uint8Array([0x00, 0x01, 0x10, 0x02, 0x20, 0x03, 0x30, 0x04]);
+    const b64Pcm = Buffer.from(rawPcm).toString("base64");
+    const capturedVoiceNames: string[] = [];
+    const voiceEndpointCalls: Array<{
+      sessionId: string;
+      callDirection?: string;
+    }> = [];
+
+    const mockVoiceRouteFetch = async (
+      _input: string | URL | Request,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const parsedBody = JSON.parse(String(init?.body ?? "{}")) as {
+        text: string;
+        sessionId: string;
+        attemptId?: string;
+        turnIndex?: number;
+        callDirection?: "student_initiated" | "scammer_initiated";
+      };
+      voiceEndpointCalls.push({
+        sessionId: parsedBody.sessionId,
+        callDirection: parsedBody.callDirection,
+      });
+
+      const synthOut = await synthService.synthesize({
+        body: parsedBody,
+        config: {
+          provider: "gemini",
+          apiKey: "test-gemini-key",
+          voiceModel: "gemini-2.5-flash-preview-tts",
+          voiceName: "Puck",
+          isConfigured: true,
+        },
+        fetchFn: async (_upUrl, upInit) => {
+          const upBody = JSON.parse(String(upInit?.body ?? "{}")) as {
+            generationConfig?: {
+              speechConfig?: {
+                voiceConfig?: {
+                  prebuiltVoiceConfig?: { voiceName?: string };
+                };
+              };
+            };
+          };
+          const vName =
+            upBody.generationConfig?.speechConfig?.voiceConfig
+              ?.prebuiltVoiceConfig?.voiceName ?? "";
+          capturedVoiceNames.push(vName);
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        inlineData: {
+                          mimeType: "audio/L16;codec=pcm;rate=24000",
+                          data: b64Pcm,
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        },
+      });
+
+      assert.equal(synthOut.ok, true);
+      if (!synthOut.ok) {
+        return new Response("err", { status: 500 });
+      }
+      debugStore.recordVoiceTurnTelemetry({
+        attemptId: parsedBody.attemptId ?? sessionId,
+        callId: parsedBody.sessionId,
+        turnIndex: parsedBody.turnIndex ?? 0,
+        text: parsedBody.text,
+        voiceSource: "tts",
+        voiceProvider: synthOut.provider,
+        voiceName: synthOut.voiceName,
+      });
+      return new Response(Buffer.from(synthOut.audioBytes), {
+        status: 200,
+        headers: { "Content-Type": synthOut.contentType },
+      });
+    };
+
+    const makeReadyAudio = (src: string) => {
+      const endedHandlers: Array<() => void> = [];
+      return {
+        src,
+        volume: 1,
+        muted: false,
+        readyState: 4,
+        duration: 1.5,
+        currentTime: 0,
+        play: async () => {
+          for (const h of endedHandlers) h();
+        },
+        pause: () => {},
+        addEventListener: (ev: string, fn: () => void) => {
+          if (ev === "ended") endedHandlers.push(fn);
+        },
+      };
+    };
+
+    resetFallbackClipSelectionCountForTests();
+    const player = new TelephoneCallAudioPlayer();
+
+    // Jalur (a): Siswa menelepon dulu
+    const outStudentFirst = await player.answerAndPlayTurnClip({
+      node: "N2B",
+      intent: "ENTRY",
+      when: "open",
+      aiReplyText: studentCallOpen.body.callOpeningText,
+      sessionId: `${sessionId}-call-1`,
+      attemptId: sessionId,
+      turnIndex: 0,
+      callDirection: "student_initiated",
+      voiceConfigured: true,
+      turnKey: `${sessionId}:student-first:0`,
+      voiceFetchFn: mockVoiceRouteFetch,
+      createAudio: makeReadyAudio,
+    });
+    assert.equal(outStudentFirst.source, "CLONED_VOICE_TTS");
+    assert.equal(outStudentFirst.audioPlayed, true);
+    assert.equal(
+      getFallbackClipSelectionCountForTests(),
+      0,
+      "A4(d): Zero recorded clips from call-clips.json may be selected before/when TTS succeeds",
+    );
+
+    // Jalur (b): Penipu menelepon dulu (START_CALL)
+    const outScammerFirst = await player.answerAndPlayTurnClip({
+      node: "N2B",
+      intent: "ENTRY",
+      when: "open",
+      aiReplyText: scammerCallOpen.body.callOpeningText,
+      sessionId: `${sessionId}-call-2`,
+      attemptId: sessionId,
+      turnIndex: 0,
+      callDirection: "scammer_initiated",
+      voiceConfigured: true,
+      turnKey: `${sessionId}:scammer-first:0`,
+      voiceFetchFn: mockVoiceRouteFetch,
+      createAudio: makeReadyAudio,
+    });
+    assert.equal(outScammerFirst.source, "CLONED_VOICE_TTS");
+    assert.equal(outScammerFirst.audioPlayed, true);
+    assert.equal(getFallbackClipSelectionCountForTests(), 0);
+    assert.equal(voiceEndpointCalls.length, 2);
+    assert.deepEqual(capturedVoiceNames, ["Puck", "Puck"]);
+
+    // (c) Kunci API dimatikan -> jatuh ke klip cadangan, voice_source="clip", panggilan tetap berjalan
+    const outDisabledKey = await player.answerAndPlayTurnClip({
+      node: "N2B",
+      intent: "ENTRY",
+      when: "open",
+      aiReplyText: studentCallOpen.body.callOpeningText,
+      sessionId: `${sessionId}-call-3`,
+      attemptId: sessionId,
+      turnIndex: 0,
+      callDirection: "student_initiated",
+      voiceConfigured: true,
+      turnKey: `${sessionId}:disabled-key:0`,
+      voiceFetchFn: async (_u, init) => {
+        const parsedBody = JSON.parse(String(init?.body ?? "{}")) as {
+          text: string;
+          sessionId: string;
+        };
+        const synthNoKey = await synthService.synthesize({
+          body: parsedBody,
+          config: {
+            provider: "gemini",
+            apiKey: "",
+            isConfigured: false,
+          },
+        });
+        assert.equal(synthNoKey.ok, false);
+        if (!synthNoKey.ok) {
+          debugStore.recordVoiceTurnTelemetry({
+            attemptId: sessionId,
+            callId: parsedBody.sessionId,
+            turnIndex: 0,
+            text: parsedBody.text,
+            voiceSource: "clip",
+            fallbackReason: synthNoKey.code,
+          });
+          return new Response(
+            JSON.stringify({ ok: false, code: synthNoKey.code }),
+            { status: 503 },
+          );
+        }
+        return new Response("unexpected", { status: 200 });
+      },
+      createAudio: makeReadyAudio,
+    });
+    assert.equal(outDisabledKey.source, "RECORDED_CLIP_FALLBACK");
+    assert.equal(outDisabledKey.audioPlayed, true);
+    assert.equal(
+      outDisabledKey.clip.id,
+      "open_02",
+      "Student-initiated clip fallback avoids open_01 ('Saya telepon biar lebih cepat')",
+    );
+
+    const teacherUser = {
+      id: "t-01",
+      role: "admin" as const,
+      displayName: "Guru",
+      shortName: "Guru",
+      subtitle: "Guru",
+    };
+    const debugRec = debugStore.getAttemptDebugForTeacherOrThrow(
+      teacherUser,
+      sessionId,
+      "true",
+    );
+    assert.ok(debugRec?.voiceTurns);
+    assert.equal(debugRec.voiceTurns[0]?.voiceSource, "tts");
+    assert.equal(debugRec.voiceTurns[0]?.voiceName, "Puck");
+    assert.equal(debugRec.voiceTurns[1]?.voiceSource, "tts");
+    assert.equal(debugRec.voiceTurns[2]?.voiceSource, "clip");
+    assert.equal(debugRec.voiceTurns[2]?.fallbackReason, "VOICE_NOT_CONFIGURED");
+  });
+
+  it("TES AKHIR (b, c, d, e): WA single-line call log pill, Coach Notes in right panel & mobile sheet with research telemetry, and no-scroll IncomingCallPlayer", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const { SimulatorMessageFeed } = await import(
+      "../components/simulator-message-feed"
+    );
+    const { SimulatorCompanionPanel } = await import(
+      "../components/simulator-companion-panel"
+    );
+    const { IncomingCallPlayer } = await import(
+      "../../sim/incoming-call-player"
+    );
+    const { AssessmentAttemptDetailSheet } = await import(
+      "../../teacher/assessment-attempt-detail-sheet"
+    );
+    const { handleStudentConversationHttpPost } = await import(
+      "../runtime/student-conversation-http"
+    );
+    const { LocalSimulatorDebugStore } = await import(
+      "../../../lib/services/simulator-debug-store"
+    );
+    const { getScenarioById } = await import("../scenarios/registry");
+
+    const sc01 = getScenarioById("SC-01")!;
+    const debugStore = new LocalSimulatorDebugStore({ persistPath: null });
+    const studentUser = {
+      id: "s-01",
+      role: "student" as const,
+      displayName: "Alya Putri Ramadhani",
+      shortName: "Alya",
+      subtitle: "X BC 1",
+    };
+
+    // Start -> 0 coach notes leaked before first student reply
+    const startOut = await handleStudentConversationHttpPost({
+      body: { action: "start", scenarioId: "SC-01" },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(startOut.body.ok, true);
+    if (!startOut.body.ok) return;
+    assert.equal(startOut.body.sessionView.coachNotes.length, 0);
+
+    // Turn 1 -> coach note triggered on turn & recorded in research telemetry
+    const turn1Out = await handleStudentConversationHttpPost({
+      body: {
+        action: "turn",
+        scenarioId: "SC-01",
+        sessionId: startOut.body.sessionView.sessionId,
+        studentMessage: "Nomor resinya berapa dan dari toko apa ya pak?",
+        channel: "chat",
+      },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(turn1Out.body.ok, true);
+    if (!turn1Out.body.ok) return;
+    assert.ok(turn1Out.body.sessionView.coachNotes.length >= 1);
+
+    // Student views coach note -> telemetry openedByStudent = true
+    await handleStudentConversationHttpPost({
+      body: {
+        action: "ui_action",
+        kind: "coach_notes_opened",
+        scenarioId: "SC-01",
+        sessionId: startOut.body.sessionView.sessionId,
+        noteIds: turn1Out.body.sessionView.coachNotes.map((n) => n.id),
+      },
+      user: studentUser,
+      debugStore,
+    });
+    const rawRec = debugStore.getServerSessionRecord(
+      startOut.body.sessionView.sessionId,
+    );
+    assert.equal(rawRec?.coachNoteEvents?.[0]?.openedByStudent, true);
+    assert.ok(rawRec?.coachNoteEvents?.[0]?.openedAt);
+
+    // B & C: Render SimulatorMessageFeed -> ONLY WA call log pills, ZERO call transcript text, ZERO inline coach card, HAS mobile lightbulb with unread dot
+    const feedHtml = renderToStaticMarkup(
+      React.createElement(SimulatorMessageFeed, {
+        scenarioId: "SC-01",
+        mode: "edu",
+        persona: sc01.scammerPersona,
+        messages: turn1Out.body.sessionView.messages,
+        isTyping: false,
+        voiceCallEscalationRequested: false,
+        callLogSummaries: [
+          {
+            id: "call-1",
+            answered: true,
+            durationSeconds: 21,
+            endedAt: "2026-11-30T14:00:00.000Z",
+          },
+          {
+            id: "call-2",
+            answered: false,
+            durationSeconds: 0,
+            endedAt: "2026-11-30T14:02:00.000Z",
+          },
+        ],
+        coachNotes: turn1Out.body.sessionView.coachNotes,
+        seenCoachNoteIds: new Set<string>(),
+      }),
+    );
+
+    const streamStartIdx = feedHtml.indexOf(
+      'aria-label="Riwayat percakapan simulasi"',
+    );
+    assert.ok(streamStartIdx > 0);
+    const messageStreamHtml = feedHtml.slice(streamStartIdx);
+    assert.equal(messageStreamHtml.includes("Panggilan suara, 00:21"), true);
+    assert.equal(messageStreamHtml.includes("Panggilan tidak dijawab"), true);
+    assert.equal(
+      messageStreamHtml.includes("Catatan pelatih"),
+      false,
+      "Chat message stream must NOT contain inline Catatan pelatih text/cards",
+    );
+    for (const note of turn1Out.body.sessionView.coachNotes) {
+      assert.equal(
+        messageStreamHtml.includes(note.text),
+        false,
+        "Coach note text must NOT appear inside chat stream between bubbles",
+      );
+    }
+    assert.equal(feedHtml.includes('data-mobile-coach-btn="true"'), true);
+    assert.equal(feedHtml.includes('data-coach-unread-dot="true"'), true);
+
+    // Exam mode: zero mobile coach button
+    const examFeedHtml = renderToStaticMarkup(
+      React.createElement(SimulatorMessageFeed, {
+        scenarioId: "SC-01",
+        mode: "exam",
+        persona: sc01.scammerPersona,
+        messages: turn1Out.body.sessionView.messages,
+        isTyping: false,
+        voiceCallEscalationRequested: false,
+      }),
+    );
+    assert.equal(examFeedHtml.includes("data-mobile-coach-btn"), false);
+
+    // Desktop right panel renders CoachNotesList inside Mode Edukasi card with "baru" badge, and clears when seen
+    const panelUnreadHtml = renderToStaticMarkup(
+      React.createElement(SimulatorCompanionPanel, {
+        mode: "edu",
+        persona: sc01.scammerPersona,
+        isSenderInspected: false,
+        isFileInspected: false,
+        isInactive: false,
+        coachNotes: turn1Out.body.sessionView.coachNotes,
+        seenCoachNoteIds: new Set<string>(),
+        onInspectSender: () => {},
+        onFinishEarly: () => {},
+      }),
+    );
+    assert.equal(panelUnreadHtml.includes('data-coach-notes-list="true"'), true);
+    assert.equal(panelUnreadHtml.includes('data-coach-new-badge="true"'), true);
+
+    const panelSeenHtml = renderToStaticMarkup(
+      React.createElement(SimulatorCompanionPanel, {
+        mode: "edu",
+        persona: sc01.scammerPersona,
+        isSenderInspected: false,
+        isFileInspected: false,
+        isInactive: false,
+        coachNotes: turn1Out.body.sessionView.coachNotes,
+        seenCoachNoteIds: new Set(
+          turn1Out.body.sessionView.coachNotes.map((n) => n.id),
+        ),
+        onInspectSender: () => {},
+        onFinishEarly: () => {},
+      }),
+    );
+    assert.equal(panelSeenHtml.includes('data-coach-new-badge="true"'), false);
+
+    // Teacher detail sheet shows full call transcript + voice_source
+    const teacherSheetHtml = renderToStaticMarkup(
+      React.createElement(AssessmentAttemptDetailSheet, {
+        detail: {
+          attemptId: "att-test-1",
+          studentId: "s-01",
+          nis: "2526101",
+          fullName: "Alya Putri Ramadhani",
+          className: "X BC 1",
+          status: "submitted",
+          startedAt: "2026-11-30T14:00:00.000Z",
+          endedAt: "2026-11-30T14:05:00.000Z",
+          scoreTotal: 90,
+          scoreResponse: 50,
+          scoreForensic: 20,
+          scoreEfficiency: 20,
+          scorePenalty: 0,
+          hasCompromised: false,
+          finalNode: "N4S",
+          turnCount: 2,
+          initialWallet: 1000000,
+          finalWallet: 1000000,
+          inspectedClues: ["profile", "file"],
+          turnIntents: [],
+          transcript: [],
+          callLogs: [
+            {
+              callId: "call-1",
+              direction: "student_initiated",
+              answered: true,
+              durationSeconds: 21,
+              startedAt: "2026-11-30T14:01:00.000Z",
+              endedAt: "2026-11-30T14:01:21.000Z",
+              entries: [
+                {
+                  callId: "call-1",
+                  turnIndex: 0,
+                  speaker: "scammer",
+                  text: "Halo Kak, ini Andi yang tadi chat soal paket.",
+                  voiceSource: "tts",
+                  recordedAt: "2026-11-30T14:01:05.000Z",
+                },
+              ],
+            },
+          ],
+          coachSummary: "Aman.",
+          teacherNote: null,
+          teacherNoteUpdatedAt: null,
+        },
+        resultsReleased: false,
+        onClose: () => {},
+        onNoteSaved: () => {},
+      }),
+    );
+    assert.equal(teacherSheetHtml.includes('data-teacher-call-logs="true"'), true);
+    assert.equal(teacherSheetHtml.includes("voice_source=tts"), true);
+    assert.equal(
+      teacherSheetHtml.includes("Halo Kak, ini Andi yang tadi chat soal paket."),
+      true,
+    );
+
+    // D: IncomingCallPlayer uses overflow-hidden (no internal scrollbar), has privacy info button, and keeps Tutup visible
+    const callPlayerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/sim/incoming-call-player.tsx"),
+      "utf8",
+    );
+    assert.equal(callPlayerSrc.includes("overflow-y-auto"), false);
+    assert.equal(callPlayerSrc.includes("overflow-hidden"), true);
+
+    const answeredCallHtml = renderToStaticMarkup(
+      React.createElement(IncomingCallPlayer, {
+        node: "N2B",
+        autoAnswer: true,
+        onReject: () => {},
+        onHangup: () => {},
+        onSubmitReply: () => {},
+        onTimeout: () => {},
+      }),
+    );
+    assert.equal(
+      answeredCallHtml.includes('data-call-privacy-info-btn="true"'),
+      true,
+    );
+    assert.equal(
+      answeredCallHtml.includes('data-hangup-call-btn="true"'),
+      true,
+    );
+  });
+});
+
 

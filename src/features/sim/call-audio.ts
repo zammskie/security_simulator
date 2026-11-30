@@ -632,6 +632,17 @@ export interface PreSynthesizedVoicePacket {
   fallbackReason?: string;
 }
 
+let fallbackClipSelectionCount = 0;
+
+/** Digunakan untuk pengujian A4(d): memverifikasi klip cadangan tidak pernah dipilih sebelum mencoba TTS. */
+export function getFallbackClipSelectionCountForTests(): number {
+  return fallbackClipSelectionCount;
+}
+
+export function resetFallbackClipSelectionCountForTests(): void {
+  fallbackClipSelectionCount = 0;
+}
+
 export type CallVoicePlaybackSource =
   | "CLONED_VOICE_TTS"
   | "RECORDED_CLIP_FALLBACK"
@@ -1430,6 +1441,9 @@ export async function playVoiceTurnWithOrderedFallback(params: {
   studentText?: string;
   aiReplyText?: string;
   sessionId?: string;
+  attemptId?: string;
+  turnIndex?: number;
+  callDirection?: "student_initiated" | "scammer_initiated";
   answered: boolean;
   lastClipId?: string | null;
   volume?: number;
@@ -1460,17 +1474,30 @@ export async function playVoiceTurnWithOrderedFallback(params: {
   }
 
   const executionPromise = (async (): Promise<CallPlaybackOutcome> => {
-    const fallbackClip = selectCallClip({
-      node: params.node,
-      intent: params.intent,
-      when: params.when,
-      studentText: params.studentText,
-      lastClipId: params.lastClipId,
-    });
+    let cachedFallbackClip: CallAudioClip | null = null;
+    const getLazyFallbackClip = (): CallAudioClip => {
+      if (!cachedFallbackClip) {
+        fallbackClipSelectionCount += 1;
+        const effectiveLastClipId =
+          params.callDirection === "student_initiated" &&
+          params.when === "open" &&
+          !params.lastClipId
+            ? "open_01"
+            : params.lastClipId;
+        cachedFallbackClip = selectCallClip({
+          node: params.node,
+          intent: params.intent,
+          when: params.when,
+          studentText: params.studentText,
+          lastClipId: effectiveLastClipId,
+        });
+      }
+      return cachedFallbackClip;
+    };
 
     if (!params.answered) {
       return {
-        clip: fallbackClip,
+        clip: getLazyFallbackClip(),
         source: "NOT_ANSWERED",
         caption: "",
         audioPlayed: false,
@@ -1484,27 +1511,39 @@ export async function playVoiceTurnWithOrderedFallback(params: {
     const { token, controller } =
       callAudioSingletonCoordinator.beginNewRequest(params.signal);
 
-    const voiceEnabled = isVoiceCloningConfigured(params.voiceConfigured);
+    const isBrowserRuntime = typeof window !== "undefined";
+    const voiceEnabled =
+      params.voiceConfigured !== undefined
+        ? isVoiceCloningConfigured(params.voiceConfigured)
+        : isBrowserRuntime
+          ? true
+          : isVoiceCloningConfigured(undefined);
+
     const packet = params.preSynthesizedPacket ?? null;
-    const targetText = (
+    const rawTargetText = (
       packet?.spokenText?.trim() ||
       params.aiReplyText?.trim() ||
-      fallbackClip.text
+      ""
     )
       .slice(0, CALL_MAX_VOICE_TEXT_LENGTH)
       .trim();
 
-    const finishDynamicCaptionOnly = (note: string): CallPlaybackOutcome => {
+    const finishDynamicCaptionOnly = (
+      note: string,
+      reasonCode = "CAPTION_ONLY_FALLBACK",
+    ): CallPlaybackOutcome => {
+      const fb = getLazyFallbackClip();
+      const spoken = rawTargetText || fb.text;
       const dynamicClip: CallAudioClip = {
-        ...fallbackClip,
+        ...fb,
         id: `dynamic-caption-${Date.now()}`,
-        text: targetText,
-        caption: targetText,
-        captions: [targetText],
+        text: spoken,
+        caption: spoken,
+        captions: [spoken],
       };
       if (params.onCaptionSnapshot) {
         const textOnlyCtrl = createTextOnlyFallbackSyncController({
-          text: targetText,
+          text: spoken,
           requestFrame: params.requestFrame,
           cancelFrame: params.cancelFrame,
           onUpdate: (snap) => {
@@ -1532,25 +1571,27 @@ export async function playVoiceTurnWithOrderedFallback(params: {
           cleanupListeners: () => textOnlyCtrl.stop(),
         });
       } else {
-        params.onCaptionLine?.(targetText, 0);
+        params.onCaptionLine?.(spoken, 0);
         params.onClipEnded?.();
       }
       return {
         clip: dynamicClip,
         playToken: token,
         source: "CAPTION_ONLY_FALLBACK",
-        caption: targetText,
+        caption: spoken,
         audioPlayed: false,
         fallbackToRecordedClip: false,
         fallbackToCaptionOnly: true,
         fallbackNote: params.onCaptionSnapshot ? "Suara tidak tersedia" : note,
-        captions: [targetText],
+        captions: [spoken],
+        errorReason: reasonCode,
       };
     };
 
     const playAudioBufferAsClonedClip = async (
       bytes: Uint8Array,
       contentType: string,
+      spokenTextForTts: string,
       wordTimestamps?: readonly WordTimestamp[],
       readyTimeoutMs?: number,
     ): Promise<CallPlaybackOutcome | null> => {
@@ -1582,12 +1623,18 @@ export async function playVoiceTurnWithOrderedFallback(params: {
       }
 
       const clonedClip: CallAudioClip = {
-        ...fallbackClip,
-        id: `cloned-${fallbackClip.id}`,
+        id: `cloned-turn-${params.turnIndex ?? 0}`,
+        file: "tts-synthesized",
         src: blobUrl,
-        text: targetText,
-        caption: targetText,
-        captions: [targetText],
+        persona: "andi",
+        voiceActor: "sementara-pemilik-proyek",
+        when: params.when ?? "turn",
+        intents: ["PROBING"],
+        text: spokenTextForTts,
+        caption: spokenTextForTts,
+        captions: [spokenTextForTts],
+        lineIntervalMs: 1200,
+        isPlaceholder: false,
       };
 
       return playClipWithCaptionFallback({
@@ -1612,12 +1659,13 @@ export async function playVoiceTurnWithOrderedFallback(params: {
       });
     };
 
-    // 0A. Jika server sudah mengirim paket audio + teks terpadu, langsung putar tanpa fetch ulang!
-    if (packet?.audioBase64) {
+    // 0A. Jika paket audio terpadu sudah tersedia, langsung putar tanpa menyentuh call-clips.json!
+    if (packet?.audioBase64 && rawTargetText) {
       const bytes = base64ToUint8Array(packet.audioBase64);
       const packetOutcome = await playAudioBufferAsClonedClip(
         bytes,
         packet.contentType || "audio/wav",
+        rawTargetText,
         packet.wordTimestamps,
         params.timeoutMs ?? CALL_READY_TIMEOUT_MS,
       );
@@ -1631,14 +1679,17 @@ export async function playVoiceTurnWithOrderedFallback(params: {
       }
     }
 
-    // 0B. Jika layanan suara belum diatur di server atau server menandai fallbackReason, langsung ke cadangan
+    // 0B. Jika layanan suara dimatikan secara eksplisit atau paket server menandai fallbackReason, beralih ke cadangan
     if (!voiceEnabled || (packet && !packet.audioBase64 && packet.fallbackReason)) {
+      const reason = packet?.fallbackReason || "VOICE_NOT_CONFIGURED";
       if (params.disableRecordedClipFallback) {
         return finishDynamicCaptionOnly(
           "Layanan suara belum diaktifkan — menampilkan teks percakapan telepon langsung.",
+          reason,
         );
       }
-      return playClipWithCaptionFallback({
+      const fallbackClip = getLazyFallbackClip();
+      const fbOutcome = await playClipWithCaptionFallback({
         clip: fallbackClip,
         answered: true,
         volume: params.volume,
@@ -1656,6 +1707,10 @@ export async function playVoiceTurnWithOrderedFallback(params: {
         onFirstWordShown: params.onFirstWordShown,
         onClipEnded: params.onClipEnded,
       });
+      return {
+        ...fbOutcome,
+        errorReason: fbOutcome.errorReason ?? reason,
+      };
     }
 
     const sessionId = params.sessionId?.trim() || "default-call-session";
@@ -1665,9 +1720,10 @@ export async function playVoiceTurnWithOrderedFallback(params: {
       params.voiceFetchFn ??
       (typeof fetch !== "undefined" ? fetch : undefined);
 
-    // 1. Panggil route server POST /api/simulation/voice (bebas ketergantungan Buffer Node di browser!)
-    if (fetchFn && targetText) {
+    // 1. Panggil route server POST /api/simulation/voice (satu pipa TTS untuk seluruh panggilan!)
+    if (fetchFn && rawTargetText) {
       let timedOut = false;
+      let upstreamErrorCode = "VOICE_PROVIDER_FAILED";
       const timer = setTimeout(() => {
         timedOut = true;
         controller.abort();
@@ -1678,17 +1734,23 @@ export async function playVoiceTurnWithOrderedFallback(params: {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            text: targetText,
+            text: rawTargetText,
             sessionId,
+            ...(params.attemptId ? { attemptId: params.attemptId } : {}),
+            ...(params.turnIndex !== undefined
+              ? { turnIndex: params.turnIndex }
+              : {}),
+            ...(params.callDirection
+              ? { callDirection: params.callDirection }
+              : {}),
           }),
           signal:
             typeof AbortSignal !== "undefined" ? controller.signal : undefined,
         });
 
-        // Jika token ini sudah dibatalkan oleh giliran baru atau penutupan telepon, abaikan hasil fetch
         if (!callAudioSingletonCoordinator.isTokenCurrent(token)) {
           return {
-            clip: fallbackClip,
+            clip: getLazyFallbackClip(),
             playToken: token,
             superseded: true,
             source: "CANCELLED",
@@ -1706,7 +1768,7 @@ export async function playVoiceTurnWithOrderedFallback(params: {
 
           if (!callAudioSingletonCoordinator.isTokenCurrent(token)) {
             return {
-              clip: fallbackClip,
+              clip: getLazyFallbackClip(),
               playToken: token,
               superseded: true,
               source: "CANCELLED",
@@ -1726,12 +1788,12 @@ export async function playVoiceTurnWithOrderedFallback(params: {
               250,
               timeoutMs - (Date.now() - fetchStartedMs),
             );
-            // Bersihkan timer fetch sebelum menunggu canplaythrough agar dikelola oleh waitForAudioReadyBeforePlay
             clearTimeout(timer);
 
             const clonedOutcome = await playAudioBufferAsClonedClip(
               new Uint8Array(buf),
               contentType,
+              rawTargetText,
               undefined,
               remainingReadyMs,
             );
@@ -1744,13 +1806,26 @@ export async function playVoiceTurnWithOrderedFallback(params: {
             ) {
               return clonedOutcome;
             }
+            upstreamErrorCode = "AUDIO_DECODE_OR_READY_TIMEOUT";
+          } else {
+            upstreamErrorCode = "EMPTY_AUDIO_BYTES";
+          }
+        } else if (response) {
+          try {
+            const errJson = (await response.json()) as { code?: string };
+            if (typeof errJson.code === "string" && errJson.code) {
+              upstreamErrorCode = errJson.code;
+            } else {
+              upstreamErrorCode = `HTTP_${response.status}`;
+            }
+          } catch {
+            upstreamErrorCode = `HTTP_${response.status}`;
           }
         }
       } catch {
-        // Jika error disebabkan oleh pembatalan token (giliran baru / tutup telepon), jangan fallback!
         if (!callAudioSingletonCoordinator.isTokenCurrent(token) && !timedOut) {
           return {
-            clip: fallbackClip,
+            clip: getLazyFallbackClip(),
             playToken: token,
             superseded: true,
             source: "CANCELLED",
@@ -1762,13 +1837,16 @@ export async function playVoiceTurnWithOrderedFallback(params: {
             errorReason: "PLAY_TOKEN_SUPERSEDED",
           };
         }
+        if (timedOut) {
+          upstreamErrorCode = "VOICE_TIMEOUT_6S";
+        }
       } finally {
         clearTimeout(timer);
       }
 
       if (!callAudioSingletonCoordinator.isTokenCurrent(token)) {
         return {
-          clip: fallbackClip,
+          clip: getLazyFallbackClip(),
           playToken: token,
           superseded: true,
           source: "CANCELLED",
@@ -1786,6 +1864,7 @@ export async function playVoiceTurnWithOrderedFallback(params: {
           timedOut
             ? "Koneksi layanan suara sedang lambat — menampilkan transkrip langsung Andi."
             : "Layanan suara sedang sibuk — menampilkan transkrip langsung Andi.",
+          upstreamErrorCode,
         );
       }
 
@@ -1793,8 +1872,9 @@ export async function playVoiceTurnWithOrderedFallback(params: {
         ? "Suara belum siap dalam 6 detik — memakai klip rekaman cadangan."
         : "Layanan suara sedang tidak tersedia — memakai klip rekaman cadangan.";
 
-      // 2. Fallback 1: klip rekaman call-clips.json yang sesuai niat (teks = fallbackClip.text)
-      return playClipWithCaptionFallback({
+      // 2. Fallback 1: klip rekaman call-clips.json HANYA dipakai setelah percobaan TTS gagal / timeout
+      const fallbackClip = getLazyFallbackClip();
+      const fbOutcome = await playClipWithCaptionFallback({
         clip: fallbackClip,
         answered: true,
         volume: params.volume,
@@ -1811,16 +1891,21 @@ export async function playVoiceTurnWithOrderedFallback(params: {
         onFirstWordShown: params.onFirstWordShown,
         onClipEnded: params.onClipEnded,
       });
+      return {
+        ...fbOutcome,
+        errorReason: fbOutcome.errorReason ?? upstreamErrorCode,
+      };
     }
 
     if (params.disableRecordedClipFallback) {
       return finishDynamicCaptionOnly(
         "Menampilkan transkrip langsung percakapan telepon.",
+        "FETCH_OR_TEXT_UNAVAILABLE",
       );
     }
 
-    // Jika fetch tidak tersedia, langsung ke Fallback 1 (klip rekaman call-clips.json)
-    return playClipWithCaptionFallback({
+    const fallbackClip = getLazyFallbackClip();
+    const fbOutcome = await playClipWithCaptionFallback({
       clip: fallbackClip,
       answered: true,
       volume: params.volume,
@@ -1837,6 +1922,10 @@ export async function playVoiceTurnWithOrderedFallback(params: {
       onFirstWordShown: params.onFirstWordShown,
       onClipEnded: params.onClipEnded,
     });
+    return {
+      ...fbOutcome,
+      errorReason: fbOutcome.errorReason ?? "FETCH_OR_TEXT_UNAVAILABLE",
+    };
   })();
 
   callAudioSingletonCoordinator.setActiveTurnExecution(
@@ -2159,6 +2248,9 @@ export class TelephoneCallAudioPlayer {
     studentText?: string;
     aiReplyText?: string;
     sessionId?: string;
+    attemptId?: string;
+    turnIndex?: number;
+    callDirection?: "student_initiated" | "scammer_initiated";
     voiceConfigured?: boolean;
     timeoutMs?: number;
     disableRecordedClipFallback?: boolean;
@@ -2220,84 +2312,40 @@ export class TelephoneCallAudioPlayer {
           }
         : undefined;
 
-    if (
-      params.aiReplyText !== undefined ||
-      params.preSynthesizedPacket !== undefined ||
-      params.voiceFetchFn !== undefined ||
-      params.voiceConfigured !== undefined
-    ) {
-      const outcome = await playVoiceTurnWithOrderedFallback({
-        node: params.node,
-        intent: params.intent,
-        when: params.when,
-        studentText: params.studentText,
-        aiReplyText: params.aiReplyText,
-        sessionId: params.sessionId,
-        answered: this.answered,
-        lastClipId: this.lastClipId,
-        volume: this.volume,
-        muted: this.muted,
-        voiceConfigured: params.voiceConfigured,
-        timeoutMs: params.timeoutMs,
-        disableRecordedClipFallback: params.disableRecordedClipFallback,
-        preSynthesizedPacket: params.preSynthesizedPacket,
-        turnKey: params.turnKey,
-        signal: params.signal,
-        requestFrame: params.requestFrame,
-        cancelFrame: params.cancelFrame,
-        voiceFetchFn: params.voiceFetchFn,
-        createAudio: params.createAudio ?? defaultFactory,
-        onCaptionLine: params.onCaptionLine,
-        onCaptionSnapshot: params.onCaptionSnapshot,
-        onFirstWordShown: params.onFirstWordShown,
-        onClipEnded: params.onClipEnded,
-      });
-      if (!outcome.superseded) {
-        this.lastClipId = outcome.clip.id.replace(/^cloned-/, "");
-      }
-      return outcome;
+    // Satu jalur tunggal: SELALU melewati playVoiceTurnWithOrderedFallback (coba TTS dulu -> putar -> fallback klip bila gagal/timeout)
+    const outcome = await playVoiceTurnWithOrderedFallback({
+      node: params.node,
+      intent: params.intent,
+      when: params.when,
+      studentText: params.studentText,
+      aiReplyText: params.aiReplyText,
+      sessionId: params.sessionId,
+      attemptId: params.attemptId,
+      turnIndex: params.turnIndex,
+      callDirection: params.callDirection,
+      answered: this.answered,
+      lastClipId: this.lastClipId,
+      volume: this.volume,
+      muted: this.muted,
+      voiceConfigured: params.voiceConfigured,
+      timeoutMs: params.timeoutMs,
+      disableRecordedClipFallback: params.disableRecordedClipFallback,
+      preSynthesizedPacket: params.preSynthesizedPacket,
+      turnKey: params.turnKey,
+      signal: params.signal,
+      requestFrame: params.requestFrame,
+      cancelFrame: params.cancelFrame,
+      voiceFetchFn: params.voiceFetchFn,
+      createAudio: params.createAudio ?? defaultFactory,
+      onCaptionLine: params.onCaptionLine,
+      onCaptionSnapshot: params.onCaptionSnapshot,
+      onFirstWordShown: params.onFirstWordShown,
+      onClipEnded: params.onClipEnded,
+    });
+    if (!outcome.superseded && !outcome.clip.id.startsWith("cloned-turn-")) {
+      this.lastClipId = outcome.clip.id.replace(/^cloned-/, "");
     }
-
-    const turnExecution = (async (): Promise<CallPlaybackOutcome> => {
-      const { token } = callAudioSingletonCoordinator.beginNewRequest(
-        params.signal,
-      );
-      const clip = selectCallClip({
-        node: params.node,
-        intent: params.intent,
-        when: params.when,
-        studentText: params.studentText,
-        lastClipId: this.lastClipId,
-      });
-
-      const outcome = await playClipWithCaptionFallback({
-        clip,
-        answered: this.answered,
-        volume: this.volume,
-        muted: this.muted,
-        playToken: token,
-        signal: params.signal,
-        readyTimeoutMs: params.timeoutMs ?? CALL_READY_TIMEOUT_MS,
-        requestFrame: params.requestFrame,
-        cancelFrame: params.cancelFrame,
-        createAudio: params.createAudio ?? defaultFactory,
-        onCaptionLine: params.onCaptionLine,
-        onCaptionSnapshot: params.onCaptionSnapshot,
-        onFirstWordShown: params.onFirstWordShown,
-        onClipEnded: params.onClipEnded,
-      });
-
-      if (!outcome.superseded) {
-        this.lastClipId = clip.id;
-      }
-      return outcome;
-    })();
-
-    callAudioSingletonCoordinator.setActiveTurnExecution(
-      params.turnKey,
-      turnExecution,
-    );
-    return turnExecution;
+    return outcome;
   }
 
   hangup(): void {

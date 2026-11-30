@@ -5,6 +5,10 @@ import type {
   SimulatorSessionState,
 } from "../features/simulator/contracts/engine-contracts";
 import type { StudentDisplayMessage } from "../features/simulator/runtime/student-conversation-http";
+import type {
+  SanitizedCallLogSummary,
+  StoredCallLogRecord,
+} from "../lib/services/simulator-debug-store";
 
 export type AssessmentSessionLabel = "pretest" | "posttest" | "latihan nilai";
 
@@ -92,6 +96,8 @@ export interface AssessmentAttemptRecord {
   currentWallet: number;
   inspectedClues: ("profile" | "link" | "file")[];
   turnIntents: AssessmentTurnIntentEntry[];
+  /** Transkrip lengkap panggilan telepon + voice_source khusus guru/penelitian. */
+  callLogs?: StoredCallLogRecord[];
   /** State percakapan engine disimpan di server agar refresh halaman melanjutkan percakapan utuh. */
   engineSessionState: SimulatorSessionState;
 }
@@ -145,6 +151,8 @@ export interface SanitizedStudentAssessmentRuntimeView {
   messages: StudentDisplayMessage[];
   pendingCallOffer: boolean;
   voiceCallStarted: boolean;
+  /** Ringkasan satu baris log panggilan ala WhatsApp (tanpa teks transkrip & tanpa voice_source). */
+  callLogSummaries?: SanitizedCallLogSummary[];
 }
 
 /** Baris riwayat asesmen untuk halaman Riwayat siswa (terkunci sebelum dirilis guru). */
@@ -212,6 +220,7 @@ export interface TeacherStudentAttemptDetail {
   inspectedClues: ("profile" | "link" | "file")[];
   turnIntents: AssessmentTurnIntentEntry[];
   transcript: ChatMessageRecord[];
+  callLogs?: StoredCallLogRecord[];
   coachSummary: string;
   teacherNote: string | null;
   teacherNoteUpdatedAt: string | null;

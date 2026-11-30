@@ -11,10 +11,17 @@ import {
   getScenarioById,
   isScenarioPlayable,
 } from "../scenarios/registry";
+import {
+  generateContextualCallOpeningText,
+  parseIncomingCallLogPayload,
+  prewarmServerVoiceCacheForTurn,
+} from "./call-turn-orchestrator";
 import { handleServerConversationTurn } from "./server-conversation-handler";
 import { createIsolatedRuntime } from "./simulator-runtime";
 import {
+  type CallInitiatorDirection,
   type LocalSimulatorDebugStore,
+  type SanitizedCallLogSummary,
   type ServerTrackedEduHudState,
   defaultSimulatorDebugStore,
 } from "../../../lib/services/simulator-debug-store";
@@ -37,11 +44,20 @@ export interface StudentEduHudView {
   pts: number;
 }
 
+export interface StudentCoachNoteItem {
+  id: string;
+  turnNumber: number;
+  text: string;
+  timestamp: string;
+}
+
 export interface StudentConversationSessionView {
   sessionId: string;
   scenarioId: ScenarioId;
   uiStatus: "IN_PROGRESS" | "COMPLETED" | "ABANDONED";
   messages: StudentDisplayMessage[];
+  coachNotes: StudentCoachNoteItem[];
+  callLogSummaries: SanitizedCallLogSummary[];
   callAction: AICallAction;
   pendingCallOffer: boolean;
   voiceCallStarted: boolean;
@@ -61,6 +77,7 @@ export interface StudentConversationHttpSuccess {
   scammerMessage?: StudentDisplayMessage;
   followUpScammerMessage?: StudentDisplayMessage;
   callAction: AICallAction;
+  callOpeningText?: string;
   timingProfile?: {
     primaryDelayMs: number;
     followUpDelayMs?: number;
@@ -132,12 +149,68 @@ function computePanicDeltaFromIntent(intent: IntentCategory): number {
   }
 }
 
+export function buildTriggeredEduCoachNotes(
+  messages: readonly ChatMessageRecord[],
+  pendingCallOffer: boolean,
+): StudentCoachNoteItem[] {
+  const scammerMsgs = messages.filter((m) => m.sender === "scammer");
+  const hasStudentReplied = messages.some((m) => m.sender === "student");
+  const notes: StudentCoachNoteItem[] = [];
+  const seenTexts = new Set<string>();
+
+  scammerMsgs.forEach((msg, idx) => {
+    const isInitialOpeningOnly =
+      idx === 0 &&
+      !hasStudentReplied &&
+      !msg.attachmentLabel &&
+      !pendingCallOffer;
+    if (isInitialOpeningOnly) {
+      return;
+    }
+    const isLatestScammer = idx === scammerMsgs.length - 1;
+    const hintText = resolveEduCoachHintForMessage(
+      msg,
+      isLatestScammer && pendingCallOffer,
+    );
+    // Hindari duplikasi catatan identik berturut-turut, namun tetap ikat pada giliran pemicunya
+    if (seenTexts.has(hintText)) {
+      return;
+    }
+    seenTexts.add(hintText);
+    notes.push({
+      id: `coach-${msg.id}`,
+      turnNumber: idx + 1,
+      text: hintText,
+      timestamp: msg.timestamp,
+    });
+  });
+
+  return notes;
+}
+
 function buildStudentSessionView(
   session: SimulatorSessionState,
   hud: ServerTrackedEduHudState,
   callAction: AICallAction,
+  store?: LocalSimulatorDebugStore,
 ): StudentConversationSessionView {
   const pendingCallOffer = Boolean(session.pendingCallOffer);
+  const coachNotes = buildTriggeredEduCoachNotes(
+    session.allMessages,
+    pendingCallOffer,
+  );
+  if (store && coachNotes.length > 0) {
+    store.recordCoachNotesShown({
+      attemptId: session.sessionId,
+      notes: coachNotes.map((n) => ({
+        noteId: n.id,
+        turnNumber: n.turnNumber,
+        text: n.text,
+        shownAt: n.timestamp,
+      })),
+    });
+  }
+
   return {
     sessionId: session.sessionId,
     scenarioId: session.scenarioId,
@@ -147,6 +220,8 @@ function buildStudentSessionView(
       includeCoachHint: true,
       pendingCallOffer,
     }),
+    coachNotes,
+    callLogSummaries: [...(hud.callLogSummaries ?? [])],
     callAction,
     pendingCallOffer,
     voiceCallStarted: Boolean(session.voiceCallStarted),
@@ -241,7 +316,7 @@ export async function handleStudentConversationHttpPost(params: {
       body: {
         ok: true,
         callAction: "NONE",
-        sessionView: buildStudentSessionView(started, eduHud, "NONE"),
+        sessionView: buildStudentSessionView(started, eduHud, "NONE", store),
       },
     };
   }
@@ -286,15 +361,54 @@ export async function handleStudentConversationHttpPost(params: {
   }
 
   const currentSession = stored.engineSessionState!;
-  const currentHud = stored.eduHud
+  const currentHud: ServerTrackedEduHudState = stored.eduHud
     ? {
         ...stored.eduHud,
         inspectedClues: [...stored.eduHud.inspectedClues],
+        callLogSummaries: [...(stored.eduHud.callLogSummaries ?? [])],
       }
     : createInitialEduHud(rawScenarioId);
 
   const runtime = createIsolatedRuntime();
   runtime.syncSession(currentSession);
+
+  // 1B. Pembukaan panggilan telepon terpadu (baik siswa menelepon lebih dulu maupun penipu menelepon)
+  if (action === "start_call") {
+    const direction: CallInitiatorDirection =
+      params.body.initiator === "student"
+        ? "student_initiated"
+        : "scammer_initiated";
+    const callSessionId =
+      typeof params.body.callSessionId === "string" &&
+      params.body.callSessionId.trim()
+        ? params.body.callSessionId.trim().slice(0, 128)
+        : `${requestedSessionId}-call-1`;
+
+    const callOpeningText = await generateContextualCallOpeningText({
+      sessionState: currentSession,
+      direction,
+    });
+
+    prewarmServerVoiceCacheForTurn({
+      text: callOpeningText,
+      callSessionId,
+    });
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        callAction: "NONE",
+        callOpeningText,
+        sessionView: buildStudentSessionView(
+          currentSession,
+          currentHud,
+          "NONE",
+          store,
+        ),
+      },
+    };
+  }
 
   // 2. Aksi interaksi UI (pemeriksaan bukti, batal/pasang lampiran, tolak panggilan, akhiri, jeda)
   if (action === "ui_action") {
@@ -411,6 +525,39 @@ export async function handleStudentConversationHttpPost(params: {
           action: { type: "ABANDON_SESSION" },
         });
       }
+    } else if (kind === "commit_call_log") {
+      const parsedCall = parseIncomingCallLogPayload(
+        params.body.callLog,
+        `${requestedSessionId}-call-${(currentHud.callLogSummaries?.length ?? 0) + 1}`,
+      );
+      if (parsedCall) {
+        store.upsertCallLogRecord({
+          attemptId: requestedSessionId,
+          callLog: parsedCall.callLog,
+          scenarioId: rawScenarioId,
+          mode: "edu",
+        });
+        const summaries = [...(currentHud.callLogSummaries ?? [])];
+        const existingIdx = summaries.findIndex(
+          (item) => item.id === parsedCall.summary.id,
+        );
+        if (existingIdx >= 0) {
+          summaries[existingIdx] = parsedCall.summary;
+        } else {
+          summaries.push(parsedCall.summary);
+        }
+        currentHud.callLogSummaries = summaries;
+      }
+    } else if (kind === "coach_notes_opened") {
+      const rawIds = Array.isArray(params.body.noteIds)
+        ? params.body.noteIds.filter(
+            (v): v is string => typeof v === "string" && v.length <= 128,
+          )
+        : undefined;
+      store.markCoachNotesOpened({
+        attemptId: requestedSessionId,
+        noteIds: rawIds,
+      });
     } else {
       return {
         status: 400,
@@ -433,7 +580,12 @@ export async function handleStudentConversationHttpPost(params: {
       body: {
         ok: true,
         callAction: "NONE",
-        sessionView: buildStudentSessionView(updatedSession, currentHud, "NONE"),
+        sessionView: buildStudentSessionView(
+          updatedSession,
+          currentHud,
+          "NONE",
+          store,
+        ),
       },
     };
   }
@@ -532,6 +684,22 @@ export async function handleStudentConversationHttpPost(params: {
       })[0]
     : undefined;
 
+  let callOpeningText: string | undefined;
+  if (
+    resolvedCallAction === "START_CALL" ||
+    resolvedCallAction === "OFFER_CALL" ||
+    pendingCallOffer
+  ) {
+    callOpeningText = await generateContextualCallOpeningText({
+      sessionState: turnResult.nextState,
+      direction: "scammer_initiated",
+    });
+    prewarmServerVoiceCacheForTurn({
+      text: callOpeningText,
+      callSessionId: `${requestedSessionId}-call-1`,
+    });
+  }
+
   return {
     status: 200,
     body: {
@@ -541,6 +709,7 @@ export async function handleStudentConversationHttpPost(params: {
         ? { followUpScammerMessage: sanitizedFollowUp }
         : {}),
       callAction: resolvedCallAction,
+      ...(callOpeningText ? { callOpeningText } : {}),
       ...(turnResult.timingProfile
         ? {
             timingProfile: {
@@ -551,13 +720,11 @@ export async function handleStudentConversationHttpPost(params: {
             },
           }
         : {}),
-      ...(turnResult.voicePacket
-        ? { voicePacket: turnResult.voicePacket }
-        : {}),
       sessionView: buildStudentSessionView(
         turnResult.nextState,
         currentHud,
         resolvedCallAction,
+        store,
       ),
     },
   };

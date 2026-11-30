@@ -2401,13 +2401,19 @@ describe("CALL CAPTION & VOICE SYNCHRONIZATION SUITE (TESTS 7a–7e & POST-CALL 
 
     assert.equal(
       completedFeedHtml.includes('data-voice-call-transcript-card="true"'),
-      true,
-      "Chat history must render a 'Panggilan suara' transcript card once the call has ended",
+      false,
+      "Student chat feed must NOT render a spoken call transcript card",
     );
-    assert.equal(completedFeedHtml.includes("Panggilan suara"), true);
+    assert.equal(
+      completedFeedHtml.includes('data-call-log-pill="answered"'),
+      true,
+      "Chat history must render a single-line WhatsApp-style call log pill once the call has ended",
+    );
+    assert.equal(completedFeedHtml.includes("Panggilan suara,"), true);
     assert.equal(
       completedFeedHtml.includes("Resinya sedang buram kehujanan Kak"),
-      true,
+      false,
+      "Spoken call transcript must NOT appear in the student chat stream",
     );
   });
 });

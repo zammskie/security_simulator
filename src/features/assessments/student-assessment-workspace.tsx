@@ -9,6 +9,7 @@ import {
   type PreSynthesizedVoicePacket,
   getCallAudioSingleton,
 } from "../sim/call-audio";
+import type { CommittedCallSessionPayload } from "../sim/incoming-call-player";
 import type { AICallAction } from "../simulator/engine/call-action-policy";
 import type { ScenarioId } from "../simulator/engine/types";
 import {
@@ -36,7 +37,7 @@ export function StudentAssessmentWorkspace({
   sessionTitle,
   closesAt,
   initialRuntimeView,
-  voiceConfigured = false,
+  voiceConfigured = true,
 }: {
   scenarioId: ScenarioId;
   sessionId: string;
@@ -60,6 +61,9 @@ export function StudentAssessmentWorkspace({
   const [lastCallAction, setLastCallAction] = useState<AICallAction>("NONE");
   const [lastVoicePacket, setLastVoicePacket] =
     useState<PreSynthesizedVoicePacket | null>(null);
+  const [serverCallOpeningText, setServerCallOpeningText] = useState<
+    string | undefined
+  >(undefined);
   const [apkModalStage, setApkModalStage] = useState<ApkTrapStage>("CLOSED");
   const [apkFilename, setApkFilename] = useState("Foto-Paket.apk");
   const [highlightWalletOnce, setHighlightWalletOnce] = useState(false);
@@ -184,6 +188,7 @@ export function StudentAssessmentWorkspace({
       error?: string;
       runtimeView?: SanitizedStudentAssessmentRuntimeView;
       lastCallAction?: AICallAction;
+      callOpeningText?: string;
       voicePacket?: PreSynthesizedVoicePacket | null;
     };
     if (!res.ok || !data.ok || !data.runtimeView) {
@@ -191,6 +196,7 @@ export function StudentAssessmentWorkspace({
     }
     setRuntimeView(data.runtimeView);
     if (data.lastCallAction) setLastCallAction(data.lastCallAction);
+    if (data.callOpeningText) setServerCallOpeningText(data.callOpeningText);
     setLastVoicePacket(data.voicePacket ?? null);
     return data;
   }
@@ -332,6 +338,26 @@ export function StudentAssessmentWorkspace({
             sessionId={runtimeView?.attemptId ?? `pending-${sessionId}`}
             voiceConfigured={voiceConfigured}
             lastVoicePacket={lastVoicePacket}
+            serverCallOpeningText={serverCallOpeningText}
+            callLogSummaries={runtimeView?.callLogSummaries ?? []}
+            onRequestCallOpening={async (initiator, callSessionId) => {
+              try {
+                const out = await postAttemptAction({
+                  action: "start_call",
+                  initiator,
+                  callSessionId,
+                });
+                return out?.callOpeningText ?? null;
+              } catch {
+                return null;
+              }
+            }}
+            onCommitCallSession={(payload: CommittedCallSessionPayload) => {
+              void postAttemptAction({
+                action: "commit_call_log",
+                callLog: payload,
+              }).catch(() => {});
+            }}
             studentSendScrollTrigger={studentSendScrollTrigger}
             isVoiceCallResponding={isVoiceCallResponding}
             hudSlot={
@@ -416,7 +442,7 @@ export function StudentAssessmentWorkspace({
           />
         </div>
 
-        <aside className="hidden h-full min-h-0 w-[320px] shrink-0 overflow-y-auto pr-0.5 lg:block">
+        <aside className="chat-scroll hidden h-full min-h-0 w-[320px] shrink-0 overflow-y-auto pr-0.5 lg:block">
           <SimulatorCompanionPanel {...companionProps} />
         </aside>
       </div>

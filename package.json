@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test .next/test-dist/features/simulator/__tests__/engine.test.js"
+    "test": "tsc -p tsconfig.test.json && node --test .next/test-dist/features/simulator/__tests__/engine.test.js .next/test-dist/features/sim/__tests__/sim.test.js"
   },
   "dependencies": {
     "lucide-react": "^1.69.0",

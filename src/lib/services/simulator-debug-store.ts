@@ -59,6 +59,48 @@ export interface StoredTurnDebugEntry {
   recordedAt: string;
 }
 
+export type VoiceSourceKind = "tts" | "clip" | "none";
+
+export type CallInitiatorDirection = "student_initiated" | "scammer_initiated";
+
+export interface StoredCallTurnTelemetry {
+  callId: string;
+  turnIndex: number;
+  speaker: "scammer" | "student";
+  text: string;
+  voiceSource?: VoiceSourceKind;
+  fallbackReason?: string | null;
+  voiceProvider?: string | null;
+  voiceName?: string | null;
+  recordedAt: string;
+}
+
+export interface StoredCallLogRecord {
+  callId: string;
+  direction: CallInitiatorDirection;
+  answered: boolean;
+  durationSeconds: number;
+  startedAt: string;
+  endedAt: string;
+  entries: StoredCallTurnTelemetry[];
+}
+
+export interface StoredCoachNoteTelemetry {
+  noteId: string;
+  turnNumber: number;
+  text: string;
+  shownAt: string;
+  openedByStudent: boolean;
+  openedAt: string | null;
+}
+
+export interface SanitizedCallLogSummary {
+  id: string;
+  answered: boolean;
+  durationSeconds: number;
+  endedAt: string;
+}
+
 export interface ServerTrackedEduHudState {
   initialWallet: number;
   wallet: number;
@@ -67,6 +109,7 @@ export interface ServerTrackedEduHudState {
   pts: number;
   inspectedClues: string[];
   apkCancelledCount: number;
+  callLogSummaries?: SanitizedCallLogSummary[];
 }
 
 export interface StoredAttemptDebugRecord {
@@ -80,6 +123,9 @@ export interface StoredAttemptDebugRecord {
   engineSessionState?: SimulatorSessionState;
   eduHud?: ServerTrackedEduHudState;
   turns: StoredTurnDebugEntry[];
+  voiceTurns?: StoredCallTurnTelemetry[];
+  callLogs?: StoredCallLogRecord[];
+  coachNoteEvents?: StoredCoachNoteTelemetry[];
 }
 
 interface PersistedDebugStorePayload {
@@ -205,6 +251,11 @@ export class LocalSimulatorDebugStore {
         params.engineSessionState ?? existing?.engineSessionState,
       eduHud: params.eduHud ?? existing?.eduHud,
       turns: existing?.turns ? [...existing.turns] : [],
+      voiceTurns: existing?.voiceTurns ? [...existing.voiceTurns] : [],
+      callLogs: existing?.callLogs ? [...existing.callLogs] : [],
+      coachNoteEvents: existing?.coachNoteEvents
+        ? [...existing.coachNoteEvents]
+        : [],
     };
     this.data.records[params.attemptId] = next;
     this.persist();
@@ -249,10 +300,223 @@ export class LocalSimulatorDebugStore {
         params.engineSessionState ?? existing?.engineSessionState,
       eduHud: params.eduHud ?? existing?.eduHud,
       turns,
+      voiceTurns: existing?.voiceTurns ? [...existing.voiceTurns] : [],
+      callLogs: existing?.callLogs ? [...existing.callLogs] : [],
+      coachNoteEvents: existing?.coachNoteEvents
+        ? [...existing.coachNoteEvents]
+        : [],
     };
     this.data.records[params.attemptId] = next;
     this.persist();
     return next;
+  }
+
+  recordVoiceTurnTelemetry(params: {
+    attemptId: string;
+    callId: string;
+    turnIndex: number;
+    text: string;
+    voiceSource: VoiceSourceKind;
+    fallbackReason?: string | null;
+    voiceProvider?: string | null;
+    voiceName?: string | null;
+    scenarioId?: ScenarioId;
+    mode?: SimMode;
+    nowIso?: string;
+  }): StoredCallTurnTelemetry {
+    this.ensureLoaded();
+    const nowIso = params.nowIso ?? new Date().toISOString();
+    let rec = this.data.records[params.attemptId];
+    if (!rec) {
+      rec = {
+        attemptId: params.attemptId,
+        userId: "anon-student",
+        userDisplayName: "Siswa",
+        scenarioId: params.scenarioId ?? "SC-01",
+        mode: params.mode ?? "edu",
+        startedAt: nowIso,
+        updatedAt: nowIso,
+        turns: [],
+        voiceTurns: [],
+        callLogs: [],
+        coachNoteEvents: [],
+      };
+    }
+    const voiceTurns = rec.voiceTurns ? [...rec.voiceTurns] : [];
+    const entry: StoredCallTurnTelemetry = {
+      callId: params.callId,
+      turnIndex: params.turnIndex,
+      speaker: "scammer",
+      text: params.text,
+      voiceSource: params.voiceSource,
+      fallbackReason:
+        params.voiceSource === "tts" ? null : (params.fallbackReason ?? "UNKNOWN"),
+      voiceProvider: params.voiceProvider ?? null,
+      voiceName: params.voiceName ?? null,
+      recordedAt: nowIso,
+    };
+    const existingIdx = voiceTurns.findIndex(
+      (vt) => vt.callId === params.callId && vt.turnIndex === params.turnIndex,
+    );
+    if (existingIdx >= 0) {
+      voiceTurns[existingIdx] = entry;
+    } else {
+      voiceTurns.push(entry);
+    }
+    this.data.records[params.attemptId] = {
+      ...rec,
+      updatedAt: nowIso,
+      voiceTurns,
+    };
+    this.persist();
+    return entry;
+  }
+
+  upsertCallLogRecord(params: {
+    attemptId: string;
+    callLog: StoredCallLogRecord;
+    scenarioId?: ScenarioId;
+    mode?: SimMode;
+    nowIso?: string;
+  }): StoredCallLogRecord {
+    this.ensureLoaded();
+    const nowIso = params.nowIso ?? new Date().toISOString();
+    let rec = this.data.records[params.attemptId];
+    if (!rec) {
+      rec = {
+        attemptId: params.attemptId,
+        userId: "anon-student",
+        userDisplayName: "Siswa",
+        scenarioId: params.scenarioId ?? "SC-01",
+        mode: params.mode ?? "edu",
+        startedAt: nowIso,
+        updatedAt: nowIso,
+        turns: [],
+        voiceTurns: [],
+        callLogs: [],
+        coachNoteEvents: [],
+      };
+    }
+    const voiceTurns = rec.voiceTurns ?? [];
+    const enrichedEntries: StoredCallTurnTelemetry[] = params.callLog.entries.map(
+      (item) => {
+        if (item.speaker !== "scammer") return item;
+        const serverTurn = voiceTurns.find(
+          (vt) =>
+            vt.callId === params.callLog.callId &&
+            vt.turnIndex === item.turnIndex,
+        );
+        const resolvedSource =
+          item.voiceSource ?? serverTurn?.voiceSource ?? "tts";
+        const resolvedReason =
+          resolvedSource === "tts"
+            ? null
+            : (item.fallbackReason ??
+              serverTurn?.fallbackReason ??
+              "CLIENT_FALLBACK");
+        return {
+          ...item,
+          voiceSource: resolvedSource,
+          fallbackReason: resolvedReason,
+          voiceProvider: item.voiceProvider ?? serverTurn?.voiceProvider ?? null,
+          voiceName: item.voiceName ?? serverTurn?.voiceName ?? null,
+        };
+      },
+    );
+
+    const normalizedLog: StoredCallLogRecord = {
+      ...params.callLog,
+      entries: enrichedEntries,
+    };
+
+    const callLogs = rec.callLogs ? [...rec.callLogs] : [];
+    const idx = callLogs.findIndex((c) => c.callId === normalizedLog.callId);
+    if (idx >= 0) {
+      callLogs[idx] = normalizedLog;
+    } else {
+      callLogs.push(normalizedLog);
+    }
+
+    this.data.records[params.attemptId] = {
+      ...rec,
+      updatedAt: nowIso,
+      callLogs,
+    };
+    this.persist();
+    return normalizedLog;
+  }
+
+  recordCoachNotesShown(params: {
+    attemptId: string;
+    notes: ReadonlyArray<{
+      noteId: string;
+      turnNumber: number;
+      text: string;
+      shownAt?: string;
+    }>;
+    nowIso?: string;
+  }): void {
+    this.ensureLoaded();
+    const rec = this.data.records[params.attemptId];
+    if (!rec || rec.mode === "exam" || params.notes.length === 0) return;
+    const nowIso = params.nowIso ?? new Date().toISOString();
+    const events = rec.coachNoteEvents ? [...rec.coachNoteEvents] : [];
+    let changed = false;
+    for (const note of params.notes) {
+      if (!events.some((ev) => ev.noteId === note.noteId)) {
+        events.push({
+          noteId: note.noteId,
+          turnNumber: note.turnNumber,
+          text: note.text,
+          shownAt: note.shownAt ?? nowIso,
+          openedByStudent: false,
+          openedAt: null,
+        });
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.data.records[params.attemptId] = {
+        ...rec,
+        updatedAt: nowIso,
+        coachNoteEvents: events,
+      };
+      this.persist();
+    }
+  }
+
+  markCoachNotesOpened(params: {
+    attemptId: string;
+    noteIds?: readonly string[];
+    nowIso?: string;
+  }): void {
+    this.ensureLoaded();
+    const rec = this.data.records[params.attemptId];
+    if (!rec || !rec.coachNoteEvents || rec.coachNoteEvents.length === 0) return;
+    const nowIso = params.nowIso ?? new Date().toISOString();
+    const idFilter =
+      params.noteIds && params.noteIds.length > 0
+        ? new Set(params.noteIds)
+        : null;
+    let changed = false;
+    const nextEvents = rec.coachNoteEvents.map((ev) => {
+      if (idFilter && !idFilter.has(ev.noteId)) return ev;
+      if (ev.openedByStudent) return ev;
+      changed = true;
+      return {
+        ...ev,
+        openedByStudent: true,
+        openedAt: nowIso,
+      };
+    });
+    if (changed) {
+      this.data.records[params.attemptId] = {
+        ...rec,
+        updatedAt: nowIso,
+        coachNoteEvents: nextEvents,
+      };
+      this.persist();
+    }
   }
 
   /** Digunakan khusus oleh handler server percakapan untuk membaca state otoritatif milik pengguna yang sama. */

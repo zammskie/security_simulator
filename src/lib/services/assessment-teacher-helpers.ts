@@ -13,6 +13,7 @@ import type {
   TeacherStudentAttemptDetail,
 } from "../../types";
 import { computeAssessmentSecretEvaluation } from "./assessment-scoring";
+import { defaultSimulatorDebugStore } from "./simulator-debug-store";
 
 export function getRosterForClassName(className: string): Student[] {
   const norm = className.trim().toLowerCase();
@@ -119,6 +120,11 @@ export function buildTeacherSessionMonitorView(
       inspectedClues: [...evalRec.inspectedClues],
       turnIntents: [...evalRec.turnIntents],
       transcript: [...attempt.engineSessionState.allMessages],
+      callLogs:
+        attempt.callLogs && attempt.callLogs.length > 0
+          ? [...attempt.callLogs]
+          : (defaultSimulatorDebugStore.getServerSessionRecord(attempt.id)
+              ?.callLogs ?? []),
       coachSummary: evalRec.coachSummary,
       teacherNote: evalRec.teacherNote,
       teacherNoteUpdatedAt: evalRec.teacherNoteUpdatedAt,

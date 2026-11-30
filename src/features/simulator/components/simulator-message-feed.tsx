@@ -5,32 +5,38 @@ import Link from "next/link";
 import {
   ArrowDown,
   ChevronLeft,
+  Lightbulb,
   MoreVertical,
   Phone,
   PhoneIncoming,
+  PhoneMissed,
   RotateCcw,
   X,
 } from "lucide-react";
 import { IncomingCallBanner } from "../../sim/incoming-call-banner";
-import { IncomingCallPlayer } from "../../sim/incoming-call-player";
+import {
+  type CommittedCallSessionPayload,
+  IncomingCallPlayer,
+} from "../../sim/incoming-call-player";
 import {
   type CallClipIntentKey,
   type PreSynthesizedVoicePacket,
   getCallAudioSingleton,
 } from "../../sim/call-audio";
+import { formatCallDuration } from "../../sim/call-speech-recognition";
 import type { SimMode } from "../../sim/score";
 import { cn } from "../../../lib/cn";
 import { formatTime } from "../../../lib/format";
+import type { SanitizedCallLogSummary } from "../../../lib/services/simulator-debug-store";
 import type { IntentCategory, NarrativeStage } from "../contracts/engine-contracts";
 import type { AICallAction } from "../engine/call-action-policy";
 import type { ScenarioId, ScammerPersonaConfig } from "../engine/types";
-import type { StudentDisplayMessage } from "../runtime/student-conversation-http";
+import type {
+  StudentCoachNoteItem,
+  StudentDisplayMessage,
+} from "../runtime/student-conversation-http";
 import { AttachmentTrapCard } from "./attachment-trap-card";
-import { SimulatorCoachCard } from "./simulator-coach-card";
-import {
-  type CompletedVoiceCallCardData,
-  VoiceCallTranscriptCard,
-} from "./voice-call-transcript-card";
+import { CoachNotesList } from "./coach-notes-list";
 
 export type MessageDeliveryStatus = "sending" | "delivered" | "failed";
 
@@ -112,8 +118,15 @@ export function SimulatorMessageFeed({
   voiceCallStarted = false,
   isSessionActive = true,
   sessionId = "default-call-session",
-  voiceConfigured = false,
+  voiceConfigured = true,
   lastVoicePacket = null,
+  serverCallOpeningText,
+  callLogSummaries = [],
+  coachNotes = [],
+  seenCoachNoteIds,
+  onMarkCoachNotesViewed,
+  onRequestCallOpening,
+  onCommitCallSession,
   lastDetectedIntent,
   apkCancelledCount = 0,
   studentSendScrollTrigger = 0,
@@ -143,6 +156,16 @@ export function SimulatorMessageFeed({
   sessionId?: string;
   voiceConfigured?: boolean;
   lastVoicePacket?: PreSynthesizedVoicePacket | null;
+  serverCallOpeningText?: string;
+  callLogSummaries?: readonly SanitizedCallLogSummary[];
+  coachNotes?: readonly StudentCoachNoteItem[];
+  seenCoachNoteIds?: ReadonlySet<string>;
+  onMarkCoachNotesViewed?: () => void;
+  onRequestCallOpening?: (
+    initiator: "student" | "scammer",
+    callSessionId: string,
+  ) => Promise<string | null>;
+  onCommitCallSession?: (payload: CommittedCallSessionPayload) => void;
   lastDetectedIntent?: IntentCategory;
   apkCancelledCount?: number;
   studentSendScrollTrigger?: number;
@@ -171,17 +194,27 @@ export function SimulatorMessageFeed({
   const [isCallModalOpen, setIsCallModalOpen] = useState(false);
   const [isCallOfferDismissed, setIsCallOfferDismissed] = useState(false);
   const [autoAnswerOutgoing, setAutoAnswerOutgoing] = useState(false);
+  const [activeCallDirection, setActiveCallDirection] = useState<
+    "student_initiated" | "scammer_initiated"
+  >("scammer_initiated");
+  const [resolvedOpeningText, setResolvedOpeningText] = useState<
+    string | undefined
+  >(serverCallOpeningText);
+  const [isOpeningTextLoading, setIsOpeningTextLoading] = useState(false);
   const [callBaselineStudentCount, setCallBaselineStudentCount] = useState(0);
   const [callInstanceId, setCallInstanceId] = useState(1);
-  const [hasEverOpenedCall, setHasEverOpenedCall] = useState(false);
-  const [completedCallCards, setCompletedCallCards] = useState<
-    CompletedVoiceCallCardData[]
-  >([]);
+  const [localCallLogs, setLocalCallLogs] = useState<SanitizedCallLogSummary[]>(
+    [],
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileCoachOpen, setMobileCoachOpen] = useState(false);
   const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
 
   const shortPersonaName =
     persona.displayName.split("—")[0]?.trim() || persona.displayName;
+  const resolvedSeenNotes = seenCoachNoteIds ?? new Set<string>();
+  const hasUnreadCoachNotes =
+    mode === "edu" && coachNotes.some((n) => !resolvedSeenNotes.has(n.id));
 
   const chatOnlyMessages = messages.filter(
     (m) => m.channel !== "voice_call" || Boolean(m.attachmentLabel),
@@ -221,12 +254,15 @@ export function SimulatorMessageFeed({
         setInspectedAttachmentMsgIds([]);
         setIsCallModalOpen(false);
         setIsCallOfferDismissed(false);
-        setHasEverOpenedCall(false);
-        setCompletedCallCards([]);
+        setLocalCallLogs([]);
         setAutoAnswerOutgoing(false);
+        setActiveCallDirection("scammer_initiated");
+        setResolvedOpeningText(undefined);
+        setIsOpeningTextLoading(false);
         setCallBaselineStudentCount(0);
         setCallInstanceId((prev) => prev + 1);
         setMobileMenuOpen(false);
+        setMobileCoachOpen(false);
         setHasUnreadBelow(false);
       }, 0);
       onCallActiveChange?.(false);
@@ -239,14 +275,24 @@ export function SimulatorMessageFeed({
     onCallActiveChange?.(Boolean(isCallModalOpen && isSessionActive));
   }, [isCallModalOpen, isSessionActive, onCallActiveChange]);
 
-  // Saat siswa sendiri mengirim pesan, gulir kontainer daftar pesan ke dasar (tanpa menggulir window)
   useEffect(() => {
     if (studentSendScrollTrigger > 0) {
       scrollFeedToBottom("auto");
     }
   }, [studentSendScrollTrigger]);
 
-  // Saat pesan baru atau indikator mengetik tiba: gulir hanya jika berada di dasar; bila sedang membaca ke atas, tampilkan tombol "Pesan baru"
+  // Gabungkan ringkasan log panggilan dari server dan sesi lokal tanpa duplikasi
+  const mergedCallLogs: SanitizedCallLogSummary[] = (() => {
+    const map = new Map<string, SanitizedCallLogSummary>();
+    for (const item of callLogSummaries) {
+      map.set(item.id, item);
+    }
+    for (const item of localCallLogs) {
+      map.set(item.id, item);
+    }
+    return Array.from(map.values());
+  })();
+
   useEffect(() => {
     const el = feedRef.current;
     if (!el) return undefined;
@@ -269,23 +315,50 @@ export function SimulatorMessageFeed({
       return () => clearTimeout(t);
     }
     return undefined;
-  }, [chatOnlyMessages, isTyping, completedCallCards.length]);
+  }, [chatOnlyMessages, isTyping, mergedCallLogs.length]);
 
-  const contextualOpeningGreeting = (() => {
-    const lastStudentChat =
-      [...chatOnlyMessages].reverse().find((m) => m.sender === "student")
-        ?.text ?? "";
-    const askedForGuidance =
-      /\b(tele?pon|ajar|pandu|bantu|isi|alamat|langkah)\b/i.test(
-        lastStudentChat,
-      );
-    if (askedForGuidance) {
-      return "Halo Kak, ini Andi kurir Semarang yg barusan chat. Ini sambil telepon saya pandu pelan-pelan ya, coba Kakak lihat berkas foto bukti paket tadi di ruang chat.";
+  const fallbackContextualOpening = (() => {
+    const hasApkSent = chatOnlyMessages.some((m) => Boolean(m.attachmentLabel));
+    if (activeCallDirection === "student_initiated") {
+      if (hasApkSent) {
+        return "Halo Kak, ini Andi yang tadi chat soal paket COD yang kehujanan. Kebetulan Kakak telepon, sambil nyambung coba Kakak cek berkas foto paket yang barusan saya kirim di chat ya.";
+      }
+      return "Halo Kak, ini Andi yang tadi chat soal paket COD di rumah Kakak. Kebetulan Kakak telepon langsung, label kertasnya luntur kehujanan jadi nanti coba cek foto kondisi paketnya di chat ya.";
     }
-    return "Halo Kak, ini Andi dari gudang ekspedisi Semarang yg barusan chat soal paket kehujanan tadi. Biar Kakak yakin, coba dicek dulu berkas foto buktinya di chat ya Kak.";
+    return "Halo Kak, ini Andi dari gudang ekspedisi Semarang yang barusan chat soal paket kehujanan. Saya telepon sebentar biar jelas ya Kak, coba dicek dulu berkas foto buktinya di ruang chat.";
   })();
 
   const activeCallVoiceSessionId = `${sessionId}-call-${callInstanceId}`;
+
+  function requestUnifiedOpeningForCall(
+    initiator: "student" | "scammer",
+    targetCallSessionId: string,
+    preferExistingServerText: boolean,
+  ) {
+    if (preferExistingServerText && serverCallOpeningText) {
+      setResolvedOpeningText(serverCallOpeningText);
+      setIsOpeningTextLoading(false);
+      return;
+    }
+    if (!onRequestCallOpening) {
+      setResolvedOpeningText(undefined);
+      setIsOpeningTextLoading(false);
+      return;
+    }
+    setIsOpeningTextLoading(true);
+    void onRequestCallOpening(initiator, targetCallSessionId)
+      .then((text) => {
+        if (text) {
+          setResolvedOpeningText(text);
+        }
+      })
+      .catch(() => {
+        // Jatuh ke kalimat kontekstual lokal jika jaringan gagal
+      })
+      .finally(() => {
+        setIsOpeningTextLoading(false);
+      });
+  }
 
   useEffect(() => {
     const shouldAutoStartIncomingCall =
@@ -297,23 +370,20 @@ export function SimulatorMessageFeed({
     if (shouldAutoStartIncomingCall) {
       autoStartedCallForSessionRef.current = sessionId;
       const nextCallIdx = callInstanceId + 1;
-      const player = getCallAudioSingleton();
-      player.prewarmVoiceTurn(
-        contextualOpeningGreeting,
-        `${sessionId}-call-${nextCallIdx}`,
-        voiceConfigured,
-      );
+      const nextCallSessionId = `${sessionId}-call-${nextCallIdx}`;
       const timer = setTimeout(() => {
         setCallBaselineStudentCount(voiceStudentMessageCount);
+        setActiveCallDirection("scammer_initiated");
         setAutoAnswerOutgoing(false);
         setIsCallOfferDismissed(false);
-        setCallInstanceId((prev) => prev + 1);
+        setCallInstanceId(nextCallIdx);
+        requestUnifiedOpeningForCall("scammer", nextCallSessionId, true);
         setIsCallModalOpen(true);
-        setHasEverOpenedCall(true);
       }, 0);
       return () => clearTimeout(timer);
     }
     return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     isSessionActive,
     isTyping,
@@ -321,9 +391,8 @@ export function SimulatorMessageFeed({
     voiceCallStarted,
     sessionId,
     voiceStudentMessageCount,
-    contextualOpeningGreeting,
     callInstanceId,
-    voiceConfigured,
+    serverCallOpeningText,
   ]);
 
   const canShowIncomingCallOffer = Boolean(
@@ -367,11 +436,14 @@ export function SimulatorMessageFeed({
 
   function handleOpenIncomingCallModal() {
     if (!isCallModalOpen) {
+      const nextIdx = callInstanceId + 1;
+      const nextCallSessionId = `${sessionId}-call-${nextIdx}`;
       setCallBaselineStudentCount(voiceStudentMessageCount);
+      setActiveCallDirection("scammer_initiated");
       setAutoAnswerOutgoing(false);
-      setCallInstanceId((prev) => prev + 1);
+      setCallInstanceId(nextIdx);
+      requestUnifiedOpeningForCall("scammer", nextCallSessionId, true);
       setIsCallModalOpen(true);
-      setHasEverOpenedCall(true);
     }
   }
 
@@ -379,13 +451,16 @@ export function SimulatorMessageFeed({
     const player = getCallAudioSingleton();
     player.unlockOnUserGesture();
     autoStartedCallForSessionRef.current = sessionId;
+    const nextIdx = isCallModalOpen ? callInstanceId : callInstanceId + 1;
+    const nextCallSessionId = `${sessionId}-call-${nextIdx}`;
     if (!isCallModalOpen) {
       setCallBaselineStudentCount(voiceStudentMessageCount);
-      setCallInstanceId((prev) => prev + 1);
+      setCallInstanceId(nextIdx);
     }
+    setActiveCallDirection("scammer_initiated");
     setAutoAnswerOutgoing(true);
+    requestUnifiedOpeningForCall("scammer", nextCallSessionId, true);
     setIsCallModalOpen(true);
-    setHasEverOpenedCall(true);
   }
 
   function handleStartOutgoingCallToCourier() {
@@ -393,14 +468,18 @@ export function SimulatorMessageFeed({
     const player = getCallAudioSingleton();
     player.unlockOnUserGesture();
     autoStartedCallForSessionRef.current = sessionId;
+    const nextIdx = isCallModalOpen ? callInstanceId : callInstanceId + 1;
+    const nextCallSessionId = `${sessionId}-call-${nextIdx}`;
     if (!isCallModalOpen) {
       setCallBaselineStudentCount(voiceStudentMessageCount);
-      setCallInstanceId((prev) => prev + 1);
+      setCallInstanceId(nextIdx);
     }
+    setActiveCallDirection("student_initiated");
+    setResolvedOpeningText(undefined);
     setIsCallOfferDismissed(false);
     setAutoAnswerOutgoing(true);
+    requestUnifiedOpeningForCall("student", nextCallSessionId, false);
     setIsCallModalOpen(true);
-    setHasEverOpenedCall(true);
   }
 
   function handleRejectIncomingCall() {
@@ -408,6 +487,35 @@ export function SimulatorMessageFeed({
     setIsCallOfferDismissed(true);
     onRejectCall?.();
     onCallClosedFocusComposer?.();
+  }
+
+  function handleRejectIncomingCallFromBanner() {
+    const bannerCallId = `${sessionId}-call-banner-${callInstanceId + 1}`;
+    const endedAt = new Date().toISOString();
+    const unansweredPayload: CommittedCallSessionPayload = {
+      callId: bannerCallId,
+      direction: "scammer_initiated",
+      answered: false,
+      durationSeconds: 0,
+      startedAt: endedAt,
+      endedAt,
+      entries: [],
+    };
+    setLocalCallLogs((prev) =>
+      prev.some((c) => c.id === bannerCallId)
+        ? prev
+        : [
+            ...prev,
+            {
+              id: bannerCallId,
+              answered: false,
+              durationSeconds: 0,
+              endedAt,
+            },
+          ],
+    );
+    onCommitCallSession?.(unansweredPayload);
+    handleRejectIncomingCall();
   }
 
   function handleHangupCall() {
@@ -426,15 +534,14 @@ export function SimulatorMessageFeed({
     }
   }
 
+  function handleCloseMobileCoachSheet() {
+    setMobileCoachOpen(false);
+    onMarkCoachNotesViewed?.();
+  }
+
   const latestScammerMsg = [...chatOnlyMessages]
     .reverse()
     .find((m) => m.sender === "scammer");
-  const shouldShowCoachCard =
-    mode === "edu" &&
-    Boolean(latestScammerMsg) &&
-    (chatOnlyMessages.length >= 2 ||
-      Boolean(latestScammerMsg?.attachmentLabel) ||
-      pendingCallOffer);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -474,6 +581,32 @@ export function SimulatorMessageFeed({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {/* Tombol Ikon Lampu Catatan Pelatih di HP (< lg), hanya di Mode Edukasi */}
+          {mode === "edu" && (
+            <button
+              type="button"
+              data-mobile-coach-btn="true"
+              onClick={() => setMobileCoachOpen(true)}
+              aria-expanded={mobileCoachOpen}
+              aria-label={
+                hasUnreadCoachNotes
+                  ? "Catatan pelatih (ada catatan baru)"
+                  : "Catatan pelatih"
+              }
+              title="Catatan pelatih"
+              className="relative inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-line bg-canvas text-fg transition-colors hover:bg-surface-2 lg:hidden"
+            >
+              <Lightbulb className="h-5 w-5 text-warn-fg" aria-hidden="true" />
+              {hasUnreadCoachNotes && (
+                <span
+                  data-coach-unread-dot="true"
+                  aria-hidden="true"
+                  className="absolute top-2 right-2 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-surface"
+                />
+              )}
+            </button>
+          )}
+
           {isSessionActive && !isCallModalOpen && !canShowIncomingCallOffer && (
             <button
               type="button"
@@ -513,6 +646,44 @@ export function SimulatorMessageFeed({
           )}
         </div>
       </div>
+
+      {/* Lembar Bawah Catatan Pelatih di HP (< lg) — Khusus Mode Edukasi */}
+      {mode === "edu" && mobileCoachOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Daftar catatan pelatih"
+          data-mobile-coach-sheet="true"
+          className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 lg:hidden"
+          onClick={handleCloseMobileCoachSheet}
+        >
+          <div
+            className="max-h-[78dvh] w-full overflow-y-auto rounded-t-[26px] border-t border-line bg-surface pb-[max(1rem,env(safe-area-inset-bottom,0px))] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-surface px-4 py-3">
+              <p className="font-display text-sm font-bold text-fg">
+                Catatan pelatih
+              </p>
+              <button
+                type="button"
+                onClick={handleCloseMobileCoachSheet}
+                aria-label="Tutup catatan pelatih"
+                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-fg-muted hover:bg-surface-2 hover:text-fg"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-4">
+              <CoachNotesList
+                notes={coachNotes}
+                seenNoteIds={resolvedSeenNotes}
+                onMarkAllViewed={onMarkCoachNotesViewed}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Lembar Bawah Opsi di HP (< lg) supaya Layar Chat Tetap Penuh */}
       {mobileMenuOpen && mobileOptionsSlot && (
@@ -556,7 +727,7 @@ export function SimulatorMessageFeed({
             callerName={shortPersonaName}
             isCallModalOpen={isCallModalOpen}
             onAnswerCall={handleAnswerIncomingCallFromBanner}
-            onRejectCall={handleRejectIncomingCall}
+            onRejectCall={handleRejectIncomingCallFromBanner}
           />
         </div>
       )}
@@ -568,11 +739,20 @@ export function SimulatorMessageFeed({
           node="N2B"
           intent={callTurnIntent}
           sessionId={activeCallVoiceSessionId}
+          attemptId={sessionId}
+          callDirection={activeCallDirection}
+          isOpeningTextLoading={isOpeningTextLoading}
           voiceConfigured={voiceConfigured}
           callerName={mode === "exam" ? "Pengirim Pesan" : shortPersonaName}
           callerNumber={persona.contactLabel}
           autoAnswer={autoAnswerOutgoing}
-          initialGreetingText={contextualOpeningGreeting}
+          initialGreetingText={
+            resolvedOpeningText ??
+            (activeCallDirection === "scammer_initiated"
+              ? serverCallOpeningText
+              : undefined) ??
+            fallbackContextualOpening
+          }
           liveScammerReplyText={liveScammerCallText}
           voicePacket={lastVoicePacket}
           callTurnIndex={callTurnIndex}
@@ -580,22 +760,20 @@ export function SimulatorMessageFeed({
           onReject={handleRejectIncomingCall}
           onHangup={handleHangupCall}
           onCallTranscriptCommit={(payload) => {
-            const cardId = `${sessionId}-call-card-${callInstanceId}`;
-            setCompletedCallCards((prev) =>
-              prev.some((c) => c.id === cardId)
+            setLocalCallLogs((prev) =>
+              prev.some((c) => c.id === payload.callId)
                 ? prev
                 : [
                     ...prev,
                     {
-                      id: cardId,
-                      callerName:
-                        mode === "exam" ? "Pengirim Pesan" : shortPersonaName,
-                      endedAt: payload.endedAt,
+                      id: payload.callId,
+                      answered: payload.answered,
                       durationSeconds: payload.durationSeconds,
-                      entries: payload.entries,
+                      endedAt: payload.endedAt,
                     },
                   ],
             );
+            onCommitCallSession?.(payload);
           }}
           onSubmitReply={(text) => {
             onSubmitCallReply?.(text);
@@ -608,7 +786,6 @@ export function SimulatorMessageFeed({
 
       {/* Pembungkus Daftar Pesan (Satu-Satunya Area yang Menggulir di Kolom Chat) */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* Pengumuman Aksesibilitas untuk Pesan Baru */}
         <div className="sr-only" aria-live="polite" aria-atomic="true">
           {latestScammerMsg ? `${shortPersonaName}: ${latestScammerMsg.text}` : ""}
         </div>
@@ -617,7 +794,7 @@ export function SimulatorMessageFeed({
           ref={feedRef}
           onScroll={handleFeedScroll}
           aria-label="Riwayat percakapan simulasi"
-          className="chat-dot-wallpaper min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5"
+          className="chat-dot-wallpaper chat-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5"
         >
           <div className="mb-3.5 flex flex-col items-center gap-2">
             <span className="rounded-full border border-line/70 bg-bubble-in px-3.5 py-1 text-xs font-semibold text-fg-muted shadow-2xs">
@@ -645,8 +822,6 @@ export function SimulatorMessageFeed({
                 const showApkCard = Boolean(msg.attachmentLabel);
                 const isLatestApkCard =
                   showApkCard && msg.id === latestAttachmentMsgId;
-                const isLastScammerMessage =
-                  !isStudent && !isTyping && msg.id === latestScammerMsg?.id;
                 const delivery = msg.deliveryStatus ?? "delivered";
 
                 return (
@@ -766,75 +941,81 @@ export function SimulatorMessageFeed({
                         </div>
                       )}
                     </div>
-
-                    {isLastScammerMessage &&
-                      shouldShowCoachCard &&
-                      latestScammerMsg && (
-                        <div className="mt-3">
-                          <SimulatorCoachCard
-                            latestScammerMessage={latestScammerMsg}
-                            pendingCallOffer={pendingCallOffer}
-                          />
-                        </div>
-                      )}
                   </div>
                 );
               });
             })()}
 
+            {/* Log Panggilan Satu Baris ala WhatsApp (Tanpa Transkrip Ucapan) */}
             {(() => {
               const isCallCurrentlyLive = Boolean(
                 isCallModalOpen && isSessionActive,
               );
-              const fallbackPersistedCards: CompletedVoiceCallCardData[] =
+              const fallbackSummary: SanitizedCallLogSummary[] =
                 !isCallCurrentlyLive &&
-                completedCallCards.length === 0 &&
+                mergedCallLogs.length === 0 &&
                 voiceCallMessages.length > 0
                   ? [
                       {
-                        id: `${sessionId}-persisted-voice-call`,
-                        callerName:
-                          mode === "exam" ? "Pengirim Pesan" : shortPersonaName,
+                        id: `${sessionId}-persisted-voice-log`,
+                        answered: true,
+                        durationSeconds: Math.max(
+                          8,
+                          voiceCallMessages.length * 10,
+                        ),
                         endedAt:
                           voiceCallMessages[voiceCallMessages.length - 1]
                             ?.timestamp ?? new Date().toISOString(),
-                        entries: voiceCallMessages.map((m) => ({
-                          id: m.id,
-                          speaker:
-                            m.sender === "student" ? "student" : "scammer",
-                          text: m.text,
-                          timestamp: m.timestamp,
-                        })),
                       },
                     ]
                   : [];
-              const cardsToRender = isCallCurrentlyLive
-                ? completedCallCards
-                : [...completedCallCards, ...fallbackPersistedCards];
+
+              const logsToRender = isCallCurrentlyLive
+                ? mergedCallLogs
+                : [...mergedCallLogs, ...fallbackSummary];
 
               return (
                 <>
-                  {cardsToRender.map((card) => (
-                    <VoiceCallTranscriptCard key={card.id} card={card} />
+                  {logsToRender.map((log) => (
+                    <div
+                      key={log.id}
+                      data-call-log-pill={log.answered ? "answered" : "missed"}
+                      className="mt-3 flex justify-center"
+                    >
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-line/70 bg-bubble-in px-3.5 py-1 text-xs font-semibold text-fg-muted shadow-2xs">
+                        {log.answered ? (
+                          <>
+                            <Phone
+                              className="h-3.5 w-3.5 shrink-0 text-brand"
+                              aria-hidden="true"
+                            />
+                            <span className="num-tabular">
+                              Panggilan suara, {formatCallDuration(log.durationSeconds)}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <PhoneMissed
+                              className="h-3.5 w-3.5 shrink-0 text-danger-fg"
+                              aria-hidden="true"
+                            />
+                            <span>Panggilan tidak dijawab</span>
+                          </>
+                        )}
+                      </span>
+                    </div>
                   ))}
                   {isCallCurrentlyLive && (
                     <div className="mt-3 flex justify-center">
-                      <div className="inline-flex items-center gap-2 rounded-full border border-line bg-bubble-in px-3.5 py-1 text-xs font-medium text-fg-muted shadow-2xs">
-                        <PhoneIncoming className="h-3.5 w-3.5 text-brand" />
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-line/70 bg-bubble-in px-3.5 py-1 text-xs font-semibold text-fg-muted shadow-2xs">
+                        <PhoneIncoming
+                          className="h-3.5 w-3.5 shrink-0 text-brand"
+                          aria-hidden="true"
+                        />
                         <span>Panggilan suara sedang berlangsung</span>
-                      </div>
+                      </span>
                     </div>
                   )}
-                  {!isCallCurrentlyLive &&
-                    cardsToRender.length === 0 &&
-                    hasEverOpenedCall && (
-                      <div className="mt-3 flex justify-center">
-                        <div className="inline-flex items-center gap-2 rounded-full border border-line bg-bubble-in px-3.5 py-1 text-xs font-medium text-fg-muted shadow-2xs">
-                          <PhoneIncoming className="h-3.5 w-3.5 text-brand" />
-                          <span>Panggilan suara ditolak</span>
-                        </div>
-                      </div>
-                    )}
                 </>
               );
             })()}
