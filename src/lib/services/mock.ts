@@ -65,7 +65,7 @@ function buildStudentProgressSync(
   options: { realOnly?: boolean } = {},
 ): StudentProgress | null {
   const realOnly = options.realOnly === true;
-  const student = STUDENTS.find((s) => s.id === studentId);
+  const student = ALL_STUDENTS.find((s) => s.id === studentId);
   if (!student) return null;
 
   const publishedMaterials = MATERIALS.filter((m) => m.status === "published").sort(

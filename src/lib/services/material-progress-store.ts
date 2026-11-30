@@ -26,7 +26,10 @@ export interface MaterialCheckpointRecord {
   updatedAt: string;
 }
 
+const MATERIAL_STORE_SCHEMA_VERSION = 2;
+
 interface PersistedMaterialStoreData {
+  schemaVersion?: number;
   seededUsers: Record<string, boolean>;
   sectionRecords: Record<string, SectionProgressRecord>;
   checkpoints: Record<string, MaterialCheckpointRecord>;
@@ -75,11 +78,13 @@ function clampDwellMs(raw: unknown): number {
 export class LocalMaterialProgressStore {
   private readonly persistPath: string | null;
   private data: PersistedMaterialStoreData = {
+    schemaVersion: MATERIAL_STORE_SCHEMA_VERSION,
     seededUsers: {},
     sectionRecords: {},
     checkpoints: {},
   };
   private loaded = false;
+  private lastMtimeMs = -1;
 
   constructor(options?: { persistPath?: string | null; seedFromMockReads?: boolean }) {
     const defaultPath = path.join(
@@ -96,25 +101,50 @@ export class LocalMaterialProgressStore {
   private readonly seedFromMockReads: boolean;
 
   private ensureLoaded(): void {
-    if (this.loaded) return;
-    this.loaded = true;
-    if (!this.persistPath) return;
+    if (!this.persistPath) {
+      this.loaded = true;
+      return;
+    }
 
     try {
       if (fs.existsSync(this.persistPath)) {
+        const mtime = fs.statSync(this.persistPath).mtimeMs;
+        if (this.loaded && mtime === this.lastMtimeMs) return;
         const raw = fs.readFileSync(this.persistPath, "utf8");
         const parsed = JSON.parse(raw) as Partial<PersistedMaterialStoreData>;
-        if (parsed && typeof parsed === "object") {
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          parsed.schemaVersion === MATERIAL_STORE_SCHEMA_VERSION
+        ) {
           this.data = {
+            schemaVersion: MATERIAL_STORE_SCHEMA_VERSION,
             seededUsers: parsed.seededUsers ?? {},
             sectionRecords: parsed.sectionRecords ?? {},
             checkpoints: parsed.checkpoints ?? {},
           };
+        } else {
+          this.data = {
+            schemaVersion: MATERIAL_STORE_SCHEMA_VERSION,
+            seededUsers: {},
+            sectionRecords: {},
+            checkpoints: {},
+          };
         }
+        this.lastMtimeMs = mtime;
+      } else if (this.loaded && this.lastMtimeMs !== -1) {
+        this.data = {
+          schemaVersion: MATERIAL_STORE_SCHEMA_VERSION,
+          seededUsers: {},
+          sectionRecords: {},
+          checkpoints: {},
+        };
+        this.lastMtimeMs = -1;
       }
     } catch {
       // Gunakan state kosong jika file cache belum ada atau korup
     }
+    this.loaded = true;
   }
 
   private persistToDisk(): void {
@@ -122,6 +152,7 @@ export class LocalMaterialProgressStore {
     try {
       fs.mkdirSync(path.dirname(this.persistPath), { recursive: true });
       fs.writeFileSync(this.persistPath, JSON.stringify(this.data, null, 2), "utf8");
+      this.lastMtimeMs = fs.statSync(this.persistPath).mtimeMs;
     } catch {
       // Abaikan jika direktori read-only
     }

@@ -3,7 +3,6 @@ import {
   BookOpen,
   CheckCircle2,
   ClipboardList,
-  Compass,
   MessageCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -16,72 +15,54 @@ interface StepCopy {
   title: string;
   meta: string;
   Icon: LucideIcon;
+  ctaLabel: string;
 }
 
 function describeStep(step: NextStep, nowIso: string): StepCopy {
   switch (step.kind) {
     case "teacher_task":
       return {
-        eyebrow: "Tugas dari guru",
+        eyebrow: "Langkah berikutnya · Tugas dari guru",
         title: step.title,
         meta: formatClosesLabel(step.closesAt, nowIso),
         Icon: ClipboardList,
+        ctaLabel: step.inProgress ? "Lanjutkan" : "Kerjakan",
       };
     case "resume_chat":
       return {
-        eyebrow: "Lanjutkan percakapan",
+        eyebrow: "Langkah berikutnya · Lanjutkan percakapan",
         title: step.neutralName,
         meta:
           step.turnCount > 0
-            ? `Kamu sudah membalas ${step.turnCount} kali. Lanjut dari giliran terakhirmu.`
-            : "Percakapan sudah dibuka. Belum ada balasan darimu.",
+            ? `Giliran terakhir: giliran ke-${step.turnCount}. Lanjutkan percakapanmu.`
+            : "Percakapan sudah dibuka pada giliran awal. Balas dengan kalimatmu sendiri.",
         Icon: MessageCircle,
+        ctaLabel: "Lanjutkan percakapan",
       };
     case "resume_material":
       return {
-        eyebrow: step.started ? "Lanjutkan materi" : "Mulai materi",
+        eyebrow: "Langkah berikutnya · Lanjutkan materi",
         title: step.title,
         meta: step.sectionLabel,
         Icon: BookOpen,
+        ctaLabel: "Lanjutkan materi",
       };
     case "try_simulation":
       return {
-        eyebrow: "Coba simulasi berikutnya",
+        eyebrow: "Langkah berikutnya · Coba simulasi berikutnya",
         title: step.neutralName,
-        meta: "Balas dengan kalimatmu sendiri. Semua uang, nomor, dan tautan di sini fiktif.",
+        meta: "Sebuah pesan masuk menunggu responsmu. Semua nomor, tautan, dan saldo bersifat fiktif.",
         Icon: MessageCircle,
+        ctaLabel: "Mulai simulasi",
       };
     case "all_done":
       return {
-        eyebrow: "Semua beres",
+        eyebrow: "Langkah berikutnya",
         title: "Kamu sudah menyelesaikan semuanya",
         meta: step.summary,
         Icon: CheckCircle2,
+        ctaLabel: "Ulangi simulasi di Mode Edukasi",
       };
-    case "start_here":
-      return {
-        eyebrow: "Mulai dari sini",
-        title: "Dua langkah pertamamu",
-        meta: `Baca satu materi pendek dulu, lalu coba simulasi "${step.simulationName}".`,
-        Icon: Compass,
-      };
-  }
-}
-
-function primaryAction(step: NextStep): { href: string; label: string } {
-  switch (step.kind) {
-    case "teacher_task":
-      return { href: step.href, label: step.inProgress ? "Lanjutkan" : "Kerjakan" };
-    case "resume_chat":
-      return { href: step.href, label: "Lanjutkan percakapan" };
-    case "resume_material":
-      return { href: step.href, label: step.started ? "Lanjutkan materi" : "Mulai baca" };
-    case "try_simulation":
-      return { href: step.href, label: "Mulai simulasi" };
-    case "all_done":
-      return { href: step.href, label: "Ulangi simulasi di Mode Edukasi" };
-    case "start_here":
-      return { href: step.materialHref, label: "Baca materi pendek" };
   }
 }
 
@@ -93,13 +74,12 @@ export function NextStepCard({
   nowIso: string;
 }) {
   const copy = describeStep(step, nowIso);
-  const action = primaryAction(step);
 
   return (
     <SurfaceCard
       variant="navy"
       data-next-step={step.kind}
-      className="space-y-4 p-5 sm:p-7"
+      className="space-y-5 p-5 sm:p-7"
     >
       <div className="flex items-start gap-3.5">
         <span
@@ -117,25 +97,16 @@ export function NextStepCard({
         </div>
       </div>
 
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+      <div>
         <ButtonLink
-          href={action.href}
+          href={step.href}
           variant="accent"
           size="lg"
-          className="min-h-12 w-full justify-center rounded-xl sm:w-auto"
+          className="min-h-12 w-full justify-center rounded-xl motion-reduce:transition-none sm:w-auto"
         >
-          <span>{action.label}</span>
+          <span>{copy.ctaLabel}</span>
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </ButtonLink>
-        {step.kind === "start_here" && (
-          <a
-            href={step.simulationHref}
-            className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-white/30 bg-[#18204A] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#222D66] motion-reduce:transition-none sm:w-auto"
-          >
-            <MessageCircle className="h-4 w-4" aria-hidden="true" />
-            <span>Mulai simulasi</span>
-          </a>
-        )}
       </div>
     </SurfaceCard>
   );

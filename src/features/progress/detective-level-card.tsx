@@ -11,8 +11,9 @@ export interface DerivedDetectiveRank {
 }
 
 /**
- * Menghitung level & poin gamifikasi ringan murni dari capaian nyata pada `StudentProgress`
- * tanpa membuat angka acak/palsu dan tanpa mengubah rumus skor simulasi.
+ * Menghitung level & Poin Detektif murni dari capaian nyata pada `StudentProgress`
+ * (sumber yang sama dengan halaman Materi dan bukti forensik pada HUD simulasi).
+ * Jika belum ada aktivitas, poin bernilai 0 tanpa angka contoh.
  */
 export function deriveDetectiveRank(
   progress: StudentProgress,
@@ -20,15 +21,14 @@ export function deriveDetectiveRank(
   const materialPts =
     typeof progress.materialPointsTotal === "number"
       ? progress.materialPointsTotal
-      : progress.materialsReadCount * 20;
-  const completedScenarioPts = progress.completedScenarioCount * 60;
+      : 0;
   const totalEvidenceFound = progress.attempts.reduce(
     (sum, att) => sum + att.evidenceInspected,
     0,
   );
   const evidencePts = totalEvidenceFound * 10;
 
-  const points = materialPts + completedScenarioPts + evidencePts;
+  const points = materialPts + evidencePts;
   const level = Math.max(1, Math.floor(points / 100) + 1);
   const levelFloor = (level - 1) * 100;
   const nextLevelPoints = level * 100;

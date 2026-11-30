@@ -88,7 +88,7 @@ export function StudentScenarioBriefing({
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#F7C02B] px-5 py-2.5 text-sm font-bold text-[#141B2D] transition-colors hover:bg-[#E5AD17]"
               >
                 <MessageCircle className="h-4 w-4" />
-                <span>Mulai Simulasi Chat</span>
+                <span>Mulai simulasi</span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </div>

@@ -4026,37 +4026,42 @@ describe("TEACHER-OWNED ASSESSMENT MODE — TAHAP A SERVER ENFORCEMENT & UI SUIT
     );
 
     // Beranda Siswa (/student/dashboard) & Detail Kasus (/student/scenarios/SC-01)
-    // WAJIB murni Simulator tanpa pemilih Edukasi/Asesmen
-    const { StudentDashboardView } = await import(
-      "../../progress/student-dashboard-view"
+    // WAJIB murni Simulasi tanpa pemilih Edukasi/Asesmen
+    const { StudentHomeView, buildDashboardModel } = await import(
+      "../../dashboard"
     );
     const { StudentScenarioBriefing } = await import(
       "../../scenarios/student-scenario-briefing"
     );
     const { getServices } = await import("../../../lib/services");
     const { progress: progressSvc, scenarios: scenariosSvc } = getServices();
-    const [sampleProgress, sampleAssignments, sampleBriefing] = await Promise.all([
+    const [sampleProgress, sampleBriefing] = await Promise.all([
       progressSvc.getStudentProgress("s-01", []),
-      progressSvc.getStudentAssignments("s-01", []),
       scenariosSvc.getBriefingBySlug("SC-01"),
     ]);
     assert.ok(sampleProgress && sampleBriefing);
 
+    const dashboardModel = buildDashboardModel({
+      progress: sampleProgress,
+      eduAttempts: [],
+      taskOverview: [],
+      assessmentHistory: [],
+    });
     const dashboardHtml = renderToStaticMarkup(
-      React.createElement(StudentDashboardView, {
+      React.createElement(StudentHomeView, {
         progress: sampleProgress,
-        assignments: sampleAssignments,
-        teacherTasks: [],
+        model: dashboardModel,
+        className: "X BC 1",
+        nowIso: "2026-11-30T09:00:00.000Z",
       }),
     );
-    assert.ok(dashboardHtml.includes("Simulator Latihan Chat"));
-    assert.ok(dashboardHtml.includes("Kurir Kilat Express"));
+    assert.ok(dashboardHtml.includes("Langkah berikutnya"));
     assert.equal(
-      /pilih mode simulasi|>edukasi<|>asesmen<|\?mode=exam|\?mode=asesmen/i.test(
+      /pilih mode simulasi|asesmen|\?mode=exam|\?mode=asesmen/i.test(
         dashboardHtml,
       ),
       false,
-      "Student dashboard (/student/dashboard) must NEVER show Edukasi/Asesmen mode toggle or exam links",
+      "Student dashboard (/student/dashboard) must NEVER show Asesmen or exam links",
     );
 
     const scenarioDetailHtml = renderToStaticMarkup(
@@ -4065,7 +4070,7 @@ describe("TEACHER-OWNED ASSESSMENT MODE — TAHAP A SERVER ENFORCEMENT & UI SUIT
         attempts: sampleProgress.attempts,
       }),
     );
-    assert.ok(scenarioDetailHtml.includes("Mulai Simulasi Chat"));
+    assert.ok(scenarioDetailHtml.includes("Mulai simulasi"));
     assert.equal(
       /mode asesmen|mode edukasi|\?mode=exam|\?mode=asesmen/i.test(
         scenarioDetailHtml,
@@ -4490,5 +4495,377 @@ describe("TEACHER-OWNED ASSESSMENT MODE — TAHAP B & FINAL INVARIANTS SUITE", (
     assert.ok(detailHtml.includes("Intent per Giliran"));
     assert.ok(detailHtml.includes("Transkrip Percakapan"));
     assert.ok(detailHtml.includes("Catatan Guru untuk Percobaan Ini"));
+  });
+});
+
+describe("STUDENT BERANDA REDESIGN & SIMULASI NAMING SUITE (TES a–e)", () => {
+  it("TES a & c: No 'Asesmen' on Beranda, no 'Latihan Chat' / 'Kotak Masuk Latihan' / 'Mulai latihan' left in student UI, and no duplicate scenario catalog on Beranda", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { STUDENT_NAV_ITEMS } = await import("../../../components/layout/nav-items");
+    const { StudentHomeView, buildDashboardModel } = await import("../../dashboard");
+    const { StudentScenariosCatalog } = await import("../../scenarios/student-scenarios-catalog");
+    const { StudentScenarioBriefing } = await import("../../scenarios/student-scenario-briefing");
+    const { MaterialsHeroBanner } = await import("../../materials/materials-hero-banner");
+    const { AssessmentSubmittedCard } = await import("../../assessments/assessment-submitted-card");
+    const { getServices } = await import("../../../lib/services");
+
+    // 1. Sidebar menu berubah menjadi "Simulasi"
+    const simNav = STUDENT_NAV_ITEMS.find((n) => n.href === "/student/scenarios");
+    assert.ok(simNav);
+    assert.equal(simNav.label, "Simulasi");
+    assert.equal(simNav.shortLabel, "Simulasi");
+    for (const item of STUDENT_NAV_ITEMS) {
+      assert.equal(/latihan chat|asesmen/i.test(item.label), false);
+    }
+
+    const { progress: progressSvc, scenarios: scenariosSvc } = getServices();
+    const [baseProgress, briefing] = await Promise.all([
+      progressSvc.getStudentProgress("s-30", []),
+      scenariosSvc.getBriefingBySlug("SC-01"),
+    ]);
+    assert.ok(baseProgress && briefing);
+
+    const modelWithTaskAndHistory = buildDashboardModel({
+      progress: baseProgress,
+      eduAttempts: [
+        {
+          id: "edu-1",
+          userId: "s-30",
+          scenarioId: "SC-01",
+          status: "completed",
+          startedAt: "2026-11-30T07:00:00.000Z",
+          updatedAt: "2026-11-30T07:06:00.000Z",
+          endedAt: "2026-11-30T07:06:00.000Z",
+          turnCount: 3,
+          evidenceInspected: 2,
+          outcome: "aman",
+        },
+      ],
+      taskOverview: [
+        {
+          sessionId: "ses-open-1",
+          title: "Evaluasi Tanggap Pesan Masuk",
+          label: "pretest",
+          scenarioId: "SC-01",
+          neutralScenarioName: "Pesan dari kurir",
+          closesAt: "2026-11-30T14:00:00.000Z",
+          status: "not_started",
+        },
+      ],
+      assessmentHistory: [
+        {
+          attemptId: "att-prev-1",
+          sessionId: "ses-prev-1",
+          sessionTitle: "Evaluasi Pekan Lalu",
+          sessionLabel: "pretest",
+          scenarioId: "SC-01",
+          neutralScenarioName: "Pesan dari kurir",
+          status: "submitted",
+          startedAt: "2026-11-25T07:00:00.000Z",
+          endedAt: "2026-11-25T07:08:00.000Z",
+          resultsReleased: false,
+          releasedResult: null,
+        },
+      ],
+    });
+
+    const homeHtml = renderToStaticMarkup(
+      React.createElement(StudentHomeView, {
+        progress: baseProgress,
+        model: modelWithTaskAndHistory,
+        className: "X BC 1",
+        nowIso: "2026-11-30T08:00:00.000Z",
+      }),
+    );
+
+    // TES a: Tidak ada kata "Asesmen", tidak ada "Data pratinjau", tidak ada daftar skenario kembar
+    assert.equal(/asesmen/i.test(homeHtml), false, "Beranda must NEVER contain 'Asesmen'");
+    assert.equal(/data pratinjau/i.test(homeHtml), false, "Beranda must NOT contain 'Data pratinjau'");
+    assert.equal(/mau latihan apa|target kelasmu/i.test(homeHtml), false);
+    assert.equal(homeHtml.includes("data-scenario-card"), false, "Beranda must NOT render scenario inbox list");
+    assert.ok(homeHtml.includes("Menunggu penilaian guru"));
+
+    // TES c: Tidak ada "Latihan Chat", "Kotak Masuk Latihan", atau "Mulai latihan" di komponen siswa
+    const catalogHtml = renderToStaticMarkup(
+      React.createElement(StudentScenariosCatalog, { items: baseProgress.scenarios }),
+    );
+    const briefHtml = renderToStaticMarkup(
+      React.createElement(StudentScenarioBriefing, { briefing, attempts: [] }),
+    );
+    const heroHtml = renderToStaticMarkup(
+      React.createElement(MaterialsHeroBanner, {
+        items: baseProgress.materials.map((m) => ({
+          ...m,
+          status: "selesai" as const,
+          readAt: "2026-11-30T07:00:00.000Z",
+        })),
+        materialPointsTotal: 180,
+      }),
+    );
+    const submittedHtml = renderToStaticMarkup(
+      React.createElement(AssessmentSubmittedCard, { sessionTitle: "Evaluasi Kelas" }),
+    );
+
+    for (const [label, html] of [
+      ["StudentHomeView", homeHtml],
+      ["StudentScenariosCatalog", catalogHtml],
+      ["StudentScenarioBriefing", briefHtml],
+      ["MaterialsHeroBanner", heroHtml],
+      ["AssessmentSubmittedCard", submittedHtml],
+    ] as const) {
+      assert.equal(
+        /latihan chat|kotak masuk latihan|mulai latihan/i.test(html),
+        false,
+        `${label} must not contain old naming ('Latihan Chat' / 'Kotak Masuk Latihan' / 'Mulai latihan')`,
+      );
+    }
+    assert.ok(catalogHtml.includes("Mode Edukasi"));
+    assert.ok(catalogHtml.includes("Mulai simulasi"));
+    assert.ok(heroHtml.includes("Coba di Simulasi"));
+    assert.ok(submittedHtml.includes("Kembali ke Simulasi"));
+  });
+
+  it("TES b: 'Langkah berikutnya' strictly follows 5-level priority order with 1 primary CTA and neutral scenario names", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { buildDashboardModel } = await import("../../dashboard");
+    const { NextStepCard } = await import("../../dashboard/next-step-card");
+    const { getServices } = await import("../../../lib/services");
+
+    const { progress: progressSvc } = getServices();
+    const fresh = await progressSvc.getStudentProgress("s-31", []);
+    assert.ok(fresh);
+
+    const nowIso = "2026-11-30T08:00:00.000Z";
+    const openTask = {
+      sessionId: "ses-1",
+      title: "Evaluasi Tanggap Pesan Masuk",
+      label: "pretest" as const,
+      scenarioId: "SC-01" as const,
+      neutralScenarioName: "Pesan dari kurir",
+      closesAt: "2026-11-30T09:30:00.000Z",
+      status: "not_started" as const,
+    };
+    const runningChat = {
+      id: "sim-run-1",
+      userId: "s-31",
+      scenarioId: "SC-01" as const,
+      status: "in_progress" as const,
+      startedAt: "2026-11-30T07:40:00.000Z",
+      updatedAt: "2026-11-30T07:45:00.000Z",
+      turnCount: 2,
+      evidenceInspected: 1,
+    };
+    const progressInMidMaterial = {
+      ...fresh,
+      materials: fresh.materials.map((m, idx) =>
+        idx === 0
+          ? {
+              ...m,
+              status: "sedang" as const,
+              completedSectionCount: 1,
+              totalSectionCount: 3,
+            }
+          : m,
+      ),
+    };
+    const progressAllMaterialsDone = {
+      ...fresh,
+      materialsReadCount: fresh.materials.length,
+      materials: fresh.materials.map((m) => ({
+        ...m,
+        status: "selesai" as const,
+        readAt: "2026-11-30T07:00:00.000Z",
+      })),
+    };
+    const progressEverythingDone = {
+      ...progressAllMaterialsDone,
+      completedScenarioCount: 1,
+      scenarios: progressAllMaterialsDone.scenarios.map((s) =>
+        s.scenario.id === "SC-01" ? { ...s, status: "selesai" as const } : s,
+      ),
+    };
+
+    // Kondisi 1: Tugas dari guru mengalahkan semua yang lain
+    const m1 = buildDashboardModel({
+      progress: progressInMidMaterial,
+      eduAttempts: [runningChat],
+      taskOverview: [openTask],
+      assessmentHistory: [],
+    });
+    assert.equal(m1.nextStep.kind, "teacher_task");
+    const html1 = renderToStaticMarkup(
+      React.createElement(NextStepCard, { step: m1.nextStep, nowIso }),
+    );
+    assert.ok(html1.includes("Evaluasi Tanggap Pesan Masuk"));
+    assert.ok(html1.includes("Ditutup 16.30"));
+    assert.ok(html1.includes(">Kerjakan<"));
+    assert.equal(/penipuan|apk|malware/i.test(html1), false);
+    assert.equal((html1.match(/<a\b/g) ?? []).length, 1, "NextStepCard must have exactly 1 CTA link");
+
+    // Kondisi 2: Percakapan simulasi belum selesai mengalahkan materi & simulasi baru
+    const m2 = buildDashboardModel({
+      progress: progressInMidMaterial,
+      eduAttempts: [runningChat],
+      taskOverview: [],
+      assessmentHistory: [],
+    });
+    assert.equal(m2.nextStep.kind, "resume_chat");
+    const html2 = renderToStaticMarkup(
+      React.createElement(NextStepCard, { step: m2.nextStep, nowIso }),
+    );
+    assert.ok(html2.includes("Lanjutkan percakapan"));
+    assert.ok(html2.includes("Pesan dari kurir"));
+    assert.ok(html2.includes("giliran ke-2"));
+    assert.equal(/penipuan|apk|malware/i.test(html2), false);
+
+    // Kondisi 3: Materi belum / sedang dibaca
+    const m3 = buildDashboardModel({
+      progress: progressInMidMaterial,
+      eduAttempts: [],
+      taskOverview: [],
+      assessmentHistory: [],
+    });
+    assert.equal(m3.nextStep.kind, "resume_material");
+    const html3 = renderToStaticMarkup(
+      React.createElement(NextStepCard, { step: m3.nextStep, nowIso }),
+    );
+    assert.ok(html3.includes("Lanjutkan materi"));
+    assert.ok(html3.includes("Bagian 2 dari 3"));
+
+    // Kondisi 4: Semua materi selesai, ada simulasi yang belum dicoba
+    const m4 = buildDashboardModel({
+      progress: progressAllMaterialsDone,
+      eduAttempts: [],
+      taskOverview: [],
+      assessmentHistory: [],
+    });
+    assert.equal(m4.nextStep.kind, "try_simulation");
+    const html4 = renderToStaticMarkup(
+      React.createElement(NextStepCard, { step: m4.nextStep, nowIso }),
+    );
+    assert.ok(html4.includes("Coba simulasi berikutnya"));
+    assert.ok(html4.includes("Mulai simulasi"));
+
+    // Kondisi 5: Semua selesai
+    const m5 = buildDashboardModel({
+      progress: progressEverythingDone,
+      eduAttempts: [
+        {
+          ...runningChat,
+          status: "completed",
+          endedAt: "2026-11-30T07:50:00.000Z",
+          outcome: "aman",
+        },
+      ],
+      taskOverview: [],
+      assessmentHistory: [],
+    });
+    assert.equal(m5.nextStep.kind, "all_done");
+    const html5 = renderToStaticMarkup(
+      React.createElement(NextStepCard, { step: m5.nextStep, nowIso }),
+    );
+    assert.ok(html5.includes("Kamu sudah menyelesaikan semuanya"));
+    assert.ok(html5.includes("Ulangi simulasi di Mode Edukasi"));
+  });
+
+  it("TES d & e: Brand-new student shows real 0 counters + 'Mulai dari sini' card, Edu store persists real runs, and past teacher deadlines show 'Ditutup'", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { StudentHomeView, buildDashboardModel } = await import("../../dashboard");
+    const { LocalEduAttemptStore } = await import("../../../lib/services/edu-attempt-store");
+    const { LocalAssessmentStore } = await import("../../../lib/services/assessment-store");
+    const { getServices } = await import("../../../lib/services");
+
+    const { progress: progressSvc } = getServices();
+    const freshStudent = await progressSvc.getStudentProgress("s-32", []);
+    assert.ok(freshStudent);
+    assert.equal(freshStudent.isSampleData, false);
+    assert.equal(freshStudent.attempts.length, 0);
+    assert.equal(freshStudent.materialsReadCount, 0);
+    assert.equal(freshStudent.materialPointsTotal ?? 0, 0);
+
+    const newStudentModel = buildDashboardModel({
+      progress: freshStudent,
+      eduAttempts: [],
+      taskOverview: [],
+      assessmentHistory: [],
+    });
+    assert.equal(newStudentModel.isNewStudent, true);
+    assert.equal(newStudentModel.rank.points, 0);
+    assert.equal(newStudentModel.rank.level, 1);
+    assert.equal(newStudentModel.stats.simulationsDone, 0);
+    assert.equal(newStudentModel.stats.materialsRead, 0);
+    assert.equal(newStudentModel.stats.redFlagsFound, 0);
+    assert.ok(newStudentModel.startHereGuide);
+
+    const newStudentHtml = renderToStaticMarkup(
+      React.createElement(StudentHomeView, {
+        progress: freshStudent,
+        model: newStudentModel,
+        className: "X BC 1",
+        nowIso: "2026-11-30T08:00:00.000Z",
+      }),
+    );
+    assert.ok(newStudentHtml.includes("Mulai dari sini"));
+    assert.ok(newStudentHtml.includes("0 dari 100 poin menuju Level 2"));
+    assert.ok(newStudentHtml.includes("0 dari 1 aktif"));
+    assert.ok(newStudentHtml.includes("0 dari 6"));
+    assert.equal(newStudentHtml.includes("data-dashboard-tasks"), false);
+    assert.equal(newStudentHtml.includes("data-dashboard-history"), false);
+
+    // Edu store & past-deadline teacher session ("Ditutup")
+    const eduStore = new LocalEduAttemptStore({ persistPath: null });
+    eduStore.upsertFromClient(
+      "s-32",
+      {
+        sessionId: "edu-ses-01",
+        scenarioId: "SC-01",
+        status: "completed",
+        turnCount: 3,
+        evidenceInspected: 2,
+        outcome: "terjebak",
+      },
+      "2026-11-30T08:10:00.000Z",
+    );
+    assert.equal(eduStore.listForUser("s-32", "2026-11-30T08:15:00.000Z").length, 1);
+
+    const assessStore = new LocalAssessmentStore({
+      persistPath: null,
+      seedDemoOpenSession: false,
+    });
+    const teacher = {
+      id: "t-01",
+      role: "admin" as const,
+      displayName: "Bu Rina",
+      shortName: "Bu Rina",
+      subtitle: "Guru",
+      classId: "x-bc-1",
+      className: "X BC 1",
+    };
+    const studentUser = {
+      id: "s-32",
+      role: "student" as const,
+      displayName: "Siswa Baru",
+      shortName: "Siswa",
+      subtitle: "Kelas X BC 1",
+      classId: "x-bc-1",
+      className: "X BC 1",
+    };
+    assessStore.createSessionByTeacher(teacher, {
+      id: "ses-expired",
+      scenarioId: "SC-01",
+      className: "X BC 1",
+      title: "Evaluasi Pekan Kemarin",
+      opensAt: "2026-11-28T06:00:00.000Z",
+      closesAt: "2026-11-28T08:00:00.000Z",
+    });
+    const overview = assessStore.listTaskOverviewForStudent(
+      studentUser,
+      "2026-11-30T08:15:00.000Z",
+    );
+    assert.equal(overview.length, 1);
+    assert.equal(overview[0]?.status, "closed");
   });
 });

@@ -9,7 +9,7 @@ import { getServices } from "@/lib/services";
 import { defaultAssessmentStore } from "@/lib/services/assessment-store";
 
 export const metadata: Metadata = {
-  title: "Progres & Riwayat Interaksi",
+  title: "Riwayat",
 };
 
 export default async function StudentProgressPage() {

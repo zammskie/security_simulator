@@ -34,8 +34,8 @@ export function StudentProgressView({
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Riwayat & Rapor Latihan"
-        description="Lihat hasil keputusanmu di ruang chat, status asesmen dari guru, serta progres bacaan materi."
+        title="Riwayat"
+        description="Lihat hasil keputusanmu di simulasi, status tugas dari guru, serta progres bacaan materi."
       />
 
       <StudentAssessmentHistorySection items={assessmentHistory} />
@@ -51,7 +51,7 @@ export function StudentProgressView({
               / {progress.scenarios.length}
             </span>
           </p>
-          <p className="mt-1 text-xs text-fg-muted">Kasus latihan yang sudah tuntas</p>
+          <p className="mt-1 text-xs text-fg-muted">Simulasi yang sudah tuntas</p>
         </SurfaceCard>
 
         <SurfaceCard className="p-5">
@@ -79,8 +79,8 @@ export function StudentProgressView({
       {/* Ringkasan Semua Kasus */}
       <SurfaceCard className="p-5 sm:p-6">
         <SectionHeader
-          title="Status Semua Kasus Latihan"
-          subtitle="Hasil terakhir dari setiap skenario penipuan."
+          title="Status Semua Simulasi"
+          subtitle="Hasil terakhir dari setiap skenario simulasi."
         />
 
         <div className="mt-4 overflow-x-auto">

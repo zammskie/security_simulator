@@ -16,7 +16,7 @@ import {
 import { SimulateRouteClient } from "./simulate-client";
 
 export const metadata: Metadata = {
-  title: "Ruang Simulasi Chat",
+  title: "Simulasi",
 };
 
 export default async function StudentScenarioSimulatePage({

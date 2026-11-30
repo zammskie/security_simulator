@@ -12,6 +12,7 @@ import {
   deriveDetectiveRank,
 } from "../progress/detective-level-card";
 import { resolveScenarioCatalogCardView } from "../scenarios/scenario-card-view";
+import type { StartHereGuide } from "./new-student-start-card";
 
 export type NextStep =
   | {
@@ -28,13 +29,6 @@ export type NextStep =
       neutralName: string;
       turnCount: number;
       href: string;
-    }
-  | {
-      kind: "start_here";
-      materialTitle: string;
-      materialHref: string;
-      simulationName: string;
-      simulationHref: string;
     }
   | {
       kind: "resume_material";
@@ -85,6 +79,7 @@ export interface DashboardStats {
 export interface DashboardModel {
   nextStep: NextStep;
   isNewStudent: boolean;
+  startHereGuide: StartHereGuide | null;
   rank: DerivedDetectiveRank;
   stats: DashboardStats;
   tasks: DashboardTaskRow[];
@@ -123,16 +118,21 @@ function sectionLabelOf(item: StudentMaterialState): string {
 
 /**
  * Menyusun model Beranda siswa dari data nyata (tanpa angka contoh).
- * Prioritas "Langkah berikutnya": (1) tugas guru, (2) percakapan belum selesai,
- * (3) materi belum/sedang dibaca, (4) simulasi belum dicoba, (5) semua selesai.
- * Siswa yang benar-benar baru melihat kartu "Mulai dari sini" (setelah poin 1 dan 2).
+ * Prioritas "Langkah berikutnya" (5 kondisi berurutan):
+ * 1. Ada tugas dari guru yang sedang dibuka dan belum selesai dikerjakan
+ * 2. Ada percakapan simulasi yang belum selesai
+ * 3. Ada materi yang belum atau sedang dibaca
+ * 4. Ada simulasi yang belum dicoba
+ * 5. Semua selesai
  */
 export function buildDashboardModel(input: DashboardInput): DashboardModel {
   const { progress, eduAttempts, taskOverview, assessmentHistory } = input;
 
-  const playable = progress.scenarios.filter(
+  const playableEntries = progress.scenarios.filter(
     (s) => s.scenario.developmentStatus !== "PLANNED",
   );
+  const playableIds = playableEntries.map((s) => s.scenario.id);
+
   const neutralNameOf = (id: ScenarioId): string => {
     const entry = progress.scenarios.find((s) => s.scenario.id === id);
     return entry
@@ -146,8 +146,8 @@ export function buildDashboardModel(input: DashboardInput): DashboardModel {
   ).length;
 
   const stats: DashboardStats = {
-    simulationsDone: playable.filter((s) => s.status === "selesai").length,
-    simulationsTotal: playable.length,
+    simulationsDone: playableEntries.filter((s) => s.status === "selesai").length,
+    simulationsTotal: playableEntries.length,
     materialsRead,
     materialsTotal: progress.materials.length,
     redFlagsFound: rank.totalEvidenceFound,
@@ -209,20 +209,36 @@ export function buildDashboardModel(input: DashboardInput): DashboardModel {
   const isNewStudent =
     eduAttempts.length === 0 &&
     !hasMaterialActivity &&
-    taskOverview.length === 0 &&
     assessmentHistory.length === 0;
+
+  const shortestMaterial = [...progress.materials].sort(
+    (a, b) => a.material.readingMinutes - b.material.readingMinutes,
+  )[0];
+  const firstPlayableEntry = playableEntries[0];
+
+  const startHereGuide: StartHereGuide | null =
+    isNewStudent && shortestMaterial && firstPlayableEntry
+      ? {
+          materialTitle: shortestMaterial.material.title,
+          materialMinutes: shortestMaterial.material.readingMinutes,
+          materialHref: `/student/materials/${shortestMaterial.material.id}`,
+          simulationName: neutralNameOf(firstPlayableEntry.scenario.id),
+          simulationMinutes: firstPlayableEntry.scenario.estimatedMinutes,
+          simulationHref: simulateHref(firstPlayableEntry.scenario.id),
+        }
+      : null;
 
   return {
     nextStep: resolveNextStep({
       progress,
       eduAttempts,
       taskOverview,
-      playable: playable.map((s) => s.scenario.id),
-      isNewStudent,
+      playable: playableIds,
       neutralNameOf,
       stats,
     }),
     isNewStudent,
+    startHereGuide,
     rank,
     stats,
     tasks,
@@ -230,19 +246,18 @@ export function buildDashboardModel(input: DashboardInput): DashboardModel {
   };
 }
 
-function resolveNextStep(args: {
+export function resolveNextStep(args: {
   progress: StudentProgress;
   eduAttempts: EduAttemptRecord[];
   taskOverview: StudentTaskOverviewItem[];
   playable: ScenarioId[];
-  isNewStudent: boolean;
   neutralNameOf: (id: ScenarioId) => string;
   stats: DashboardStats;
 }): NextStep {
   const { progress, eduAttempts, taskOverview, playable, neutralNameOf, stats } =
     args;
 
-  // 1. Tugas dari guru yang sedang dibuka dan belum selesai dikerjakan
+  // 1. Ada tugas dari guru yang sedang dibuka dan belum selesai dikerjakan
   const activeTask = taskOverview.find(
     (t) => t.status === "not_started" || t.status === "in_progress",
   );
@@ -257,7 +272,7 @@ function resolveNextStep(args: {
     };
   }
 
-  // 2. Percakapan simulasi yang belum selesai
+  // 2. Ada percakapan simulasi yang belum selesai
   const running = eduAttempts.find((a) => a.status === "in_progress");
   if (running && playable.includes(running.scenarioId)) {
     return {
@@ -269,21 +284,7 @@ function resolveNextStep(args: {
     };
   }
 
-  const firstPlayable = playable[0];
-
-  // Siswa baru: satu materi pendek dan satu simulasi
-  const firstMaterial = progress.materials[0];
-  if (args.isNewStudent && firstMaterial && firstPlayable) {
-    return {
-      kind: "start_here",
-      materialTitle: firstMaterial.material.title,
-      materialHref: `/student/materials/${firstMaterial.material.id}`,
-      simulationName: neutralNameOf(firstPlayable),
-      simulationHref: simulateHref(firstPlayable),
-    };
-  }
-
-  // 3. Materi yang belum atau sedang dibaca
+  // 3. Ada materi yang belum atau sedang dibaca
   const pendingMaterial =
     progress.materials.find((m) => materialStatus(m) === "sedang") ??
     progress.materials.find((m) => materialStatus(m) === "belum");
@@ -298,10 +299,9 @@ function resolveNextStep(args: {
     };
   }
 
-  // 4. Simulasi yang belum dicoba
+  // 4. Ada simulasi yang belum dicoba
   const nextScenario = progress.scenarios.find(
-    (s) =>
-      playable.includes(s.scenario.id) && s.status !== "selesai",
+    (s) => playable.includes(s.scenario.id) && s.status !== "selesai",
   );
   if (nextScenario) {
     return {
@@ -313,9 +313,10 @@ function resolveNextStep(args: {
   }
 
   // 5. Semua selesai
+  const firstPlayable = playable[0];
   return {
     kind: "all_done",
-    summary: `${stats.simulationsDone} simulasi dan ${stats.materialsRead} materi sudah kamu selesaikan.`,
+    summary: `${stats.simulationsDone} simulasi aktif dan ${stats.materialsRead} materi sudah kamu tuntaskan.`,
     href: firstPlayable ? simulateHref(firstPlayable) : "/student/scenarios",
   };
 }

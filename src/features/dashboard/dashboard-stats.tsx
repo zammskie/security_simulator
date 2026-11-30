@@ -8,40 +8,39 @@ export function DashboardStatRow({ stats }: { stats: DashboardStats }) {
       key: "sim",
       Icon: MessageCircle,
       label: "Simulasi selesai",
-      value: `${stats.simulationsDone} dari ${stats.simulationsTotal}`,
-      hint: "simulasi aktif",
+      value: `${stats.simulationsDone} dari ${stats.simulationsTotal} aktif`,
     },
     stats.materialsTotal > 0 && {
       key: "mat",
       Icon: BookOpen,
       label: "Materi dibaca",
       value: `${stats.materialsRead} dari ${stats.materialsTotal}`,
-      hint: "materi",
     },
     {
       key: "flag",
       Icon: ShieldAlert,
       label: "Tanda bahaya ditemukan",
       value: String(stats.redFlagsFound),
-      hint: "bukti yang kamu periksa",
     },
   ].filter((i): i is Exclude<typeof i, false> => Boolean(i));
 
   return (
     <dl
       data-dashboard-stats="true"
-      className="grid grid-cols-3 gap-2 rounded-2xl border border-line bg-surface p-3 sm:gap-3 sm:p-4"
+      className="divide-y divide-line rounded-2xl border border-line bg-surface p-4 sm:grid sm:grid-cols-3 sm:gap-3 sm:divide-y-0"
     >
-      {items.map(({ key, Icon, label, value, hint }) => (
-        <div key={key} className="min-w-0 space-y-1 px-1">
-          <dt className="flex items-center gap-1.5 text-xs font-semibold text-fg-muted">
-            <Icon className="h-3.5 w-3.5 shrink-0 text-brand" aria-hidden="true" />
-            <span className="leading-tight">{label}</span>
+      {items.map(({ key, Icon, label, value }) => (
+        <div
+          key={key}
+          className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0 sm:block sm:space-y-1.5 sm:py-0"
+        >
+          <dt className="flex items-center gap-1.5 text-sm font-semibold text-fg-muted">
+            <Icon className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+            <span className="leading-snug">{label}</span>
           </dt>
-          <dd className="num-tabular font-display text-lg font-bold text-fg sm:text-xl">
+          <dd className="num-tabular shrink-0 font-display text-lg font-bold text-fg sm:text-xl">
             {value}
           </dd>
-          <dd className="sr-only">{hint}</dd>
         </div>
       ))}
     </dl>

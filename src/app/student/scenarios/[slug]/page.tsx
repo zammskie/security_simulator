@@ -8,7 +8,7 @@ import { StudentScenarioBriefing } from "@/features/scenarios";
 import { getServices } from "@/lib/services";
 
 export const metadata: Metadata = {
-  title: "Detail & Briefing Skenario",
+  title: "Pengantar Simulasi",
 };
 
 export default async function StudentScenarioBriefingPage({

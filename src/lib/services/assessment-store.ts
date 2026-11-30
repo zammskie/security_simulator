@@ -43,7 +43,10 @@ export class AssessmentHttpError extends Error {
   }
 }
 
+const ASSESSMENT_STORE_SCHEMA_VERSION = 2;
+
 interface PersistedAssessmentStoreData {
+  schemaVersion?: number;
   seededDemo: boolean;
   sessions: Record<string, AssessmentSessionRecord>;
   attempts: Record<string, AssessmentAttemptRecord>;
@@ -91,7 +94,9 @@ export class LocalAssessmentStore {
   private readonly persistPath: string | null;
   private readonly seedDemoOpenSession: boolean;
   private loaded = false;
+  private lastMtimeMs = -1;
   private data: PersistedAssessmentStoreData = {
+    schemaVersion: ASSESSMENT_STORE_SCHEMA_VERSION,
     seededDemo: false,
     sessions: {},
     attempts: {},
@@ -112,32 +117,50 @@ export class LocalAssessmentStore {
       options && "persistPath" in options
         ? (options.persistPath ?? null)
         : defaultPath;
-    this.seedDemoOpenSession = options?.seedDemoOpenSession ?? true;
+    this.seedDemoOpenSession = options?.seedDemoOpenSession ?? false;
   }
 
   private ensureLoaded(): void {
-    if (this.loaded) return;
-    this.loaded = true;
-
     if (this.persistPath) {
       try {
         if (fs.existsSync(this.persistPath)) {
+          const mtime = fs.statSync(this.persistPath).mtimeMs;
+          if (this.loaded && mtime === this.lastMtimeMs) return;
           const parsed = JSON.parse(
             fs.readFileSync(this.persistPath, "utf8"),
           ) as Partial<PersistedAssessmentStoreData>;
-          if (parsed && typeof parsed === "object") {
+          if (
+            parsed &&
+            typeof parsed === "object" &&
+            parsed.schemaVersion === ASSESSMENT_STORE_SCHEMA_VERSION
+          ) {
             this.data = {
+              schemaVersion: ASSESSMENT_STORE_SCHEMA_VERSION,
               seededDemo: Boolean(parsed.seededDemo),
               sessions: parsed.sessions ?? {},
               attempts: parsed.attempts ?? {},
               evaluations: parsed.evaluations ?? {},
             };
+          } else {
+            this.data = {
+              schemaVersion: ASSESSMENT_STORE_SCHEMA_VERSION,
+              seededDemo: false,
+              sessions: {},
+              attempts: {},
+              evaluations: {},
+            };
           }
+          this.lastMtimeMs = mtime;
+        } else if (this.loaded && this.lastMtimeMs === -1) {
+          return;
         }
       } catch {
         // Gunakan state kosong bila file cache belum tersedia
       }
+    } else if (this.loaded) {
+      return;
     }
+    this.loaded = true;
 
     if (this.seedDemoOpenSession && !this.data.seededDemo) {
       const nowMs = Date.now();
@@ -183,6 +206,7 @@ export class LocalAssessmentStore {
         JSON.stringify(this.data, null, 2),
         "utf8",
       );
+      this.lastMtimeMs = fs.statSync(this.persistPath).mtimeMs;
     } catch {
       // Abaikan bila direktori tidak dapat ditulis
     }
