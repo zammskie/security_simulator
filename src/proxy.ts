@@ -20,8 +20,13 @@ export function proxy(request: NextRequest) {
     }
   }
 
-  // Siswa yang mencoba membuka URL /teacher/* diarahkan langsung ke beranda siswa
-  if (pathname === "/teacher" || pathname.startsWith("/teacher/")) {
+  // Siswa yang mencoba membuka URL /teacher/* atau /admin/* diarahkan langsung ke beranda siswa
+  if (
+    pathname === "/teacher" ||
+    pathname.startsWith("/teacher/") ||
+    pathname === "/admin" ||
+    pathname.startsWith("/admin/")
+  ) {
     const roleCookie = request.cookies.get(PREVIEW_ROLE_COOKIE)?.value;
     if (roleCookie !== "admin") {
       return NextResponse.redirect(new URL("/student/dashboard", request.url));
@@ -32,5 +37,9 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/student/scenarios/:slug/simulate", "/teacher/:path*"],
+  matcher: [
+    "/student/scenarios/:slug/simulate",
+    "/teacher/:path*",
+    "/admin/:path*",
+  ],
 };

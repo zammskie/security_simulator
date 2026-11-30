@@ -3041,7 +3041,7 @@ describe("GAP REPORT STEP 1 — BRIEF 6-NODE & 4-INTENT CONVERSATION ENGINE SUIT
         "Sebuah nomor baru menghubungimu. Tentukan sendiri langkahmu.",
       );
       assert.equal(cardView.levelBadgeLabel, "Level 1");
-      assert.equal(cardView.primaryCtaLabel, "Mulai latihan");
+      assert.equal(cardView.primaryCtaLabel, "Mulai simulasi");
       assert.equal(cardView.categoryLabel, null);
       assert.equal(cardView.learningGoalText, null);
 
@@ -3073,7 +3073,7 @@ describe("GAP REPORT STEP 1 — BRIEF 6-NODE & 4-INTENT CONVERSATION ENGINE SUIT
         "Scenario card must not display misleading 'Aman' badge",
       );
       assert.ok(catalogHtml.includes("Level 1"));
-      assert.ok(catalogHtml.includes("Mulai latihan"));
+      assert.ok(catalogHtml.includes("Mulai simulasi"));
     }
 
     // Mode Edukasi tetap boleh menampilkan kategori "Penipuan Pengiriman Paket" dan "Yang dilatih di kasus ini"
@@ -3085,7 +3085,7 @@ describe("GAP REPORT STEP 1 — BRIEF 6-NODE & 4-INTENT CONVERSATION ENGINE SUIT
     );
     assert.ok(eduCatalogHtml.includes("Yang dilatih di kasus ini"));
     assert.ok(eduCatalogHtml.includes("Penipuan Pengiriman Paket"));
-    assert.ok(eduCatalogHtml.includes("Mulai latihan"));
+    assert.ok(eduCatalogHtml.includes("Mulai simulasi"));
 
     // Kartu Pengantar Mode Edukasi vs Mode Asesmen (keduanya bebas kata "penipuan" / "scam" / emoji)
     const eduBriefView = resolvePreChatBriefingView(scenarioSC01, "edu");
@@ -3551,7 +3551,7 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
       );
       assert.ok(flipHtml.includes('aria-pressed="false"'));
       assert.ok(flipHtml.includes("aria-label="));
-      assert.ok(flipHtml.includes("Coba di Latihan Chat"));
+      assert.ok(flipHtml.includes("Coba di Simulasi"));
 
       // Periksa katalog daftar materi baru (Hero Lanjutkan belajar, tanpa kotak "Yang bakal kamu pelajari")
       const catalogItems = MATERIALS.map((m) => {
@@ -4023,6 +4023,55 @@ describe("TEACHER-OWNED ASSESSMENT MODE — TAHAP A SERVER ENFORCEMENT & UI SUIT
       /asesmen/i.test(catalogHtml),
       false,
       "Student scenarios catalog must not mention 'Asesmen'",
+    );
+
+    // Beranda Siswa (/student/dashboard) & Detail Kasus (/student/scenarios/SC-01)
+    // WAJIB murni Simulator tanpa pemilih Edukasi/Asesmen
+    const { StudentDashboardView } = await import(
+      "../../progress/student-dashboard-view"
+    );
+    const { StudentScenarioBriefing } = await import(
+      "../../scenarios/student-scenario-briefing"
+    );
+    const { getServices } = await import("../../../lib/services");
+    const { progress: progressSvc, scenarios: scenariosSvc } = getServices();
+    const [sampleProgress, sampleAssignments, sampleBriefing] = await Promise.all([
+      progressSvc.getStudentProgress("s-01", []),
+      progressSvc.getStudentAssignments("s-01", []),
+      scenariosSvc.getBriefingBySlug("SC-01"),
+    ]);
+    assert.ok(sampleProgress && sampleBriefing);
+
+    const dashboardHtml = renderToStaticMarkup(
+      React.createElement(StudentDashboardView, {
+        progress: sampleProgress,
+        assignments: sampleAssignments,
+        teacherTasks: [],
+      }),
+    );
+    assert.ok(dashboardHtml.includes("Simulator Latihan Chat"));
+    assert.ok(dashboardHtml.includes("Kurir Kilat Express"));
+    assert.equal(
+      /pilih mode simulasi|>edukasi<|>asesmen<|\?mode=exam|\?mode=asesmen/i.test(
+        dashboardHtml,
+      ),
+      false,
+      "Student dashboard (/student/dashboard) must NEVER show Edukasi/Asesmen mode toggle or exam links",
+    );
+
+    const scenarioDetailHtml = renderToStaticMarkup(
+      React.createElement(StudentScenarioBriefing, {
+        briefing: sampleBriefing,
+        attempts: sampleProgress.attempts,
+      }),
+    );
+    assert.ok(scenarioDetailHtml.includes("Mulai Simulasi Chat"));
+    assert.equal(
+      /mode asesmen|mode edukasi|\?mode=exam|\?mode=asesmen/i.test(
+        scenarioDetailHtml,
+      ),
+      false,
+      "Student scenario detail (/student/scenarios/SC-01) must NEVER show Mode Edukasi/Mode Asesmen buttons",
     );
 
     // Bagian Tugas dari guru: kosong -> tidak tampil sama sekali

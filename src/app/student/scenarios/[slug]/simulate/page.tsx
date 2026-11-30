@@ -101,7 +101,7 @@ export default async function StudentScenarioSimulatePage({
           </div>
           <ButtonLink href="/student/scenarios" variant="primary" size="md">
             <ArrowLeft className="h-4 w-4" />
-            <span>Kembali ke Latihan Chat</span>
+            <span>Kembali ke Simulasi</span>
           </ButtonLink>
         </SurfaceCard>
       </div>

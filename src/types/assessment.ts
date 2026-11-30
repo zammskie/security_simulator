@@ -92,7 +92,24 @@ export interface AssessmentAttemptRecord {
   engineSessionState: SimulatorSessionState;
 }
 
-/** Tampilan aman tanpa bocoran untuk bagian "Tugas dari guru" di halaman Latihan Chat siswa. */
+export type StudentTaskOverviewStatus =
+  | "not_started"
+  | "in_progress"
+  | "submitted"
+  | "closed";
+
+/** Satu baris daftar "Tugas dari guru" di Beranda siswa (termasuk yang sudah ditutup). */
+export interface StudentTaskOverviewItem {
+  sessionId: string;
+  title: string;
+  label: AssessmentSessionLabel | null;
+  scenarioId: ScenarioId;
+  neutralScenarioName: string;
+  closesAt: string;
+  status: StudentTaskOverviewStatus;
+}
+
+/** Tampilan aman tanpa bocoran untuk bagian "Tugas dari guru" di halaman Simulasi siswa. */
 export interface StudentTeacherTaskItem {
   sessionId: string;
   title: string;

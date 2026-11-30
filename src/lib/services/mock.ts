@@ -11,7 +11,7 @@ import {
   SCENARIOS,
   STUDENTS,
   TEACHERS,
-} from "@/data";
+} from "../../data";
 import type {
   ActivityItem,
   AssignmentView,
@@ -27,14 +27,16 @@ import type {
   StudentProgress,
   StudentScenarioState,
   StudentSummary,
-} from "@/types";
+} from "../../types";
 import type { AppServices } from "./contracts";
 import {
   toAttemptView,
+  toEduAttemptView,
   toMaterialSummary,
   toScenarioBriefing,
   toScenarioSummary,
 } from "./mappers";
+import { defaultEduAttemptStore } from "./edu-attempt-store";
 import { defaultMaterialProgressStore } from "./material-progress-store";
 
 const SEVEN_DAYS_MS = 7 * 86_400_000;
@@ -60,7 +62,9 @@ function findMaterialByIdentifier(identifier: string): Material | undefined {
 function buildStudentProgressSync(
   studentId: string,
   extraCompletedMaterialIds: string[] = [],
+  options: { realOnly?: boolean } = {},
 ): StudentProgress | null {
+  const realOnly = options.realOnly === true;
   const student = STUDENTS.find((s) => s.id === studentId);
   if (!student) return null;
 
@@ -68,16 +72,27 @@ function buildStudentProgressSync(
     (a, b) => a.order - b.order,
   );
 
-  const studentAttempts = ATTEMPTS.filter((a) => a.studentId === studentId).sort(
-    (a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt),
-  );
+  // Jalur siswa (`realOnly`): riwayat hanya dari catatan nyata di server, tanpa data contoh.
+  const studentAttempts = realOnly
+    ? []
+    : ATTEMPTS.filter((a) => a.studentId === studentId).sort(
+        (a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt),
+      );
 
-  const attemptViews = studentAttempts
-    .map((attempt) => {
-      const scenario = SCENARIOS.find((s) => s.id === attempt.scenarioId);
-      return scenario ? toAttemptView(attempt, scenario) : null;
-    })
-    .filter((v): v is NonNullable<typeof v> => v !== null);
+  const attemptViews = realOnly
+    ? defaultEduAttemptStore
+        .listForUser(studentId)
+        .map((record) => {
+          const scenario = SCENARIOS.find((s) => s.id === record.scenarioId);
+          return scenario ? toEduAttemptView(record, scenario) : null;
+        })
+        .filter((v): v is NonNullable<typeof v> => v !== null)
+    : studentAttempts
+        .map((attempt) => {
+          const scenario = SCENARIOS.find((s) => s.id === attempt.scenarioId);
+          return scenario ? toAttemptView(attempt, scenario) : null;
+        })
+        .filter((v): v is NonNullable<typeof v> => v !== null);
 
   // Memuat seluruh 8 skenario terdaftar (SC-01..SC-08)
   const scenarios: StudentScenarioState[] = SCENARIOS.map((scenario) => {
@@ -87,7 +102,7 @@ function buildStudentProgressSync(
     let status: ScenarioProgressStatus = "belum";
     if (completed) {
       status = "selesai";
-    } else if (latest) {
+    } else if (latest && (!realOnly || latest.status === "berjalan")) {
       status = "berjalan";
     }
     return {
@@ -103,7 +118,9 @@ function buildStudentProgressSync(
   const completedScenarios = scenarios.filter((s) => s.status === "selesai");
   const incompleteScenarios = scenarios.filter((s) => s.status !== "selesai");
 
-  const reads = MATERIAL_READS.filter((r) => r.studentId === studentId);
+  const reads = realOnly
+    ? []
+    : MATERIAL_READS.filter((r) => r.studentId === studentId);
   const extraSet = new Set(extraCompletedMaterialIds.map((id) => id.toLowerCase()));
 
   const materials = publishedMaterials.map((material) => {
@@ -118,7 +135,11 @@ function buildStudentProgressSync(
     const resolvedReadAt =
       interactive.readAt ??
       found?.readAt ??
-      (markedViaSession ? MOCK_NOW : undefined);
+      (markedViaSession
+        ? realOnly
+          ? new Date().toISOString()
+          : MOCK_NOW
+        : undefined);
     const resolvedStatus =
       interactive.status === "selesai" || Boolean(resolvedReadAt)
         ? ("selesai" as const)
@@ -150,7 +171,7 @@ function buildStudentProgressSync(
 
   return {
     student,
-    isSampleData: true,
+    isSampleData: !realOnly,
     scenarios,
     completedScenarios,
     incompleteScenarios,
@@ -241,11 +262,15 @@ export const mockServices: AppServices = {
 
   progress: {
     async getStudentProgress(studentId, extraCompletedMaterialIds) {
-      return buildStudentProgressSync(studentId, extraCompletedMaterialIds);
+      return buildStudentProgressSync(studentId, extraCompletedMaterialIds, {
+        realOnly: true,
+      });
     },
 
     async getStudentAssignments(studentId, extraCompletedMaterialIds): Promise<AssignmentView[]> {
-      const progress = buildStudentProgressSync(studentId, extraCompletedMaterialIds);
+      const progress = buildStudentProgressSync(studentId, extraCompletedMaterialIds, {
+        realOnly: true,
+      });
       return ASSIGNMENTS.map((assignment) => {
         if (assignment.target.kind === "material") {
           const material = MATERIALS.find((m) => m.id === assignment.target.id);

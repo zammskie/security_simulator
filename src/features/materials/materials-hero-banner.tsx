@@ -104,7 +104,7 @@ export function MaterialsHeroBanner({
     kicker = "Progres materi";
     headline = "Semua materi selesai";
     subLabel = "Seluruh 6 topik dasar keamanan digital sudah kamu tuntaskan.";
-    ctaLabel = "Coba di Latihan Chat";
+    ctaLabel = "Coba di Simulasi";
     ctaHref = "/student/scenarios";
     activeBarPct = 100;
   } else if (completedCount > 0 && firstUnreadItem) {

@@ -25,8 +25,8 @@ export const STUDENT_NAV_ITEMS: NavItem[] = [
   },
   {
     href: "/student/scenarios",
-    label: "Latihan Chat",
-    shortLabel: "Latihan",
+    label: "Simulasi",
+    shortLabel: "Simulasi",
     code: "02",
     icon: "scenarios",
   },

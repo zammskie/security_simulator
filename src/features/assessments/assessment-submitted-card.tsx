@@ -63,7 +63,7 @@ export function AssessmentSubmittedCard({
             size="md"
             className="min-h-11 flex-1 rounded-xl"
           >
-            <span>Kembali ke Latihan Chat</span>
+            <span>Kembali ke Simulasi</span>
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </ButtonLink>
         </div>

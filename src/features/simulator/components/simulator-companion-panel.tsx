@@ -52,7 +52,7 @@ export function SimulatorCompanionPanel({
 
   return (
     <div className={cn("flex flex-col gap-3.5", compact ? "p-3.5" : "")}>
-      {/* Info Mode Statis (Bukan Tombol Pemilih Mode) */}
+      {/* Info Konteks Simulator (Bukan Tombol Pemilih Mode) */}
       <SurfaceCard className="space-y-2 p-4">
         <div className="flex items-center justify-between gap-2">
           <span
@@ -66,7 +66,7 @@ export function SimulatorCompanionPanel({
             {isExam ? (
               <>
                 <ClipboardCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Asesmen Guru</span>
+                <span>Tugas dari Guru</span>
               </>
             ) : (
               <>
@@ -78,7 +78,7 @@ export function SimulatorCompanionPanel({
         </div>
         <p className="text-xs leading-relaxed text-fg-muted">
           {isExam
-            ? "Satu kali pengerjaan tanpa petunjuk. Hasil penilaian dibuka oleh gurumu."
+            ? "Satu kali pengerjaan tanpa petunjuk. Hasil penilaian dicek oleh gurumu."
             : "Catatan pelatih dan indikator tampil selama ngobrol."}
         </p>
       </SurfaceCard>

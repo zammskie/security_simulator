@@ -34,7 +34,7 @@ export function deriveDetectiveRank(
   const nextLevelPoints = level * 100;
   const inLevelPct = Math.min(
     100,
-    Math.max(8, Math.round(((points - levelFloor) / 100) * 100)),
+    Math.max(0, Math.round(((points - levelFloor) / 100) * 100)),
   );
 
   return {
@@ -64,17 +64,10 @@ export function DetectiveLevelBanner({
         </span>
 
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-display text-lg font-bold text-white sm:text-xl">
-              Detektif Level {rank.level}
-            </h2>
-            {progress.isSampleData && (
-              <span className="rounded-full bg-white/12 px-2.5 py-0.5 text-[11px] font-medium text-white/80">
-                Data pratinjau
-              </span>
-            )}
-          </div>
-          <p className="num-tabular mt-0.5 text-xs text-white/80 sm:text-sm">
+          <h2 className="font-display text-lg font-bold text-white sm:text-xl">
+            Detektif Level {rank.level}
+          </h2>
+          <p className="num-tabular mt-0.5 text-sm text-white/85">
             {rank.points} dari {rank.nextLevelPoints} poin menuju Level{" "}
             {rank.level + 1}
           </p>
@@ -90,7 +83,7 @@ export function DetectiveLevelBanner({
         className="h-2.5 w-full overflow-hidden rounded-full bg-white/15"
       >
         <div
-          className="h-full rounded-full bg-accent transition-all duration-300"
+          className="h-full rounded-full bg-accent transition-all duration-300 motion-reduce:transition-none"
           style={{ width: `${rank.progressPct}%` }}
         />
       </div>

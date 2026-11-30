@@ -90,7 +90,7 @@ export class LocalMaterialProgressStore {
     );
     this.persistPath =
       options && "persistPath" in options ? (options.persistPath ?? null) : defaultPath;
-    this.seedFromMockReads = options?.seedFromMockReads ?? true;
+    this.seedFromMockReads = options?.seedFromMockReads ?? false;
   }
 
   private readonly seedFromMockReads: boolean;

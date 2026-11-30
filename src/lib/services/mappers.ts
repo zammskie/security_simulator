@@ -7,6 +7,48 @@ import type {
   ScenarioSummary,
   SimulationAttempt,
 } from "../../types";
+import type { EduAttemptRecord } from "./edu-attempt-store";
+
+/**
+ * Mengubah catatan simulasi Mode Edukasi menjadi tampilan Riwayat siswa.
+ * Tidak ada peristiwa terperinci maupun Catatan Pelatih (hanya ringkasan hasil).
+ */
+export function toEduAttemptView(
+  record: EduAttemptRecord,
+  scenario: Scenario,
+): AttemptView {
+  const stageCount = scenario.stages.length;
+  const base: AttemptView = {
+    id: record.id,
+    status:
+      record.status === "completed"
+        ? "selesai"
+        : record.status === "in_progress"
+          ? "berjalan"
+          : "ditinggalkan",
+    startedAt: record.startedAt,
+    endedAt: record.endedAt,
+    currentStage: Math.max(1, Math.min(stageCount, record.turnCount + 1)),
+    stageCount,
+    messageCount: record.turnCount,
+    evidenceInspected: record.evidenceInspected,
+    evidenceTotal: scenario.evidence.length,
+    historicalPermissionsGranted: [],
+    scenario: toScenarioSummary(scenario),
+    events: [],
+  };
+
+  if (record.status === "completed") {
+    const trapped = record.outcome === "terjebak";
+    base.ending = {
+      id: trapped ? "edu-terjebak" : "edu-aman",
+      title: trapped ? "Simulasi selesai (Terjebak)" : "Simulasi selesai (Aman)",
+      outcome: trapped ? "terkompromi" : "aman",
+      classification: trapped ? "COMPROMISED" : "SAFE",
+    };
+  }
+  return base;
+}
 
 export function toMaterialSummary(material: Material): MaterialSummary {
   return {

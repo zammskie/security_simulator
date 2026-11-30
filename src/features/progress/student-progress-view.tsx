@@ -230,21 +230,23 @@ export function StudentProgressView({
               </div>
             )}
 
-            <div className="mt-4 rounded-2xl bg-surface-2 p-4">
-              <p className="text-xs font-bold text-fg">
-                Urutan Kejadian ({attempt.events.length})
-              </p>
-              <ol className="mt-2.5 space-y-1.5 text-xs">
-                {attempt.events.map((event) => (
-                  <li key={event.id} className="flex items-baseline gap-3">
-                    <span className="num-tabular shrink-0 font-semibold text-fg-muted">
-                      {formatTime(event.at)}
-                    </span>
-                    <span className="text-fg">{event.label}</span>
-                  </li>
-                ))}
-              </ol>
-            </div>
+            {attempt.events.length > 0 && (
+              <div className="mt-4 rounded-2xl bg-surface-2 p-4">
+                <p className="text-xs font-bold text-fg">
+                  Urutan Kejadian ({attempt.events.length})
+                </p>
+                <ol className="mt-2.5 space-y-1.5 text-xs">
+                  {attempt.events.map((event) => (
+                    <li key={event.id} className="flex items-baseline gap-3">
+                      <span className="num-tabular shrink-0 font-semibold text-fg-muted">
+                        {formatTime(event.at)}
+                      </span>
+                      <span className="text-fg">{event.label}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
 
             {attempt.status === "selesai" && attempt.coachNote ? (
               <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-[#F0CA5E] bg-[#FFF3C4] p-4 text-xs leading-relaxed text-[#2B1F04] dark:border-[#6E5314] dark:bg-[#32260A] dark:text-[#FDE68A]">
@@ -254,7 +256,7 @@ export function StudentProgressView({
                   {attempt.coachNote}
                 </p>
               </div>
-            ) : (
+            ) : attempt.status === "selesai" ? null : (
               <p className="mt-3 text-xs text-fg-muted">
                 Catatan pelatih dikunci selama sesi masih {attempt.status}.
               </p>

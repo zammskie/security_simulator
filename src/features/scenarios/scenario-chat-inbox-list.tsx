@@ -21,7 +21,7 @@ export {
 
 export function ScenarioChatInboxList({
   items,
-  selectedMode = null,
+  selectedMode = "edu",
   selectedId,
   onSelectDesktopItem,
 }: {

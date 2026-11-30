@@ -13,7 +13,7 @@ import type {
   Student,
   StudentProgress,
   StudentSummary,
-} from "@/types";
+} from "../../types";
 
 export interface AuthService {
   getSessionUser(role: Role | undefined, studentId?: string): Promise<SessionUser | null>;

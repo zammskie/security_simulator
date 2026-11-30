@@ -102,7 +102,7 @@ export function MaterialTakeawayFlipCard({
           className="mt-2.5 min-h-12 w-full shrink-0 sm:mt-0 sm:w-auto"
         >
           <MessageSquareText className="h-4 w-4" aria-hidden="true" />
-          <span>Coba di Latihan Chat</span>
+          <span>Coba di Simulasi</span>
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </ButtonLink>
       </div>

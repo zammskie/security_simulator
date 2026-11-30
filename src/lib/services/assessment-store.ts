@@ -17,6 +17,7 @@ import type {
   ScenarioId,
   SessionUser,
   StudentAssessmentHistoryView,
+  StudentTaskOverviewItem,
   StudentTeacherTaskItem,
   TeacherSessionMonitorView,
   TeacherSessionSummaryItem,
@@ -524,6 +525,70 @@ export class LocalAssessmentStore {
         attemptStatus,
         attemptId: existing?.id,
       };
+    });
+  }
+
+  /**
+   * Daftar tugas guru untuk Beranda siswa: sesi yang sedang dibuka dan yang baru ditutup
+   * (14 hari terakhir), lengkap dengan status. Tidak menyebut jenis penipuan.
+   */
+  listTaskOverviewForStudent(
+    user: SessionUser | null,
+    nowIso = new Date().toISOString(),
+  ): StudentTaskOverviewItem[] {
+    this.ensureLoaded();
+    if (!user || user.role !== "student" || !user.className) return [];
+    const nowMs = Date.parse(nowIso);
+    const windowMs = 14 * 86_400_000;
+    const items: StudentTaskOverviewItem[] = [];
+
+    for (const session of Object.values(this.data.sessions)) {
+      if (session.className !== user.className) continue;
+      if (session.status === "archived") continue;
+      if (nowMs < Date.parse(session.opensAt)) continue;
+
+      const existing = this.findAttemptByStudentAndSession(user.id, session.id);
+      if (existing) this.autoCloseIfExpired(existing, session, nowIso);
+
+      const open = this.isSessionCurrentlyOpen(session, nowMs);
+      const effectiveClose = open
+        ? session.closesAt
+        : (session.closedEarlyAt ?? session.closesAt);
+      let status: StudentTaskOverviewItem["status"];
+      if (existing) {
+        status = existing.status === "in_progress" ? "in_progress" : "submitted";
+      } else {
+        status = open ? "not_started" : "closed";
+      }
+      if (
+        status === "closed" &&
+        nowMs - Date.parse(effectiveClose) > windowMs
+      ) {
+        continue;
+      }
+
+      const pkg = getScenarioById(session.scenarioId);
+      items.push({
+        sessionId: session.id,
+        title: session.title,
+        label: session.label,
+        scenarioId: session.scenarioId,
+        neutralScenarioName:
+          getScenarioPreChatBriefingConfig(pkg).neutralCardTitle,
+        closesAt: effectiveClose,
+        status,
+      });
+    }
+
+    const isActive = (s: StudentTaskOverviewItem["status"]) =>
+      s === "not_started" || s === "in_progress";
+    return items.sort((a, b) => {
+      const aActive = isActive(a.status);
+      const bActive = isActive(b.status);
+      if (aActive !== bActive) return aActive ? -1 : 1;
+      return aActive
+        ? Date.parse(a.closesAt) - Date.parse(b.closesAt)
+        : Date.parse(b.closesAt) - Date.parse(a.closesAt);
     });
   }
 

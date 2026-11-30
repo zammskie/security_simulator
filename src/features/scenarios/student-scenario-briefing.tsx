@@ -19,10 +19,10 @@ import {
   SectionHeader,
   SurfaceCard,
   ThreatCategoryBadge,
-} from "@/components/ui";
-import { ENDING_CLASSIFICATION_LABEL, formatDateTime } from "@/lib/format";
-import { isScenarioPlayable } from "@/features/simulator/scenarios/registry";
-import type { AttemptView, ScenarioBriefing } from "@/types";
+} from "../../components/ui";
+import { ENDING_CLASSIFICATION_LABEL, formatDateTime } from "../../lib/format";
+import { isScenarioPlayable } from "../simulator/scenarios/registry";
+import type { AttemptView, ScenarioBriefing } from "../../types";
 
 function getAvatarInitials(name: string): string {
   const clean = name.split("—")[0]?.trim() || name;
@@ -48,7 +48,7 @@ export function StudentScenarioBriefing({
     <div className="space-y-6">
       <PageHeader
         backHref="/student/scenarios"
-        backLabel="Kembali ke Latihan Chat"
+        backLabel="Kembali ke Simulasi"
         title={briefing.title}
         description={briefing.teaser}
         actions={
@@ -64,7 +64,7 @@ export function StudentScenarioBriefing({
         }
       />
 
-      {/* Kartu Mulai Latihan */}
+      {/* Kartu Mulai Simulasi */}
       {isPlayable ? (
         <SurfaceCard variant="navy" className="p-5 sm:p-6">
           <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
@@ -84,17 +84,11 @@ export function StudentScenarioBriefing({
 
             <div className="flex flex-wrap items-center gap-2.5">
               <Link
-                href={`/student/scenarios/${briefing.id}/simulate?mode=edu`}
+                href={`/student/scenarios/${briefing.id}/simulate`}
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#F7C02B] px-5 py-2.5 text-sm font-bold text-[#141B2D] transition-colors hover:bg-[#E5AD17]"
               >
                 <MessageCircle className="h-4 w-4" />
-                <span>Mulai Mode Edukasi</span>
-              </Link>
-              <Link
-                href={`/student/scenarios/${briefing.id}/simulate?mode=exam`}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-white/15"
-              >
-                <span>Mode Asesmen</span>
+                <span>Mulai Simulasi Chat</span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
@@ -107,7 +101,7 @@ export function StudentScenarioBriefing({
               Kasus <strong>{briefing.title}</strong> sedang disiapkan. Sambil menunggu, kamu bisa
               langsung mencoba kasus <strong>Kurir Kilat Express</strong>.
             </p>
-            <ButtonLink href="/student/scenarios/SC-01/simulate?mode=edu" size="sm">
+            <ButtonLink href="/student/scenarios/SC-01/simulate" size="sm">
               <span>Mainkan Kurir Kilat Express</span>
               <ArrowRight className="h-4 w-4" />
             </ButtonLink>

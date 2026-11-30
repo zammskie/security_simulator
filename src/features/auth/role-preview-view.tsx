@@ -90,10 +90,10 @@ export function RolePreviewView({
           >
             <div className="hidden lg:block lg:pb-5">
               <h2 className="font-display text-2xl font-bold text-fg">
-                Mulai latihan sekarang
+                Mulai simulasi sekarang
               </h2>
               <p className="mt-1 text-sm leading-relaxed text-fg-muted">
-                Masuk dengan akun sekolah untuk membuka kotak masuk latihan chat
+                Masuk dengan akun sekolah untuk membuka simulasi chat
                 dan telepon.
               </p>
             </div>

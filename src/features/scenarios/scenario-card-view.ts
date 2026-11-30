@@ -124,7 +124,7 @@ export function resolveScenarioCatalogCardView(
       categoryLabel: null,
       shortModusTag: null,
       learningGoalText: null,
-      primaryCtaLabel: "Mulai latihan",
+      primaryCtaLabel: "Mulai simulasi",
       showBriefingDetailLink: false,
       resolvedSimMode,
     };
@@ -143,7 +143,7 @@ export function resolveScenarioCatalogCardView(
       EDU_SHORT_MODUS_TAG[scenario.category] ??
       THREAT_CATEGORY_LABEL[scenario.category],
     learningGoalText: scenario.learningGoals[0] ?? null,
-    primaryCtaLabel: "Mulai latihan",
+    primaryCtaLabel: "Mulai simulasi",
     showBriefingDetailLink: true,
     resolvedSimMode: "edu",
   };

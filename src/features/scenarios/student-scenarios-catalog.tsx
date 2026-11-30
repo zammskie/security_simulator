@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowRight, BookOpen, Clock, FileText, Lock, MessageCircle } from "lucide-react";
+import { ArrowRight, Clock, FileText, Lock, MessageCircle } from "lucide-react";
 import {
   Badge,
   ChannelBadge,
@@ -73,14 +73,14 @@ export function StudentScenariosCatalog({
 
   return (
     <div className="space-y-5">
-      {/* Bar Kontrol: Chip Statis Mode Edukasi (Bukan Tombol Pemilih Mode) + Pencarian */}
+      {/* Bar Kontrol: Chip Statis Simulator Latihan (Bukan Tombol Pemilih Mode) + Pencarian */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <span
             data-static-edu-chip="true"
             className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-brand/25 bg-brand-soft px-3.5 py-1 text-xs font-bold text-brand"
           >
-            <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <MessageCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Mode Edukasi</span>
           </span>
           <span className="text-xs text-fg-muted">

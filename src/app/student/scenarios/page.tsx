@@ -11,7 +11,7 @@ import { getServices } from "@/lib/services";
 import { defaultAssessmentStore } from "@/lib/services/assessment-store";
 
 export const metadata: Metadata = {
-  title: "Kotak Masuk Latihan",
+  title: "Simulasi",
 };
 
 export default async function StudentScenariosPage() {
@@ -29,8 +29,8 @@ export default async function StudentScenariosPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Kotak Masuk Latihan"
-        description="Pilih pesan masuk dari pengirim tak dikenal dan uji caramu merespons tanpa terjebak."
+        title="Simulasi"
+        description="Pilih pesan atau panggilan yang masuk, lalu tentukan sendiri langkahmu."
       />
       <StudentScenariosCatalog items={progress.scenarios} />
       <StudentTeacherTasksSection tasks={activeTeacherTasks} />

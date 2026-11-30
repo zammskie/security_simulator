@@ -33,6 +33,10 @@ import {
 } from "../scenarios/pre-chat-briefing";
 import { getScenarioById } from "../scenarios/registry";
 import { PreChatBriefingSheet } from "./pre-chat-briefing-sheet";
+import {
+  buildEduAttemptReport,
+  reportEduAttempt,
+} from "./report-edu-attempt";
 import { SimulatorCompanionPanel } from "./simulator-companion-panel";
 import { SimulatorHudBar } from "./simulator-hud-bar";
 import { SimulatorMessageFeed } from "./simulator-message-feed";
@@ -152,6 +156,18 @@ export function ConversationSimulatorWorkspace({
       // Abaikan bila sessionStorage penuh atau dibatasi
     }
   }, [session, apkTrap, scenarioId]);
+
+  // Catat ringkasan simulasi Mode Edukasi ke server (untuk Beranda dan Riwayat siswa)
+  const lastEduReportKeyRef = useRef("");
+  useEffect(() => {
+    if (!session || apkTrap.mode !== "edu") return;
+    const report = buildEduAttemptReport(session);
+    if (!report) return;
+    const key = `${report.sessionId}|${report.status}|${report.turnCount}|${report.evidenceInspected}`;
+    if (key === lastEduReportKeyRef.current) return;
+    lastEduReportKeyRef.current = key;
+    reportEduAttempt(report);
+  }, [session, apkTrap.mode]);
 
   function handleAdvanceToPermissions() {
     setApkTrap((prev) => advanceApkTrapToPermissions(prev));
@@ -416,6 +432,18 @@ export function ConversationSimulatorWorkspace({
    */
   function handleRestartSession() {
     orchestrator.cancelPendingTurn();
+    if (session && session.status === "IN_PROGRESS" && apkTrap.mode === "edu") {
+      reportEduAttempt({
+        sessionId: session.sessionId,
+        scenarioId: session.scenarioId,
+        status: "abandoned",
+        turnCount: session.studentMessages.length,
+        evidenceInspected: Math.min(
+          10,
+          new Set(session.evidenceInspectionHistory).size,
+        ),
+      });
+    }
     try {
       window.sessionStorage.removeItem(getActiveSessionStorageKey(scenarioId));
     } catch {
