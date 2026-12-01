@@ -472,7 +472,22 @@ export class ClonedVoiceSynthesisService {
     const activeStyle = config.provider === "gemini" ? config.voiceStyle : "";
     const hash = hashVoiceText(text, activeVoiceIdentity, activeStyle);
 
-    // 1. Cek cache berdasarkan hash(teks + suara + gaya) terlebih dahulu
+    // 1. Jika VOICE_PROVIDER="none" atau VOICE_API_KEY tidak ada, JANGAN memanggil jaringan maupun memakai cache
+    if (
+      config.provider === "none" ||
+      !config.apiKey.trim() ||
+      !config.isConfigured
+    ) {
+      return {
+        ok: false,
+        status: 503,
+        code: "VOICE_NOT_CONFIGURED",
+        error:
+          "Layanan suara belum dikonfigurasi di server (VOICE_PROVIDER / VOICE_API_KEY).",
+      };
+    }
+
+    // 2. Cek cache berdasarkan hash(teks + suara + gaya)
     const cached = this.cache.get(hash);
     if (cached) {
       const nextCount = params.prewarmOnly ? currentCount : currentCount + 1;
@@ -489,21 +504,6 @@ export class ClonedVoiceSynthesisService {
         sessionCallCount: nextCount,
         provider: config.provider,
         voiceName: resolvedVoiceLabel,
-      };
-    }
-
-    // 2. Jika VOICE_PROVIDER="none" atau VOICE_API_KEY tidak ada, JANGAN memanggil jaringan sama sekali
-    if (
-      config.provider === "none" ||
-      !config.apiKey.trim() ||
-      !config.isConfigured
-    ) {
-      return {
-        ok: false,
-        status: 503,
-        code: "VOICE_NOT_CONFIGURED",
-        error:
-          "Layanan suara belum dikonfigurasi di server (VOICE_PROVIDER / VOICE_API_KEY).",
       };
     }
 

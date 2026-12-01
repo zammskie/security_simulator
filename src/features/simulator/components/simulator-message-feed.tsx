@@ -591,6 +591,7 @@ export function SimulatorMessageFeed({
     if (!isSessionActive || !canStartCall) return;
     const player = getCallAudioSingleton();
     player.unlockOnUserGesture();
+    legacyAutoStartedSessionRef.current = sessionId;
     const nextIdx = isCallModalOpen ? callInstanceId : callInstanceId + 1;
     const nextCallSessionId = `${sessionId}-call-${nextIdx}`;
     if (!isCallModalOpen) {

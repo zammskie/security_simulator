@@ -7,12 +7,12 @@
  * - Keluaran audio berupa `audio/wav` (`RIFF....WAVE`) atau PCM mentah 16-bit 24.000 Hz yang dibungkus ke `audio/wav`.
  */
 
-export const DEFAULT_GEMINI_VOICE_MODEL = "gemini-3.8-flash-lite-tts";
+export const DEFAULT_GEMINI_VOICE_MODEL = "gemini-2.5-flash-preview-tts";
 
 export const GEMINI_FALLBACK_TTS_MODELS: readonly string[] = [
   "gemini-2.5-flash-preview-tts",
-  "gemini-3.1-flash-tts-preview",
   "gemini-3.8-flash-tts",
+  "gemini-3.1-flash-tts-preview",
   "gemini-3.8-flash-lite-tts",
 ];
 
@@ -353,7 +353,7 @@ export async function synthesizeGeminiSpeechToWav(params: {
         } else if (response.status === 429) {
           rtCache.quotaExhaustedUntilMs.set(
             candidateModel,
-            Date.now() + 15 * 60_000,
+            Date.now() + 6 * 60 * 60_000,
           );
           if (rtCache.verifiedWorkingModel === candidateModel) {
             rtCache.verifiedWorkingModel = null;

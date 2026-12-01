@@ -39,7 +39,7 @@ export const INITIAL_PHONE_PICKUP_GREETING =
 
 const UNANSWERED_RING_TIMEOUT_SECONDS = 20;
 const OUTGOING_DIAL_DURATION_MS = 1250;
-const DEFAULT_LIVE_VOICE_TIMEOUT_MS = 10000;
+const DEFAULT_LIVE_VOICE_TIMEOUT_MS = 14000;
 
 type CallTurnUiPhase = "connecting" | "speaking" | "waiting_reply";
 

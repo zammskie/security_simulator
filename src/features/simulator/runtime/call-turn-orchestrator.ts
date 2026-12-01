@@ -76,11 +76,19 @@ export function buildContextualFallbackCallOpening(
 export function readVoiceReadyTimeoutMs(
   env: NodeJS.ProcessEnv = process.env,
 ): number {
-  const raw = Number(env.VOICE_READY_TIMEOUT_MS);
-  if (Number.isFinite(raw) && raw >= 2000 && raw <= 20000) {
-    return Math.round(raw);
+  const rawReady = Number(env.VOICE_READY_TIMEOUT_MS);
+  if (Number.isFinite(rawReady) && rawReady >= 2000 && rawReady <= 25000) {
+    return Math.round(rawReady);
   }
-  return 10000;
+  const rawVoiceTimeout = Number(env.VOICE_TIMEOUT_MS);
+  if (
+    Number.isFinite(rawVoiceTimeout) &&
+    rawVoiceTimeout >= 6000 &&
+    rawVoiceTimeout <= 25000
+  ) {
+    return Math.round(rawVoiceTimeout);
+  }
+  return 14000;
 }
 
 export function readCallOpeningAiTimeoutMs(
