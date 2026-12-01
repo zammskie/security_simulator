@@ -217,6 +217,7 @@ export function SimulatorMessageFeed({
   onOpenAttachmentFile,
   onInspectAttachmentFile,
   onRejectCall,
+  onClearCallAction,
   onCallActiveChange,
   onCallClosedFocusComposer,
   onSubmitCallReply,
@@ -261,6 +262,7 @@ export function SimulatorMessageFeed({
   onOpenAttachmentFile?: (filename: string) => void;
   onInspectAttachmentFile?: (filename: string) => void;
   onRejectCall?: () => void;
+  onClearCallAction?: () => void;
   onCallActiveChange?: (active: boolean) => void;
   onCallClosedFocusComposer?: () => void;
   onSubmitCallReply?: (text: string) => void;
@@ -469,12 +471,14 @@ export function SimulatorMessageFeed({
       callSequence > 0 && callSequence > lastHandledCallSeqRef.current;
     const hasLegacyUnsequencedStart =
       callSequence === 0 &&
-      (lastCallAction === "START_CALL" || voiceCallStarted) &&
       legacyAutoStartedSessionRef.current !== sessionId;
+    // HANYA mulai panggilan otomatis bila respons giliran aktif benar-benar mengirim START_CALL.
+    // Dilarang memicu panggilan hanya karena voiceCallStarted===true dari riwayat/refresh sesi lama!
     const shouldAutoStartIncomingCall =
       isSessionActive &&
       !isTyping &&
       !isCallModalOpen &&
+      lastCallAction === "START_CALL" &&
       (hasNewServerCallSeq || hasLegacyUnsequencedStart);
 
     if (shouldAutoStartIncomingCall) {
@@ -483,6 +487,7 @@ export function SimulatorMessageFeed({
       } else {
         legacyAutoStartedSessionRef.current = sessionId;
       }
+      onClearCallAction?.();
       const nextCallIdx = callInstanceId + 1;
       const nextCallSessionId = `${sessionId}-call-${nextCallIdx}`;
       const startedIso = computeNextCallStartedIso();
@@ -506,7 +511,6 @@ export function SimulatorMessageFeed({
     isCallModalOpen,
     callSequence,
     lastCallAction,
-    voiceCallStarted,
     sessionId,
     voiceStudentMessageCount,
     callInstanceId,
@@ -518,6 +522,7 @@ export function SimulatorMessageFeed({
       (voiceCallEscalationRequested &&
         lastCallAction !== "START_CALL" &&
         !voiceCallStarted)) &&
+      lastCallAction !== "START_CALL" &&
       !isCallOfferDismissed &&
       !isTyping &&
       isSessionActive &&
@@ -611,6 +616,7 @@ export function SimulatorMessageFeed({
     setIsCallModalOpen(false);
     setActiveCallStartedAt(null);
     setIsCallOfferDismissed(true);
+    onClearCallAction?.();
     onRejectCall?.();
     onCallClosedFocusComposer?.();
   }
@@ -651,6 +657,7 @@ export function SimulatorMessageFeed({
     setIsCallModalOpen(false);
     setActiveCallStartedAt(null);
     setIsCallOfferDismissed(true);
+    onClearCallAction?.();
     onCallClosedFocusComposer?.();
   }
 

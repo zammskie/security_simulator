@@ -7,10 +7,12 @@ import type { ScenarioId } from "@/features/simulator/engine/types";
 
 export function SimulateRouteClient({
   scenarioId,
+  userId,
   voiceConfigured,
   initialMode,
 }: {
   scenarioId: ScenarioId;
+  userId: string;
   voiceConfigured: boolean;
   initialMode: SimMode;
 }) {
@@ -19,6 +21,7 @@ export function SimulateRouteClient({
   return (
     <ConversationSimulatorWorkspace
       scenarioId={scenarioId}
+      userId={userId}
       voiceConfigured={voiceConfigured}
       initialMode={initialMode}
       onNavigateBack={() => router.push("/student/scenarios")}

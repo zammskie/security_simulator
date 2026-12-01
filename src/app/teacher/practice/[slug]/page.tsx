@@ -17,7 +17,7 @@ export default async function TeacherPracticeScenarioPage({
 }: {
   params: Promise<{ slug: string }>;
 }) {
-  await requireTeacherPageSession();
+  const teacher = await requireTeacherPageSession();
   const { slug } = await params;
 
   const pkg = resolveScenarioPackage(slug);
@@ -28,6 +28,7 @@ export default async function TeacherPracticeScenarioPage({
   return (
     <TeacherPracticeClient
       scenarioId={pkg.scenarioId}
+      userId={teacher.id}
       voiceConfigured={readServerVoiceConfig().isConfigured}
     />
   );

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ChevronRight, Lock } from "lucide-react";
 import { Badge, SurfaceCard } from "../../components/ui";
+import { clearSavedEduSimulatorSessions } from "../simulator/components/active-session-storage";
 import { cn } from "../../lib/cn";
 import type { ScenarioId, StudentScenarioState } from "../../types";
 import {
@@ -84,6 +85,10 @@ export function ScenarioChatInboxList({
                       ) {
                         e.preventDefault();
                         onSelectDesktopItem(scenario.id);
+                        return;
+                      }
+                      if (cardView.isPlayable) {
+                        clearSavedEduSimulatorSessions(scenario.id);
                       }
                     }}
                     className="truncate text-[15px] font-bold text-fg after:absolute after:inset-0 focus:outline-none"

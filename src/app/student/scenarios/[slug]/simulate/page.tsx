@@ -128,6 +128,7 @@ export default async function StudentScenarioSimulatePage({
   return (
     <SimulateRouteClient
       scenarioId={pkg.scenarioId}
+      userId={user.id}
       voiceConfigured={voiceConfigured}
       initialMode="edu"
     />

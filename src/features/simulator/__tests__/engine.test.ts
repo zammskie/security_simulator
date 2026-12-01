@@ -6806,6 +6806,118 @@ describe("PROMPT D — UNIFIED SERVER CALL DECISION, PUCK VOICE ONLY IN UI & CHR
       "When all audio paths fail, call pill must display 'Panggilan tidak tersambung'",
     );
   });
+
+  it("REGRESI SESI LINTAS AKUN & TELEPON HANTU: kunci sessionStorage terikat userId, action='resume' menolak akun lain/sesi selesai, dan voiceCallStarted tidak memicu modal telepon palsu", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const { handleStudentConversationHttpPost } = await import(
+      "../runtime/student-conversation-http"
+    );
+    const { LocalSimulatorDebugStore } = await import(
+      "../../../lib/services/simulator-debug-store"
+    );
+    const { getActiveSessionStorageKey } = await import(
+      "../components/active-session-storage"
+    );
+
+    // 1. Kunci sessionStorage terisolasi penuh per userId (Bunga vs Alya)
+    const keyBunga = getActiveSessionStorageKey("SC-01", "s-04");
+    const keyAlya = getActiveSessionStorageKey("SC-01", "s-01");
+    assert.notEqual(keyBunga, keyAlya);
+    assert.ok(keyBunga.includes("s-04"));
+    assert.ok(keyAlya.includes("s-01"));
+
+    // 2. Server action='resume' menolak sesi milik Bunga saat dibuka oleh Alya (403) dan menolak sesi yang sudah selesai (409)
+    const debugStore = new LocalSimulatorDebugStore({ persistPath: null });
+    const bungaUser = {
+      id: "s-04",
+      role: "student" as const,
+      displayName: "Bunga Ayu Kinanti",
+      shortName: "Bunga",
+      subtitle: "X BC 1 · NIS 2526104",
+    };
+    const alyaUser = {
+      id: "s-01",
+      role: "student" as const,
+      displayName: "Alya Putri Ramadhani",
+      shortName: "Alya",
+      subtitle: "X BC 1 · NIS 2526101",
+    };
+
+    const bungaStart = await handleStudentConversationHttpPost({
+      body: { action: "start", scenarioId: "SC-01" },
+      user: bungaUser,
+      debugStore,
+    });
+    assert.equal(bungaStart.body.ok, true);
+    if (!bungaStart.body.ok) return;
+    const bungaSessionId = bungaStart.body.sessionView.sessionId;
+
+    const alyaResumeAttempt = await handleStudentConversationHttpPost({
+      body: {
+        action: "resume",
+        scenarioId: "SC-01",
+        sessionId: bungaSessionId,
+      },
+      user: alyaUser,
+      debugStore,
+    });
+    assert.equal(alyaResumeAttempt.status, 403);
+    assert.equal(alyaResumeAttempt.body.ok, false);
+
+    // Sesi Bunga yang sama bila di-resume oleh Bunga sendiri selagi IN_PROGRESS tetap mengembalikan callAction: NONE
+    const bungaResumeOk = await handleStudentConversationHttpPost({
+      body: {
+        action: "resume",
+        scenarioId: "SC-01",
+        sessionId: bungaSessionId,
+      },
+      user: bungaUser,
+      debugStore,
+    });
+    assert.equal(bungaResumeOk.status, 200);
+    assert.equal(bungaResumeOk.body.ok, true);
+    if (bungaResumeOk.body.ok) {
+      assert.equal(bungaResumeOk.body.callAction, "NONE");
+    }
+
+    // Jika Bunga mengakhiri sesi, resume ditolak (409) agar membuka simulasi baru yang bersih
+    await handleStudentConversationHttpPost({
+      body: {
+        action: "ui_action",
+        kind: "finish_early",
+        scenarioId: "SC-01",
+        sessionId: bungaSessionId,
+      },
+      user: bungaUser,
+      debugStore,
+    });
+    const bungaResumeAfterFinish = await handleStudentConversationHttpPost({
+      body: {
+        action: "resume",
+        scenarioId: "SC-01",
+        sessionId: bungaSessionId,
+      },
+      user: bungaUser,
+      debugStore,
+    });
+    assert.equal(bungaResumeAfterFinish.status, 409);
+    assert.equal(bungaResumeAfterFinish.body.ok, false);
+
+    // 3. Pastikan simulator-message-feed.tsx TIDAK lagi memicu auto-start panggilan dari voiceCallStarted historis
+    const feedSource = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "src/features/simulator/components/simulator-message-feed.tsx",
+      ),
+      "utf8",
+    );
+    assert.equal(
+      feedSource.includes('lastCallAction === "START_CALL" || voiceCallStarted'),
+      false,
+      "Historical voiceCallStarted must NEVER auto-trigger incoming call modal on refresh/restore",
+    );
+  });
 });
 
 

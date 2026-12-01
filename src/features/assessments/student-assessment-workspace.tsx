@@ -416,6 +416,7 @@ export function StudentAssessmentWorkspace({
               void postAttemptAction({ action: "reject_call" });
               setFocusTrigger((n) => n + 1);
             }}
+            onClearCallAction={() => setLastCallAction("NONE")}
             onCallActiveChange={setIsVoiceCallActive}
             onCallClosedFocusComposer={() => setFocusTrigger((n) => n + 1)}
             onSubmitCallReply={(text) => void submitTurn(text, "voice_call")}

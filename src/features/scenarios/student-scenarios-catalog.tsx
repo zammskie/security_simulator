@@ -15,6 +15,7 @@ import {
   SegmentedFilter,
 } from "../../components/ui/controls";
 import { EmptyState } from "../../components/ui/feedback";
+import { clearSavedEduSimulatorSessions } from "../simulator/components/active-session-storage";
 import type { ScenarioId, StudentScenarioState } from "../../types";
 import {
   ScenarioChatInboxList,
@@ -201,6 +202,9 @@ export function StudentScenariosCatalog({
                         <>
                           <ButtonLink
                             href={`/student/scenarios/${scenario.id}/simulate`}
+                            onClick={() =>
+                              clearSavedEduSimulatorSessions(scenario.id)
+                            }
                             variant="primary"
                             size="lg"
                             fullWidth

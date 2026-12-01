@@ -84,6 +84,7 @@ export function ButtonLink({
   size = "md",
   fullWidth = false,
   className,
+  onClick,
   children,
 }: {
   href: string;
@@ -91,11 +92,13 @@ export function ButtonLink({
   size?: ButtonSize;
   fullWidth?: boolean;
   className?: string;
+  onClick?: () => void;
   children: ReactNode;
 }) {
   return (
     <Link
       href={href}
+      onClick={onClick}
       className={buttonClassName({ variant, size, fullWidth, className })}
     >
       {children}

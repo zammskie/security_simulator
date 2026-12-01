@@ -360,6 +360,61 @@ export async function handleStudentConversationHttpPost(params: {
     };
   }
 
+  // 1A. Validasi pemulihan sesi saat halaman di-refresh: tolak bila sesi milik akun lain, tidak ada, atau sudah selesai
+  if (action === "resume") {
+    if (!stored || !stored.engineSessionState) {
+      return {
+        status: 404,
+        body: { ok: false, error: "Sesi simulasi sebelumnya sudah berakhir." },
+      };
+    }
+    if (stored.userId !== userId) {
+      return {
+        status: 403,
+        body: { ok: false, error: "Sesi simulasi ini bukan milik akunmu." },
+      };
+    }
+    if (stored.engineSessionState.status !== "IN_PROGRESS") {
+      return {
+        status: 409,
+        body: { ok: false, error: "Sesi simulasi sudah selesai atau dihentikan." },
+      };
+    }
+    const resumedSession: SimulatorSessionState = {
+      ...stored.engineSessionState,
+      activeCall: false,
+    };
+    const resumedHud: ServerTrackedEduHudState = stored.eduHud
+      ? {
+          ...stored.eduHud,
+          inspectedClues: [...stored.eduHud.inspectedClues],
+          callLogSummaries: [...(stored.eduHud.callLogSummaries ?? [])],
+        }
+      : createInitialEduHud(rawScenarioId);
+    store.upsertSessionSnapshot({
+      attemptId: requestedSessionId,
+      userId,
+      userDisplayName,
+      scenarioId: rawScenarioId,
+      mode: "edu",
+      engineSessionState: resumedSession,
+      eduHud: resumedHud,
+    });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        callAction: "NONE",
+        sessionView: buildStudentSessionView(
+          resumedSession,
+          resumedHud,
+          "NONE",
+          store,
+        ),
+      },
+    };
+  }
+
   if (!stored || !stored.engineSessionState) {
     // Pemulihan aman jika server dev baru saja dimuat ulang di tengah sesi
     const runtime = createIsolatedRuntime();

@@ -44,27 +44,32 @@ import {
   type FeedMessageItem,
   SimulatorMessageFeed,
 } from "./simulator-message-feed";
+import {
+  MAX_ACTIVE_SESSION_IDLE_MS,
+  getActiveSessionStorageKey,
+  purgeLegacyUnscopedSimulatorStorage,
+} from "./active-session-storage";
 
 /**
  * Pemberitahuan privasi simulasi: teks balasan dikirim ke penyedia layanan suara
  * dan suara penipu dihasilkan komputer (bukan rekaman manusia).
  */
-function getActiveSessionStorageKey(scenarioId: ScenarioId): string {
-  return `sim-active-session-v2:${scenarioId}`;
-}
-
-interface PersistedActiveSimulatorSnapshotV2 {
+interface PersistedActiveSimulatorSnapshotV3 {
+  userId: string;
+  savedAtMs: number;
   sessionView: StudentConversationSessionView;
   apkTrap: ApkTrapSessionModel;
 }
 
 export function ConversationSimulatorWorkspace({
   scenarioId,
+  userId = "anon-student",
   voiceConfigured = true,
   initialMode = "edu",
   onNavigateBack,
 }: {
   scenarioId: ScenarioId;
+  userId?: string;
   voiceConfigured?: boolean;
   initialMode?: SimMode;
   onNavigateBack?: () => void;
@@ -126,47 +131,101 @@ export function ConversationSimulatorWorkspace({
     };
   }, []);
 
-  // Pulihkan sesi aktif saat halaman di-refresh di tengah percakapan
+  // Pulihkan sesi aktif HANYA jika milik akun siswa yang sama, belum kedaluwarsa, dan masih aktif di server
   useEffect(() => {
+    purgeLegacyUnscopedSimulatorStorage();
+    const storageKey = getActiveSessionStorageKey(scenarioId, userId);
+    let cancelled = false;
+
     try {
-      const raw = window.sessionStorage.getItem(
-        getActiveSessionStorageKey(scenarioId),
-      );
+      const raw = window.sessionStorage.getItem(storageKey);
       if (!raw) return undefined;
-      const parsed = JSON.parse(raw) as Partial<PersistedActiveSimulatorSnapshotV2>;
-      if (
+      const parsed = JSON.parse(raw) as Partial<PersistedActiveSimulatorSnapshotV3>;
+      const isFreshSameUser =
+        parsed.userId === userId &&
+        typeof parsed.savedAtMs === "number" &&
+        Date.now() - parsed.savedAtMs <= MAX_ACTIVE_SESSION_IDLE_MS &&
         parsed.sessionView &&
         parsed.sessionView.scenarioId === scenarioId &&
-        parsed.sessionView.uiStatus === "IN_PROGRESS"
-      ) {
-        const restoredView = parsed.sessionView;
-        const restoredApk = parsed.apkTrap;
-        const t = setTimeout(() => {
-          setSessionView((curr) => curr ?? restoredView);
-          if (restoredApk) {
-            setApkTrap({
-              ...restoredApk,
-              initialWallet: restoredApk.initialWallet ?? scenarioInitialWallet,
-            });
-          }
-          setFocusTrigger((n) => n + 1);
-        }, 0);
-        return () => clearTimeout(t);
+        parsed.sessionView.uiStatus === "IN_PROGRESS";
+
+      if (!isFreshSameUser || !parsed.sessionView) {
+        window.sessionStorage.removeItem(storageKey);
+        return undefined;
       }
+
+      const restoredView: StudentConversationSessionView = {
+        ...parsed.sessionView,
+        callAction: "NONE",
+      };
+      const restoredApk = parsed.apkTrap;
+
+      const t = setTimeout(() => {
+        if (cancelled) return;
+        setLastCallAction("NONE");
+        setSessionView((curr) => curr ?? restoredView);
+        if (restoredApk) {
+          setApkTrap({
+            ...restoredApk,
+            initialWallet: restoredApk.initialWallet ?? scenarioInitialWallet,
+          });
+        }
+        setFocusTrigger((n) => n + 1);
+      }, 0);
+
+      void fetch("/api/simulator/conversation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "resume",
+          scenarioId,
+          sessionId: restoredView.sessionId,
+        }),
+      })
+        .then(async (res) => {
+          if (cancelled) return;
+          const data = (await res.json()) as
+            | StudentConversationHttpSuccess
+            | StudentConversationHttpError;
+          if (!res.ok || !data.ok) {
+            window.sessionStorage.removeItem(storageKey);
+            setLastCallAction("NONE");
+            setSessionView(null);
+            return;
+          }
+          setLastCallAction("NONE");
+          applySessionViewUpdate({
+            ...data.sessionView,
+            callAction: "NONE",
+          });
+        })
+        .catch(() => {
+          // Pertahankan tampilan lokal sementara bila jaringan lambat
+        });
+
+      return () => {
+        cancelled = true;
+        clearTimeout(t);
+      };
     } catch {
       // Abaikan bila sessionStorage dibatasi
     }
     return undefined;
-  }, [scenarioId, scenarioInitialWallet]);
+  }, [scenarioId, userId, scenarioInitialWallet]);
 
-  // Simpan state tampilan yang sudah disanitasi ke sessionStorage
+  // Simpan state tampilan yang sudah disanitasi ke sessionStorage per akun (tanpa menyimpan pemicu telepon aktif)
   useEffect(() => {
     if (!sessionView) return;
-    const storageKey = getActiveSessionStorageKey(scenarioId);
+    const storageKey = getActiveSessionStorageKey(scenarioId, userId);
     try {
       if (sessionView.uiStatus === "IN_PROGRESS") {
-        const snapshot: PersistedActiveSimulatorSnapshotV2 = {
-          sessionView,
+        const snapshot: PersistedActiveSimulatorSnapshotV3 = {
+          userId,
+          savedAtMs: Date.now(),
+          sessionView: {
+            ...sessionView,
+            callAction: "NONE",
+          },
           apkTrap,
         };
         window.sessionStorage.setItem(storageKey, JSON.stringify(snapshot));
@@ -176,7 +235,7 @@ export function ConversationSimulatorWorkspace({
     } catch {
       // Abaikan bila sessionStorage penuh
     }
-  }, [sessionView, apkTrap, scenarioId]);
+  }, [sessionView, apkTrap, scenarioId, userId]);
 
   // Laporkan ringkasan Mode Edukasi untuk Beranda & Riwayat siswa
   useEffect(() => {
@@ -385,6 +444,8 @@ export function ConversationSimulatorWorkspace({
       setApkTrap(nextApkTrap);
       setPendingStudentMsg(null);
       setSeenCoachNoteIds(new Set());
+      setLastCallAction("NONE");
+      setLastVoicePacket(null);
       setServerCallOpeningText(undefined);
       setSessionView(data.sessionView);
       triggerInitialWalletHighlight();
@@ -625,7 +686,9 @@ export function ConversationSimulatorWorkspace({
       });
     }
     try {
-      window.sessionStorage.removeItem(getActiveSessionStorageKey(scenarioId));
+      window.sessionStorage.removeItem(
+        getActiveSessionStorageKey(scenarioId, userId),
+      );
     } catch {
       // Abaikan
     }
@@ -764,6 +827,7 @@ export function ConversationSimulatorWorkspace({
             onOpenAttachmentFile={handleOpenApkFile}
             onInspectAttachmentFile={handleInspectApkFile}
             onRejectCall={handleRejectIncomingCall}
+            onClearCallAction={() => setLastCallAction("NONE")}
             onCallActiveChange={setIsVoiceCallActive}
             onCallClosedFocusComposer={() => setFocusTrigger((n) => n + 1)}
             onSubmitCallReply={(text) =>
