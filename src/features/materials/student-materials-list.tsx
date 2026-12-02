@@ -1,31 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { EmptyState, SearchField } from "../../components/ui";
-import { cn } from "../../lib/cn";
-import { MATERIAL_CATEGORY_LABEL } from "../../lib/format";
-import type { MaterialCategory, StudentMaterialState } from "../../types";
+import Link from "next/link";
+import type { StudentMaterialState } from "../../types";
 import {
   type ScenarioListModeSelection,
   resolveLinkedScenarioPracticeLabel,
 } from "../scenarios/scenario-card-view";
-import {
-  MaterialCatalogCard,
-  resolveMaterialItemStatus,
-} from "./material-catalog-card";
-import { MATERIAL_TOPIC_THEMES } from "./material-topic-theme";
+import { MaterialCatalogCard } from "./material-catalog-card";
+import { deriveMaterialStepProgress } from "./material-progress-format";
 import { MaterialsHeroBanner } from "./materials-hero-banner";
-
-type CategoryFilter = "ALL" | MaterialCategory;
-
-const ALL_MATERIAL_CATEGORIES: MaterialCategory[] = [
-  "DASAR_KEAMANAN_DIGITAL",
-  "SOCIAL_ENGINEERING",
-  "PHISHING_DAN_PENIPUAN_DIGITAL",
-  "KEAMANAN_AKUN_DAN_OTP",
-  "KEAMANAN_APLIKASI_DAN_PERANGKAT",
-  "VERIFIKASI_INFORMASI_DIGITAL",
-];
 
 export function StudentMaterialsList({
   items,
@@ -36,127 +19,67 @@ export function StudentMaterialsList({
   materialPointsTotal?: number;
   initialScenarioMode?: ScenarioListModeSelection;
 }) {
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("ALL");
-  const [query, setQuery] = useState("");
-  const scenarioMode = initialScenarioMode;
+  const linkedPracticeLabel = resolveLinkedScenarioPracticeLabel(initialScenarioMode);
 
-  const firstRecommendedId = useMemo(
-    () =>
-      items.find((item) => resolveMaterialItemStatus(item) === "belum")
-        ?.material.id,
-    [items],
-  );
-
-  const linkedPracticeLabel = resolveLinkedScenarioPracticeLabel(scenarioMode);
-
-  const filtered = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    return items.filter(({ material }) => {
-      if (categoryFilter !== "ALL" && material.category !== categoryFilter) {
-        return false;
-      }
-      if (!normalized) return true;
-      return (
-        material.id.toLowerCase().includes(normalized) ||
-        material.title.toLowerCase().includes(normalized) ||
-        material.summary.toLowerCase().includes(normalized) ||
-        MATERIAL_CATEGORY_LABEL[material.category]
-          .toLowerCase()
-          .includes(normalized) ||
-        MATERIAL_TOPIC_THEMES[material.category].shortLabel
-          .toLowerCase()
-          .includes(normalized) ||
-        material.learningObjectives.some((obj) =>
-          obj.toLowerCase().includes(normalized),
-        )
-      );
-    });
-  }, [items, categoryFilter, query]);
-
-  const filterChips: { value: CategoryFilter; label: string; count: number }[] = [
-    { value: "ALL", label: "Semua", count: items.length },
-    ...ALL_MATERIAL_CATEGORIES.map((cat) => ({
-      value: cat,
-      label: MATERIAL_TOPIC_THEMES[cat].shortLabel,
-      count: items.filter((i) => i.material.category === cat).length,
-    })),
-  ];
+  // Satu sorotan tunggal di daftar: materi yang sedang dilanjutkan.
+  const activeMaterialId =
+    items.find((item) => deriveMaterialStepProgress(item).status === "sedang")
+      ?.material.id ?? null;
 
   return (
-    <div className="max-w-[1040px] space-y-5">
-      {/* (b) Hero "Lanjutkan Belajar" + Cincin Progres + Tempat Lencana Poin Detektif */}
-      <MaterialsHeroBanner
-        items={items}
-        materialPointsTotal={materialPointsTotal}
-      />
-
-      {/* Filter Topik (akan disempurnakan lebih lanjut pada langkah c setelah tinjauan a & b) */}
-      <div className="space-y-3">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm font-bold text-fg">Pilih topik materi</p>
-          <SearchField
-            value={query}
-            onChange={setQuery}
-            placeholder="Cari topik materi..."
-            ariaLabel="Cari topik materi"
-          />
-        </div>
-
-        <div
-          role="group"
-          aria-label="Filter kategori materi"
-          data-materials-filter-row="true"
-          className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {filterChips.map((chip) => {
-            const active = chip.value === categoryFilter;
-            return (
-              <button
-                key={chip.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setCategoryFilter(chip.value)}
-                className={cn(
-                  "inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold whitespace-nowrap",
-                  active
-                    ? "border-brand bg-brand text-brand-ink"
-                    : "border-line bg-surface text-fg-muted hover:border-line-strong hover:text-fg",
-                )}
-              >
-                <span>{chip.label}</span>
-                <span
-                  className={cn(
-                    "num-tabular rounded-full px-1.5 py-0.5 text-[11px] leading-none font-bold",
-                    active
-                      ? "bg-white/20 text-white"
-                      : "bg-surface-2 text-fg-subtle",
-                  )}
-                >
-                  {chip.count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* (a) Kartu Materi Baru (1 kolom gap 12px di HP, 2 kolom rata kiri di 1280px) */}
-      {filtered.length === 0 ? (
-        <EmptyState
-          title="Belum ada materi yang cocok"
-          description="Coba pilih topik lain atau hapus kata kunci pencarian."
-        />
+    <div
+      data-materi-page="true"
+      className="mx-auto max-w-[780px] space-y-8 pb-6"
+    >
+      {items.length === 0 ? (
+        <section className="space-y-3 border-y border-line py-10">
+          <h1 className="type-materi-title text-fg">Belum ada materi tersedia</h1>
+          <p className="type-materi-prose text-fg-muted">
+            Daftar bacaan keamanan digital belum dimuat atau belum diterbitkan.
+            Kamu tetap bisa langsung berlatih menghadapi pesan asing di ruang simulasi.
+          </p>
+          <div className="pt-2">
+            <Link
+              href="/student/scenarios"
+              className="inline-flex min-h-11 items-center text-sm font-semibold text-brand hover:underline"
+            >
+              Buka ruang Simulasi
+            </Link>
+          </div>
+        </section>
       ) : (
-        <div className="grid gap-3 md:grid-cols-2 md:gap-4">
-          {filtered.map((item) => (
-            <MaterialCatalogCard
-              key={item.material.id}
-              item={item}
-              isNextRecommended={item.material.id === firstRecommendedId}
-              linkedPracticeLabel={linkedPracticeLabel}
-            />
-          ))}
-        </div>
+        <>
+          <MaterialsHeroBanner
+            items={items}
+            materialPointsTotal={materialPointsTotal}
+          />
+
+          <section aria-labelledby="materi-list-heading" className="space-y-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2
+                id="materi-list-heading"
+                className="font-display text-base font-bold text-fg"
+              >
+                Daftar materi
+              </h2>
+              <span className="num-tabular text-xs text-fg-muted">
+                {items.length} topik · dapat dibaca kapan saja
+              </span>
+            </div>
+
+            <ol className="divide-y divide-line border-y border-line">
+              {items.map((item) => (
+                <li key={item.material.id}>
+                  <MaterialCatalogCard
+                    item={item}
+                    isNextRecommended={item.material.id === activeMaterialId}
+                    linkedPracticeLabel={linkedPracticeLabel}
+                  />
+                </li>
+              ))}
+            </ol>
+          </section>
+        </>
       )}
     </div>
   );

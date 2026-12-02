@@ -3504,12 +3504,12 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
       writerStore.completeSectionFromClient("student-refresh", {
         materialId: "mat-01",
         sectionId: "b1",
-        nextCardIndex: 4,
+        nextCardIndex: 2,
       });
       writerStore.saveCheckpointFromClient("student-refresh", {
         materialId: "mat-01",
-        lastCardIndex: 5,
-        cardId: "mat-01-b2-k2",
+        lastCardIndex: 2,
+        cardId: "mat-01-step-dissect",
         dwellMs: 3400,
       });
 
@@ -3519,7 +3519,8 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
         seedFromMockReads: false,
       });
       const summary = reloadedStore.getMaterialSummary("student-refresh", "mat-01");
-      assert.equal(summary.lastCardIndex, 5);
+      assert.equal(summary.lastCardIndex, 2);
+      assert.equal(summary.totalCardCount, 6);
       assert.equal(summary.status, "sedang");
       assert.equal(summary.completedSectionCount, 1);
 
@@ -3534,13 +3535,23 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
         }),
       );
       assert.ok(
-        readerHtml.includes("6 dari 10"),
-        "Reader must resume directly at card 6 of 10 (index 5) after reload",
+        readerHtml.includes("Langkah 3 dari 6"),
+        "Reader must resume directly at Langkah 3 dari 6 (index 2) after reload",
       );
-      assert.ok(readerHtml.includes('data-active-card-id="mat-01-b2-k2"'));
+      assert.ok(readerHtml.includes('data-active-card-id="mat-01-step-dissect"'));
       assert.ok(readerHtml.includes("Kembali ke Materi"));
+      assert.equal(
+        readerHtml.includes("Tujuan Belajar"),
+        false,
+        "Reader must not render sidebar Tujuan Belajar card",
+      );
+      assert.equal(
+        readerHtml.includes("Bagian 2 dari 3"),
+        false,
+        "Reader must not show conflicting Bagian X dari 3 status",
+      );
 
-      // Periksa aksesibilitas kartu balik terakhir
+      // Periksa aksesibilitas kartu balik terakhir (untuk dek lain)
       const lastCard = deck01.bagian[deck01.bagian.length - 1]!.kartu.find(
         (k) => k.tipe === "balik",
       );
@@ -3552,7 +3563,7 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
       assert.ok(flipHtml.includes("aria-label="));
       assert.ok(flipHtml.includes("Coba di Simulasi"));
 
-      // Periksa katalog daftar materi baru (Hero Lanjutkan belajar, tanpa kotak "Yang bakal kamu pelajari")
+      // Periksa halaman daftar vertikal baru (satu sumber progres, satu sorotan, tanpa chip/cari/pil)
       const catalogItems = MATERIALS.map((m) => {
         const s = reloadedStore.getMaterialSummary("student-refresh", m.id);
         return {
@@ -3572,12 +3583,16 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
         }),
       );
       assert.ok(listHtml.includes("Lanjutkan belajar"));
-      assert.ok(listHtml.includes("Bagian 2 dari 3"));
+      assert.ok(listHtml.includes("Langkah 3 dari 6"));
       assert.ok(listHtml.includes("Kurir Kilat Express"));
+      assert.equal(listHtml.includes("Bagian 2 dari 3"), false);
+      assert.equal(listHtml.includes("Cari topik materi"), false);
+      assert.equal(listHtml.includes("data-materials-filter-row"), false);
+      assert.equal(listHtml.includes("Berita &amp; Data Resmi"), false);
       assert.equal(
-        listHtml.includes("Yang bakal kamu pelajari"),
-        false,
-        "Catalog cards must not contain 'Yang bakal kamu pelajari' box",
+        (listHtml.match(/data-material-highlighted="true"/g) ?? []).length,
+        1,
+        "Exactly one material row may be highlighted",
       );
 
       // Saat Mode Asesmen dipilih, baris penghubung memakai nama netral 'Pesan dari kurir'
@@ -3595,150 +3610,139 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
     }
   });
 
-  it("TEST 63B: All 6 decks include real news/data cards and interactive cards that render cleanly via SSR", async () => {
+  it("TEST 63B: Material redesign enforces verified-news gate, 6-7 step mat-01 order, zero hex, and zero emojis", async () => {
     const React = await import("react");
     const { renderToStaticMarkup } = await import("react-dom/server");
+    const { MATERIALS, getMaterialCardDeck } = await import(
+      "../../../data/materials"
+    );
+    const { MAT01_LESSON_FLOW, buildMat01StepMetas } = await import(
+      "../../../data/materials/mat01-lesson"
+    );
     const {
-      MATERIAL_CARD_DECKS,
-      MATERIALS,
-      flattenMaterialDeck,
-    } = await import("../../../data/materials");
-    const { toMaterialSummary } = await import("../../../lib/services/mappers");
-    const { MaterialNewsEvidenceCardView } = await import(
-      "../../materials/material-news-evidence-card"
-    );
-    const { MaterialVisualFlowCardView } = await import(
-      "../../materials/material-visual-flow-card"
-    );
-    const { MaterialScamDissectCardView } = await import(
-      "../../materials/material-scam-dissect-card"
-    );
-    const { MaterialQuizCardView } = await import(
-      "../../materials/material-quiz-card"
+      MATERIAL_NEWS_ITEMS,
+      getVerifiedNewsForMaterial,
+    } = await import("../../../data/news/material-news");
+    const { getVisibleMaterialStepCount } = await import(
+      "../../../data/materials/visible-steps"
     );
     const { StudentMaterialReader } = await import(
       "../../materials/student-material-reader"
     );
-    const { StudentMaterialsList } = await import(
-      "../../materials/student-materials-list"
+    const { NewsClippingScreen } = await import(
+      "../../materials/screens/news-clipping-screen"
     );
 
     const emojiPattern = /\p{Extended_Pictographic}/u;
+    const hexPattern = /#[0-9a-fA-F]{3,8}\b/;
 
-    for (const deck of MATERIAL_CARD_DECKS) {
-      const flat = flattenMaterialDeck(deck);
-      const newsCards = flat
-        .map((e) => e.card)
-        .filter((c) => c.tipe === "berita");
-      const quizCards = flat
-        .map((e) => e.card)
-        .filter((c) => c.tipe === "kuis");
-      const visualOrDissect = flat
-        .map((e) => e.card)
-        .filter((c) => c.tipe === "alur_visual" || c.tipe === "bedah_pesan");
-
-      assert.ok(newsCards.length >= 1, `${deck.id} must include a 'berita' card`);
-      assert.ok(quizCards.length >= 1, `${deck.id} must include a 'kuis' card`);
-      assert.ok(
-        visualOrDissect.length >= 1,
-        `${deck.id} must include 'alur_visual' or 'bedah_pesan'`,
-      );
-
-      for (const news of newsCards) {
-        assert.ok(news.sumberResmi.trim().length > 5);
-        assert.ok(news.sorotanData.length >= 2);
-        assert.ok(
-          news.rujukanBerita.length >= 3,
-          `${news.id} must include at least 3 clickable news/official references`,
-        );
-        for (const ref of news.rujukanBerita) {
-          assert.ok(
-            ref.url.startsWith("https://") && !/\s/.test(ref.url),
-            `${ref.id} must have a valid https:// URL without spaces`,
-          );
-        }
-        const html = renderToStaticMarkup(
-          React.createElement(MaterialNewsEvidenceCardView, { card: news }),
-        );
-        assert.ok(html.includes("Sorotan Berita"));
-        assert.ok(html.includes("Baca berita aslinya (3 sumber)"));
-        assert.ok(html.includes('aria-expanded="false"'));
-        assert.equal(emojiPattern.test(html), false);
-      }
-
-      const matObj = MATERIALS.find((m) => m.id === deck.id)!;
-      const readerHtml = renderToStaticMarkup(
-        React.createElement(StudentMaterialReader, {
-          material: matObj,
-          deck,
-          initialSummary: {
-            materialId: deck.id,
-            status: "belum",
-            completedSectionIds: [],
-            completedSectionCount: 0,
-            totalSectionCount: deck.bagian.length,
-            lastCardIndex: 0,
-            totalCardCount: flat.length,
-            pointsEarned: 0,
-          },
-        }),
-      );
-      assert.equal(
-        readerHtml.includes("Berita &amp; Rujukan Asli"),
-        false,
-        `${deck.id} reader must keep the right column clean (links live only inside the news card)`,
-      );
-      assert.ok(readerHtml.includes("Tujuan Belajar"));
-
-      for (const quiz of quizCards) {
-        assert.ok(
-          quiz.pilihan.some((p) => p.id === quiz.jawabanBenarId),
-          `${quiz.id} must have a valid jawabanBenarId`,
-        );
-        const html = renderToStaticMarkup(
-          React.createElement(MaterialQuizCardView, { card: quiz }),
-        );
-        assert.ok(html.includes("Kuis Kilat Situasi"));
-      }
-
-      for (const card of visualOrDissect) {
-        if (card.tipe === "alur_visual") {
-          assert.ok(card.tahap.length >= 3);
-          const html = renderToStaticMarkup(
-            React.createElement(MaterialVisualFlowCardView, { card }),
-          );
-          assert.ok(html.includes("Ilustrasi Alur Kejadian"));
-          assert.ok(html.includes("Di Layar HP Korban"));
-          assert.ok(html.includes("Di Balik Layar Penipu"));
-        } else {
-          assert.ok(card.segmen.some((s) => s.tandaBahaya));
-          const html = renderToStaticMarkup(
-            React.createElement(MaterialScamDissectCardView, { card }),
-          );
-          assert.ok(html.includes("Bedah Pesan Mencurigakan"));
-        }
-      }
+    // 1. Seluruh kandidat berita awal berstatus terverifikasi=false dan tidak tampil ke siswa
+    assert.ok(MATERIAL_NEWS_ITEMS.length >= 6);
+    for (const item of MATERIAL_NEWS_ITEMS) {
+      assert.equal(item.terverifikasi, false, `${item.id} must start as terverifikasi=false`);
+      assert.ok(item.url.startsWith("https://") && !/\s/.test(item.url));
+      assert.equal(emojiPattern.test(JSON.stringify(item)), false);
     }
+    assert.equal(getVerifiedNewsForMaterial("mat-01"), null);
+    assert.equal(getVisibleMaterialStepCount("mat-01"), 6);
 
-    const catalogItems = MATERIALS.map((m) => ({
-      material: toMaterialSummary(m),
-      status: "belum" as const,
-      completedSectionCount: 0,
-      totalSectionCount: 3,
-      lastCardIndex: 0,
-      totalCardCount: 9,
-      pointsEarned: 0,
-    }));
-    const listHtml = renderToStaticMarkup(
-      React.createElement(StudentMaterialsList, {
-        items: catalogItems,
-        materialPointsTotal: 0,
+    // 2. Urutan 6 langkah mat-01: Rangkum 3 poin SEBELUM Kuis kilat (3 soal), tanpa layar berita
+    const stepsWithoutNews = buildMat01StepMetas(false);
+    assert.deepEqual(
+      stepsWithoutNews.map((s) => s.kind),
+      [
+        "scenario_choice",
+        "consequence_concept",
+        "message_dissect",
+        "summary_points",
+        "quick_quiz",
+        "practice_closing",
+      ],
+    );
+    assert.equal(MAT01_LESSON_FLOW.quickQuiz.soal.length, 3);
+    assert.equal(emojiPattern.test(JSON.stringify(MAT01_LESSON_FLOW)), false);
+
+    // 3. Saat terverifikasi=false, angka/berita belum terverifikasi tidak bocor ke HTML mat-01
+    const mat01 = MATERIALS.find((m) => m.id === "mat-01")!;
+    const deck01 = getMaterialCardDeck("mat-01")!;
+    const htmlNoNews = renderToStaticMarkup(
+      React.createElement(StudentMaterialReader, {
+        material: mat01,
+        deck: deck01,
+        initialSummary: {
+          materialId: "mat-01",
+          status: "belum",
+          completedSectionIds: [],
+          completedSectionCount: 0,
+          totalSectionCount: 3,
+          lastCardIndex: 0,
+          totalCardCount: 6,
+          pointsEarned: 0,
+        },
       }),
     );
-    assert.ok(listHtml.includes("Berita &amp; Data Resmi"));
-    assert.ok(listHtml.includes("Ilustrasi Alur"));
-    assert.ok(listHtml.includes("Bedah Pesan"));
-    assert.ok(listHtml.includes("Kuis Situasi"));
+    assert.ok(htmlNoNews.includes("Langkah 1 dari 6"));
+    assert.ok(htmlNoNews.includes("Kamu di posisi itu"));
+    assert.equal(htmlNoNews.includes("Rp9,1 triliun"), false);
+    assert.equal(htmlNoNews.includes("data-material-step-strip"), false);
+
+    // 4. Saat ada item terverifikasi=true, layar Berita tampil sebagai Langkah 1 dari 7
+    const mockVerifiedNews = {
+      ...MATERIAL_NEWS_ITEMS[0]!,
+      terverifikasi: true,
+    };
+    const newsOnlyHtml = renderToStaticMarkup(
+      React.createElement(NewsClippingScreen, { item: mockVerifiedNews }),
+    );
+    assert.ok(newsOnlyHtml.includes(mockVerifiedNews.outlet));
+    assert.ok(newsOnlyHtml.includes(mockVerifiedNews.judulAsli));
+    assert.ok(newsOnlyHtml.includes("Baca berita aslinya"));
+    assert.ok(newsOnlyHtml.includes('target="_blank"'));
+
+    const htmlWithNews = renderToStaticMarkup(
+      React.createElement(StudentMaterialReader, {
+        material: mat01,
+        deck: deck01,
+        verifiedNewsOverride: mockVerifiedNews,
+        initialSummary: {
+          materialId: "mat-01",
+          status: "belum",
+          completedSectionIds: [],
+          completedSectionCount: 0,
+          totalSectionCount: 3,
+          lastCardIndex: 0,
+          totalCardCount: 7,
+          pointsEarned: 0,
+        },
+      }),
+    );
+    assert.ok(htmlWithNews.includes("Langkah 1 dari 7"));
+    assert.ok(htmlWithNews.includes('data-materi-screen="news_clipping"'));
+
+    // 5. Audit anti-pola otomatis: 0 kode warna hex di seluruh komponen Materi
+    const materialsDir = path.join(process.cwd(), "src", "features", "materials");
+    const collectTsx = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...collectTsx(full));
+        else if (entry.name.endsWith(".tsx")) out.push(full);
+      }
+      return out;
+    };
+    for (const filePath of collectTsx(materialsDir)) {
+      const content = fs.readFileSync(filePath, "utf8");
+      assert.equal(
+        hexPattern.test(content),
+        false,
+        `Component ${path.basename(filePath)} must not contain hardcoded hex colors`,
+      );
+      assert.equal(
+        emojiPattern.test(content),
+        false,
+        `Component ${path.basename(filePath)} must not contain emojis`,
+      );
+    }
   });
 });
 

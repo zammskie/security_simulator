@@ -18,9 +18,15 @@ export interface MaterialTopicVisualTheme {
   cardTopBorderClassName: string;
 }
 
+const UNIFIED_COBALT_TOPIC_TOKENS = {
+  tileClassName: "bg-brand-soft text-brand border-line",
+  badgeClassName: "bg-brand-soft text-brand border-line",
+  accentBarClassName: "bg-brand",
+  cardTopBorderClassName: "border-t-brand",
+} as const;
+
 /**
- * Palet 6 identitas topik materi (kontras ikon pada latar >= 6.5:1 di mode terang & gelap).
- * Menggunakan ikon garis sederhana tanpa emoji.
+ * Identitas topik materi dengan satu aksen kobalt lewat token CSS (tanpa hex, tanpa emoji).
  */
 export const MATERIAL_TOPIC_THEMES: Record<
   MaterialCategory,
@@ -28,57 +34,27 @@ export const MATERIAL_TOPIC_THEMES: Record<
 > = {
   DASAR_KEAMANAN_DIGITAL: {
     shortLabel: "Dasar Keamanan",
-    tileClassName:
-      "bg-[#E8ECFF] text-[#1B36DB] border-[#C9D4FF] dark:bg-[#1A2754] dark:text-[#93ADFF] dark:border-[#2C3F82]",
-    badgeClassName:
-      "bg-[#E8ECFF] text-[#1B36DB] border-[#C9D4FF] dark:bg-[#1A2754] dark:text-[#93ADFF] dark:border-[#2C3F82]",
-    accentBarClassName: "bg-[#2544FF] dark:bg-[#5C7CFA]",
-    cardTopBorderClassName: "border-t-[#2544FF] dark:border-t-[#5C7CFA]",
+    ...UNIFIED_COBALT_TOPIC_TOKENS,
   },
   SOCIAL_ENGINEERING: {
     shortLabel: "Social Engineering",
-    tileClassName:
-      "bg-[#FFF4CC] text-[#7A4B00] border-[#F4DA84] dark:bg-[#382A0E] dark:text-[#FCD34D] dark:border-[#5C4416]",
-    badgeClassName:
-      "bg-[#FFF4CC] text-[#7A4B00] border-[#F4DA84] dark:bg-[#382A0E] dark:text-[#FCD34D] dark:border-[#5C4416]",
-    accentBarClassName: "bg-[#D99000] dark:bg-[#F7C02B]",
-    cardTopBorderClassName: "border-t-[#D99000] dark:border-t-[#F7C02B]",
+    ...UNIFIED_COBALT_TOPIC_TOKENS,
   },
   PHISHING_DAN_PENIPUAN_DIGITAL: {
     shortLabel: "Phishing",
-    tileClassName:
-      "bg-[#FDE8EF] text-[#A31645] border-[#F8C2D4] dark:bg-[#3B1726] dark:text-[#FDA4AF] dark:border-[#63263F]",
-    badgeClassName:
-      "bg-[#FDE8EF] text-[#A31645] border-[#F8C2D4] dark:bg-[#3B1726] dark:text-[#FDA4AF] dark:border-[#63263F]",
-    accentBarClassName: "bg-[#D62860] dark:bg-[#FB7185]",
-    cardTopBorderClassName: "border-t-[#D62860] dark:border-t-[#FB7185]",
+    ...UNIFIED_COBALT_TOPIC_TOKENS,
   },
   KEAMANAN_AKUN_DAN_OTP: {
     shortLabel: "Akun dan OTP",
-    tileClassName:
-      "bg-[#DCF5EC] text-[#0B6144] border-[#B2E8D4] dark:bg-[#113429] dark:text-[#6EE7B7] dark:border-[#1D5644]",
-    badgeClassName:
-      "bg-[#DCF5EC] text-[#0B6144] border-[#B2E8D4] dark:bg-[#113429] dark:text-[#6EE7B7] dark:border-[#1D5644]",
-    accentBarClassName: "bg-[#12805C] dark:bg-[#3DD69E]",
-    cardTopBorderClassName: "border-t-[#12805C] dark:border-t-[#3DD69E]",
+    ...UNIFIED_COBALT_TOPIC_TOKENS,
   },
   KEAMANAN_APLIKASI_DAN_PERANGKAT: {
     shortLabel: "Aplikasi dan Perangkat",
-    tileClassName:
-      "bg-[#EFE8FF] text-[#5324B5] border-[#D7C6FF] dark:bg-[#271A4A] dark:text-[#C4B5FD] dark:border-[#432C7A]",
-    badgeClassName:
-      "bg-[#EFE8FF] text-[#5324B5] border-[#D7C6FF] dark:bg-[#271A4A] dark:text-[#C4B5FD] dark:border-[#432C7A]",
-    accentBarClassName: "bg-[#6D35DE] dark:bg-[#A78BFA]",
-    cardTopBorderClassName: "border-t-[#6D35DE] dark:border-t-[#A78BFA]",
+    ...UNIFIED_COBALT_TOPIC_TOKENS,
   },
   VERIFIKASI_INFORMASI_DIGITAL: {
     shortLabel: "Verifikasi Informasi",
-    tileClassName:
-      "bg-[#E0F4FE] text-[#075985] border-[#BAE6FD] dark:bg-[#0F2D44] dark:text-[#7DD3FC] dark:border-[#1B4B70]",
-    badgeClassName:
-      "bg-[#E0F4FE] text-[#075985] border-[#BAE6FD] dark:bg-[#0F2D44] dark:text-[#7DD3FC] dark:border-[#1B4B70]",
-    accentBarClassName: "bg-[#0284C7] dark:bg-[#38BDF8]",
-    cardTopBorderClassName: "border-t-[#0284C7] dark:border-t-[#38BDF8]",
+    ...UNIFIED_COBALT_TOPIC_TOKENS,
   },
 };
 

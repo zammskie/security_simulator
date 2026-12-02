@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { MATERIAL_READS } from "../../data/history";
-import { flattenMaterialDeck, getMaterialCardDeck } from "../../data/materials/cards";
+import { getMaterialCardDeck } from "../../data/materials/cards";
+import {
+  getVisibleMaterialStepCount,
+  isValidVisibleStepId,
+} from "../../data/materials/visible-steps";
 import type { MaterialReadingStatus } from "../../types";
 
 export const MATERIAL_SECTION_POINTS = 10;
@@ -225,9 +229,8 @@ export class LocalMaterialProgressStore {
       };
     }
 
-    const flat = flattenMaterialDeck(deck);
     const totalSectionCount = deck.bagian.length;
-    const totalCardCount = flat.length;
+    const totalCardCount = getVisibleMaterialStepCount(deck.id);
 
     const completedSectionIds: string[] = [];
     let pointsEarned = 0;
@@ -302,13 +305,13 @@ export class LocalMaterialProgressStore {
     const deck = getMaterialCardDeck(materialId);
     if (!deck) return null;
 
-    const flat = flattenMaterialDeck(deck);
+    const visibleCount = getVisibleMaterialStepCount(deck.id);
     const rawIdx =
       typeof rawPayload.lastCardIndex === "number" &&
       Number.isFinite(rawPayload.lastCardIndex)
         ? Math.round(rawPayload.lastCardIndex)
         : 0;
-    const clampedIdx = Math.max(0, Math.min(flat.length - 1, rawIdx));
+    const clampedIdx = Math.max(0, Math.min(visibleCount - 1, rawIdx));
 
     const cpKey = makeCheckpointKey(userId, deck.id);
     const existing = this.data.checkpoints[cpKey] ?? {
@@ -323,7 +326,7 @@ export class LocalMaterialProgressStore {
       typeof rawPayload.cardId === "string" ? rawPayload.cardId.trim() : "";
     const dwellDelta = clampDwellMs(rawPayload.dwellMs);
     const nextDwell = { ...existing.cardDwellMs };
-    if (cardId && dwellDelta > 0 && flat.some((f) => f.card.id === cardId)) {
+    if (cardId && dwellDelta > 0 && isValidVisibleStepId(deck.id, cardId)) {
       nextDwell[cardId] = (nextDwell[cardId] ?? 0) + dwellDelta;
     }
 
