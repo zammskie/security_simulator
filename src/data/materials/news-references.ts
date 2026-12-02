@@ -1,20 +1,24 @@
 import type { MaterialNewsReference } from "../../types";
 
+/**
+ * Seluruh tautan di bawah ini telah dibuka dan diperiksa (status 200 dengan judul halaman sesuai)
+ * menggunakan scripts/qa/check-news-links.mjs. Jangan menambah tautan tanpa memverifikasinya lebih dulu.
+ */
+
 export const MAT01_NEWS_REFERENCES: MaterialNewsReference[] = [
   {
     id: "ref-mat01-1",
-    media: "Kompas.com",
-    judul:
-      "740.000 Laporan Scam Masuk IASC, Dana Korban yang Kembali Baru 2,2 Persen",
-    url: "https://www.kompas.com/tren/read/2026/12/02/103000565/740.000-laporan-scam-masuk-iasc-dana-korban-yang-kembali-baru-22-persen",
-    keterangan: "Data laporan scam Indonesia Anti-Scam Centre",
+    media: "CNBC Indonesia",
+    judul: "Duit Warga RI Dimaling Rp9,1 Triliun, Setiap Hari 1.000 Orang Teriak",
+    url: "https://www.cnbcindonesia.com/market/20260511104836-17-733946/duit-warga-ri-dimaling-rp91-triliun-setiap-hari-1000-orang-teriak",
+    keterangan: "Angka kerugian dan jumlah laporan harian ke IASC",
   },
   {
     id: "ref-mat01-2",
-    media: "DetikFinance",
-    judul: "Duit Korban Penipuan Susah Balik, Ini Alasannya",
-    url: "https://finance.detik.com/moneter/d-8191993/duit-korban-penipuan-susah-balik-ini-alasannya",
-    keterangan: "Faktor kecepatan lapor dan pencegahan sejak awal",
+    media: "CNBC Indonesia",
+    judul: "Makin Banyak! Laporan Penipuan Digital ke OJK Tembus 700 Ribu",
+    url: "https://www.cnbcindonesia.com/tech/20261116152838-37-785648/makin-banyak-laporan-penipuan-digital-ke-ojk-tembus-700-ribu",
+    keterangan: "Perkembangan jumlah laporan penipuan digital",
   },
   {
     id: "ref-mat01-3",
@@ -28,67 +32,66 @@ export const MAT01_NEWS_REFERENCES: MaterialNewsReference[] = [
 export const MAT02_NEWS_REFERENCES: MaterialNewsReference[] = [
   {
     id: "ref-mat02-1",
-    media: "Kompas.com",
-    judul: "OJK Ungkap Penyebab Orang Indonesia Mudah Jadi Korban Scam",
-    url: "https://money.kompas.com/read/2026/07/06/131100526/ojk-ungkap-penyebab-orang-indonesia-mudah-jadi-korban-scam",
-    keterangan: "Faktor manipulasi psikologis dan kepanikan korban",
+    media: "Perbanas",
+    judul:
+      "Social Engineering: Ketika Penipu Tak Perlu Membobol Sistem, Cukup Meretas Pikiran Anda",
+    url: "https://perbanas.org/publikasi/artikel-perbanas/social-engineering-ketika-penipu-tak-perlu-membobol-sistem-cukup-meretas-pikiran-anda",
+    keterangan: "Penjelasan manipulasi psikologis dalam penipuan digital",
   },
   {
     id: "ref-mat02-2",
     media: "DetikFinance",
-    judul: "Rp 970 M Duit Penipuan Diblokir, Ini 5 Modus yang Sering Dipakai",
-    url: "https://finance.detik.com/moneter/d-8242450/rp-970-m-duit-penipuan-diblokir-ini-5-modus-yang-sering-dipakai",
-    keterangan: "Pemetaan modus fake call dan penyamaran otoritas",
+    judul: "Awas Jadi Korban Penipuan! Ini Tips Amankan Rekening",
+    url: "https://finance.detik.com/moneter/d-7965098/awas-jadi-korban-penipuan-ini-tips-amankan-rekening",
+    keterangan: "Langkah praktis menghindari penipuan",
   },
   {
     id: "ref-mat02-3",
-    media: "Otoritas Jasa Keuangan",
-    judul: "Waspada Penipuan Mengatasnamakan OJK dan Pencatutan Instansi",
-    url: "https://www.ojk.go.id/id/kanal/edukasi-dan-perlindungan-konsumen/announcement/Pages/Waspada-Penipuan-Mengatasnamakan-OJK.aspx",
-    keterangan: "Pengumuman resmi perlindungan konsumen OJK",
+    media: "CNBC Indonesia",
+    judul: "Scam Makin Marak, Nyaris Rp1 Triliun Duit Warga Raib",
+    url: "https://www.cnbcindonesia.com/market/20261105165843-17-782711/scam-makin-marak-nyaris-rp1-triliun-duit-warga-raib",
+    keterangan: "Data dana korban yang berhasil diamankan",
   },
 ];
 
 export const MAT03_NEWS_REFERENCES: MaterialNewsReference[] = [
   {
     id: "ref-mat03-1",
-    media: "Kompas.com",
-    judul:
-      "OJK Ungkap Modus Penipuan Kerja Paruh Waktu hingga Love Scam, Kenali Polanya",
-    url: "https://money.kompas.com/read/2026/11/22/111000626/ojk-ungkap-modus-penipuan-kerja-paruh-waktu-hingga-love-scam-kenali-polanya",
-    keterangan: "Pola umpan komisi awal dan jebakan deposit",
+    media: "DetikNews",
+    judul: "Polda Metro Bongkar Penipuan Modus Kerja Pencet 'Like' YouTube",
+    url: "https://news.detik.com/berita/d-7411990/polda-metro-bongkar-penipuan-modus-kerja-pencet-like-youtube",
+    keterangan: "Pengungkapan kasus kerja paruh waktu palsu",
   },
   {
     id: "ref-mat03-2",
-    media: "DetikFinance",
-    judul: "Bos OJK Bongkar Modus Scam, Korbannya Ibu Rumah Tangga - Anak Muda",
-    url: "https://finance.detik.com/moneter/d-8223687/bos-ojk-bongkar-modus-scam-korbannya-ibu-rumah-tangga-anak-muda",
-    keterangan: "Sebaran korban penipuan daring pada kelompok muda",
+    media: "DetikNews",
+    judul: "Korban Penipuan Pencet Like Buat Aduan ke Bareskrim, Klaim Rugi Rp 35 M",
+    url: "https://news.detik.com/berita/d-6832439/korban-penipuan-pencet-like-buat-aduan-ke-bareskrim-klaim-rugi-rp-35-m",
+    keterangan: "Laporan korban task scam ke Bareskrim Polri",
   },
   {
     id: "ref-mat03-3",
-    media: "CNN Indonesia",
-    judul: "OJK Ingatkan Waspada Penipuan Belanja Online Jelang Akhir Tahun",
-    url: "https://www.cnnindonesia.com/ekonomi/20251212154131-532-1303577/ojk-ingatkan-waspada-penipuan-belanja-online-jelang-akhir-tahun",
-    keterangan: "Risiko transaksi belanja di luar platform resmi",
+    media: "ANTARA News Bali",
+    judul: "Korban penipuan daring kerja paruh waktu sambangi Bareskrim Polri",
+    url: "https://bali.antaranews.com/berita/320826/korban-penipuan-daring-kerja-paruh-waktu-sambangi-bareskrim-polri",
+    keterangan: "Kronologi korban penipuan kerja paruh waktu",
   },
 ];
 
 export const MAT04_NEWS_REFERENCES: MaterialNewsReference[] = [
   {
     id: "ref-mat04-1",
-    media: "DetikNews",
-    judul:
-      "Cerita Korban Ditipu CS Agen Travel Palsu gara-gara Kirim Kode OTP",
-    url: "https://news.detik.com/berita/d-8228515/cerita-korban-ditipu-cs-agen-travel-palsu-gara-gara-kirim-kode-otp",
-    keterangan: "Kronologi pencurian OTP lewat akun CS tiruan",
+    media: "Suara.com",
+    judul: "Kenali Modus Customer Service Palsu yang Mengincar OTP dan PIN",
+    url: "https://www.suara.com/lifestyle/2026/08/04/215320/kenali-modus-customer-service-palsu-yang-mengincar-otp-dan-pin",
+    keterangan: "Ciri akun CS palsu yang memburu kode OTP",
   },
   {
     id: "ref-mat04-2",
-    media: "DetikNews",
-    judul: "Hati-hati Modus Penipuan via Kode OTP, Semua Akun Medsos Diretas",
-    url: "https://news.detik.com/berita/d-4813589/hati-hati-modus-penipuan-via-kode-otp-semua-akun-medsos-diretas",
-    keterangan: "Dampak pengambilalihan akun akibat berbagi OTP",
+    media: "Detik Sumbagsel",
+    judul: "Nasabah Perbankan Diminta Waspadai Modus Kejahatan Digital",
+    url: "https://www.detik.com/sumbagsel/berita/d-8650921/nasabah-perbankan-diminta-waspadai-modus-kejahatan-digital",
+    keterangan: "Imbauan perbankan soal data rahasia nasabah",
   },
   {
     id: "ref-mat04-3",
@@ -102,51 +105,47 @@ export const MAT04_NEWS_REFERENCES: MaterialNewsReference[] = [
 export const MAT05_NEWS_REFERENCES: MaterialNewsReference[] = [
   {
     id: "ref-mat05-1",
-    media: "Kompas.com",
-    judul:
-      "Waspada Modus Penipuan File APK Berkedok Tukang Paket dan Undangan Pernikahan",
-    url: "https://money.kompas.com/read/2023/01/30/140600226/waspada-modus-penipuan-file-apk-berkedok-tukang-paket-undangan-pernikahan",
-    keterangan: "Penjelasan modus lampiran .apk berkedok kurir",
+    media: "Detik Jatim",
+    judul: "Waspada! Modus Penipuan Baru Mengaku Kurir Kirim Foto File APK",
+    url: "https://www.detik.com/jatim/hukum-dan-kriminal/d-6445497/waspada-modus-penipuan-baru-mengaku-kurir-kirim-foto-file-apk",
+    keterangan: "Modus lampiran .apk berkedok foto paket",
   },
   {
     id: "ref-mat05-2",
-    media: "CNN Indonesia",
-    judul:
-      "Viral Penipuan Modus Kurir Kirim Foto, Bisa Bobol Data Mobile Banking",
-    url: "https://www.cnnindonesia.com/teknologi/20221206103135-185-883582/viral-penipuan-modus-kurir-kirim-foto-bisa-bobol-data-mobile-banking",
-    keterangan: "Cara kerja penyadapan SMS OTP oleh file .apk",
+    media: "Kompas.com",
+    judul: "Viral, Unggahan Penipuan Modus Kurir Paket, Saldo Rekening Bisa Ludes",
+    url: "https://www.kompas.com/tren/read/2022/12/05/150000465/viral-unggahan-penipuan-modus-kurir-paket-saldo-rekening-bisa-ludes",
+    keterangan: "Bahaya saldo terkuras setelah memasang berkas .apk",
   },
   {
     id: "ref-mat05-3",
-    media: "CNBC Indonesia",
-    judul: "Terungkap! Begini Modus Penipuan Berkedok Kurir Paket",
-    url: "https://www.cnbcindonesia.com/tech/20230123145450-37-407519/terungkap-begini-modus-penipuan-berkedok-kurir-paket",
-    keterangan: "Analisis keamanan perangkat terhadap malware APK",
+    media: "CNN Indonesia",
+    judul: "BSSN Ungkap Cara Selamat dari Penipuan Modus Undangan Nikah Palsu",
+    url: "https://www.cnnindonesia.com/teknologi/20230202143216-192-908117/bssn-ungkap-cara-selamat-dari-penipuan-modus-undangan-nikah-palsu",
+    keterangan: "Penjelasan BSSN tentang aplikasi .apk berbahaya",
   },
 ];
 
 export const MAT06_NEWS_REFERENCES: MaterialNewsReference[] = [
   {
     id: "ref-mat06-1",
-    media: "DetikFinance",
-    judul:
-      "QRIS Palsu Makin Marak, BI Wanti-wanti Pemilik Usaha Agar Tak Tertipu",
-    url: "https://finance.detik.com/moneter/d-8025287/qris-palsu-makin-marak-bi-wanti-wanti-pemilik-usaha-agar-tak-tertipu",
-    keterangan: "Imbauan Bank Indonesia cek nama merchant QRIS",
+    media: "Detik Bali",
+    judul: "QRIS Palsu Makin Marak, BI Wanti-wanti Pemilik Usaha Agar Tak Tertipu!",
+    url: "https://www.detik.com/bali/bisnis/d-8009615/qris-palsu-makin-marak-bi-wanti-wanti-pemilik-usaha-agar-tak-tertipu",
+    keterangan: "Imbauan Bank Indonesia soal QRIS palsu",
   },
   {
     id: "ref-mat06-2",
-    media: "CNN Indonesia",
-    judul: "Penipuan Menyasar Pengguna QRIS, Ini Modusnya",
-    url: "https://www.cnnindonesia.com/ekonomi/20250620145229-78-1243170/penipuan-menyasar-pengguna-qris-ini-modusnya",
-    keterangan: "Ragam modus pemalsuan kode QR pembayaran",
+    media: "DetikFinance",
+    judul: "Waspada QRIS Palsu! BI Bagikan Tips Aman Transaksi Biar Tak Jadi Korban",
+    url: "https://finance.detik.com/moneter/d-7400005/waspada-qris-palsu-bi-bagikan-tips-aman-transaksi-biar-tak-jadi-korban",
+    keterangan: "Tips aman bertransaksi memakai QRIS",
   },
   {
     id: "ref-mat06-3",
-    media: "Kompas.com",
-    judul:
-      "OJK Siapkan Aplikasi Anti-Scam, Masyarakat Bisa Cek Rekening dan Nomor Penipu",
-    url: "https://money.kompas.com/read/2026/11/17/161500626/ojk-siapkan-aplikasi-anti-scam-masyarakat-bisa-cek-rekening-dan-nomor-penipu",
-    keterangan: "Verifikasi rekening dan nomor melalui kanal resmi",
+    media: "CNBC Indonesia",
+    judul: "Awas Pencuri Masuk Lewat QRIS Palsu, Jangan Bayar Jika Muncul Ciri Ini",
+    url: "https://www.cnbcindonesia.com/tech/20251101161343-37-681344/awas-pencuri-masuk-lewat-qris-palsu-jangan-bayar-jika-muncul-ciri-ini",
+    keterangan: "Ciri QRIS palsu dan cek nama merchant",
   },
 ];
