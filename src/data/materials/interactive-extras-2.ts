@@ -4,6 +4,11 @@ import type {
   MaterialScamDissectCard,
   MaterialVisualFlowCard,
 } from "../../types";
+import {
+  MAT04_NEWS_REFERENCES,
+  MAT05_NEWS_REFERENCES,
+  MAT06_NEWS_REFERENCES,
+} from "./news-references";
 
 export const MAT04_BERITA_CARD: MaterialNewsEvidenceCard = {
   id: "mat-04-b1-berita",
@@ -30,6 +35,7 @@ export const MAT04_BERITA_CARD: MaterialNewsEvidenceCard = {
     "Berbagai bank nasional, penyedia dompet digital, dan kepolisian memperingatkan maraknya akun tiruan berlogo resmi yang membalas keluhan nasabah lebih cepat daripada admin asli. Pelaku mengarahkan korban ke pesan pribadi atau formulir palsu lalu meminta kode OTP dengan dalih pembatalan transaksi.",
   pelajaranInti:
     "Kecepatan membalas di media sosial dan kemiripan logo bukanlah bukti keaslian; siapa pun yang meminta kode OTP atau PIN pasti sedang mencoba membajak akunmu.",
+  rujukanBerita: MAT04_NEWS_REFERENCES,
 };
 
 export const MAT04_BEDAH_CARD: MaterialScamDissectCard = {
@@ -113,6 +119,7 @@ export const MAT05_BERITA_CARD: MaterialNewsEvidenceCard = {
     "Bareskrim Polri membongkar jaringan pelaku yang menyebarkan berkas aplikasi Android (.apk) berkedok resi kurir ekspedisi lewat pesan WhatsApp. BSSN menjelaskan bahwa berkas tersebut bukan gambar, melainkan program penyadap SMS yang meneruskan seluruh kode OTP korban ke server pelaku secara diam-diam.",
   pelajaranInti:
     "Foto asli selalu berekstensi .jpg, .png, atau .webp; berkas berakhiran .apk di ruang obrolan adalah pemasang aplikasi yang tidak boleh diketuk atau dipasang.",
+  rujukanBerita: MAT05_NEWS_REFERENCES,
 };
 
 export const MAT05_ALUR_CARD: MaterialVisualFlowCard = {
@@ -246,6 +253,7 @@ export const MAT06_BERITA_CARD: MaterialNewsEvidenceCard = {
     "Bank Indonesia bersama aparat penegak hukum mengungkap kasus penggantian stiker kode QRIS di tempat umum serta pengiriman gambar QR pembayaran palsu melalui chat. Korban yang terburu-buru menekan bayar tanpa mencocokkan nama merchant pada layar pratinjau akhirnya mengirim dana ke rekening pelaku.",
   pelajaranInti:
     "Mata manusia tidak bisa membaca isi pola kotak kode QR, sehingga layar pratinjau nama penerima sebelum mengetik PIN adalah benteng terakhir uangmu.",
+  rujukanBerita: MAT06_NEWS_REFERENCES,
 };
 
 export const MAT06_ALUR_CARD: MaterialVisualFlowCard = {

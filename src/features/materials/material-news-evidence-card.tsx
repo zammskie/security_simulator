@@ -1,5 +1,6 @@
 import { Newspaper, ShieldCheck } from "lucide-react";
 import type { MaterialNewsEvidenceCard } from "../../types";
+import { MaterialNewsInlineLinks } from "./material-news-references-panel";
 
 export function MaterialNewsEvidenceCardView({
   card,
@@ -69,6 +70,9 @@ export function MaterialNewsEvidenceCardView({
           </div>
         </div>
       </div>
+
+      {/* Daftar Tautan Berita Asli */}
+      <MaterialNewsInlineLinks references={card.rujukanBerita} />
     </div>
   );
 }

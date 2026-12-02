@@ -113,6 +113,14 @@ export interface MaterialNewsFactItem {
   nilai: string;
 }
 
+export interface MaterialNewsReference {
+  id: string;
+  media: string;
+  judul: string;
+  url: string;
+  keterangan?: string;
+}
+
 export interface MaterialNewsEvidenceCard {
   id: string;
   tipe: "berita";
@@ -122,6 +130,7 @@ export interface MaterialNewsEvidenceCard {
   sorotanData: MaterialNewsFactItem[];
   ringkasanKasus: string;
   pelajaranInti: string;
+  rujukanBerita: MaterialNewsReference[];
 }
 
 export interface MaterialVisualFlowStep {

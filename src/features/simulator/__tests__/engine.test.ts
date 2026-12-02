@@ -3616,6 +3616,9 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
     const { MaterialQuizCardView } = await import(
       "../../materials/material-quiz-card"
     );
+    const { StudentMaterialReader } = await import(
+      "../../materials/student-material-reader"
+    );
     const { StudentMaterialsList } = await import(
       "../../materials/student-materials-list"
     );
@@ -3644,12 +3647,48 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
       for (const news of newsCards) {
         assert.ok(news.sumberResmi.trim().length > 5);
         assert.ok(news.sorotanData.length >= 2);
+        assert.ok(
+          news.rujukanBerita.length >= 3,
+          `${news.id} must include at least 3 clickable news/official references`,
+        );
+        for (const ref of news.rujukanBerita) {
+          assert.ok(
+            ref.url.startsWith("https://") && !/\s/.test(ref.url),
+            `${ref.id} must have a valid https:// URL without spaces`,
+          );
+        }
         const html = renderToStaticMarkup(
           React.createElement(MaterialNewsEvidenceCardView, { card: news }),
         );
         assert.ok(html.includes("Sorotan Berita"));
+        assert.ok(html.includes("Baca berita aslinya (3 sumber)"));
+        assert.ok(html.includes('aria-expanded="false"'));
         assert.equal(emojiPattern.test(html), false);
       }
+
+      const matObj = MATERIALS.find((m) => m.id === deck.id)!;
+      const readerHtml = renderToStaticMarkup(
+        React.createElement(StudentMaterialReader, {
+          material: matObj,
+          deck,
+          initialSummary: {
+            materialId: deck.id,
+            status: "belum",
+            completedSectionIds: [],
+            completedSectionCount: 0,
+            totalSectionCount: deck.bagian.length,
+            lastCardIndex: 0,
+            totalCardCount: flat.length,
+            pointsEarned: 0,
+          },
+        }),
+      );
+      assert.equal(
+        readerHtml.includes("Berita &amp; Rujukan Asli"),
+        false,
+        `${deck.id} reader must keep the right column clean (links live only inside the news card)`,
+      );
+      assert.ok(readerHtml.includes("Tujuan Belajar"));
 
       for (const quiz of quizCards) {
         assert.ok(

@@ -4,6 +4,11 @@ import type {
   MaterialScamDissectCard,
   MaterialVisualFlowCard,
 } from "../../types";
+import {
+  MAT01_NEWS_REFERENCES,
+  MAT02_NEWS_REFERENCES,
+  MAT03_NEWS_REFERENCES,
+} from "./news-references";
 
 export const MAT01_BERITA_CARD: MaterialNewsEvidenceCard = {
   id: "mat-01-b1-berita",
@@ -30,6 +35,7 @@ export const MAT01_BERITA_CARD: MaterialNewsEvidenceCard = {
     "Sejak dibentuk Otoritas Jasa Keuangan bersama Satgas PASTI pada November 2024, Indonesia Anti-Scam Centre mencatat ratusan ribu laporan rekening terdampak penipuan daring. Banyak kejadian bermula dari satu akun komunikasi tanpa verifikasi dua langkah yang diambil alih lalu dipakai menghubungi teman dan keluarga korban.",
   pelajaranInti:
     "Satu akun pelajar tanpa verifikasi dua langkah tidak hanya membahayakan pemiliknya, tetapi juga seluruh teman sekelas, guru, dan keluarga di daftar kontaknya.",
+  rujukanBerita: MAT01_NEWS_REFERENCES,
 };
 
 export const MAT01_ALUR_CARD: MaterialVisualFlowCard = {
@@ -131,6 +137,7 @@ export const MAT02_BERITA_CARD: MaterialNewsEvidenceCard = {
     "Edukasi resmi OJK dan Satgas PASTI menegaskan bahwa sebagian besar pembobolan rekening maupun akun di Indonesia berawal dari manipulasi psikologis (social engineering). Pelaku menyamar sebagai kurir ekspedisi, petugas bank, atau staf instansi lalu memasang tenggat hitungan menit agar korban panik.",
   pelajaranInti:
     "Semakin keras lawan bicara mendesakmu bertindak detik ini juga tanpa sempat bertanya kepada orang rumah, semakin kuat indikasi bahwa itu adalah rekayasa sosial.",
+  rujukanBerita: MAT02_NEWS_REFERENCES,
 };
 
 export const MAT02_BEDAH_CARD: MaterialScamDissectCard = {
@@ -221,6 +228,7 @@ export const MAT03_BERITA_CARD: MaterialNewsEvidenceCard = {
     "Kepolisian dan Satgas PASTI berulang kali menerima laporan korban yang tergiur pekerjaan paruh waktu menyukai video atau memberi ulasan toko daring, serta pembeli barang murah yang diajak transfer ke rekening pribadi. Begitu dana keluar dari jalur resmi, pelaku memutus komunikasi.",
   pelajaranInti:
     "Diskon besar di luar aplikasi resmi dan komisi instan dari tugas sepele adalah umpan yang sengaja disiapkan penipu untuk mengincar dana yang jauh lebih besar.",
+  rujukanBerita: MAT03_NEWS_REFERENCES,
 };
 
 export const MAT03_ALUR_CARD: MaterialVisualFlowCard = {

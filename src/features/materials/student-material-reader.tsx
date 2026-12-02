@@ -126,7 +126,7 @@ export function StudentMaterialReader({
         </div>
       </header>
 
-      {/* Tata Letak Pembaca Kartu: Kartu Terpusat (maks 640px) + Panel Tujuan Belajar Bisa Dilipat */}
+      {/* Tata Letak Pembaca Kartu: Kartu Terpusat (maks 640px) + Panel Kanan (Tujuan Belajar & Berita Asli) */}
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="mx-auto w-full max-w-[640px] min-w-0">
           <MaterialCardDeck
@@ -139,7 +139,7 @@ export function StudentMaterialReader({
           />
         </div>
 
-        {/* Di Laptop: tampil di kanan (terbuka default, bisa dilipat). Di HP: turun ke bawah (terlipat default). */}
+        {/* Di Laptop: tampil di kanan (terbuka default). Di HP: turun ke bawah. */}
         <aside className="min-w-0">
           <div className="hidden lg:block">
             <ObjectivesCollapsibleCard
