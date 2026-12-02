@@ -108,12 +108,46 @@ export interface MaterialScamDissectCard {
   segmen: MaterialScamPhraseSegment[];
 }
 
+export interface MaterialNewsFactItem {
+  label: string;
+  nilai: string;
+}
+
+export interface MaterialNewsEvidenceCard {
+  id: string;
+  tipe: "berita";
+  sumberResmi: string;
+  periode: string;
+  judulBerita: string;
+  sorotanData: MaterialNewsFactItem[];
+  ringkasanKasus: string;
+  pelajaranInti: string;
+}
+
+export interface MaterialVisualFlowStep {
+  id: string;
+  langkah: string;
+  tampilanKorban: string;
+  aksiPenipuDiBalikLayar: string;
+  titikPutusAman: string;
+}
+
+export interface MaterialVisualFlowCard {
+  id: string;
+  tipe: "alur_visual";
+  judulAlur: string;
+  instruksi: string;
+  tahap: MaterialVisualFlowStep[];
+}
+
 export type MaterialInteractiveCard =
   | MaterialTextCard
   | MaterialListCard
   | MaterialFlipSummaryCard
   | MaterialQuizCard
-  | MaterialScamDissectCard;
+  | MaterialScamDissectCard
+  | MaterialNewsEvidenceCard
+  | MaterialVisualFlowCard;
 
 export interface MaterialInteractiveSection {
   id: string;
@@ -146,20 +180,23 @@ export interface Material {
   relatedScenarioIds: ScenarioId[];
 }
 
-export type MaterialSummary = Pick<
-  Material,
-  | "id"
-  | "slug"
-  | "order"
-  | "title"
-  | "summary"
-  | "category"
-  | "readingMinutes"
-  | "status"
-  | "updatedAt"
-  | "learningObjectives"
-  | "relatedScenarioIds"
->;
+export interface MaterialSummary
+  extends Pick<
+    Material,
+    | "id"
+    | "slug"
+    | "order"
+    | "title"
+    | "summary"
+    | "category"
+    | "readingMinutes"
+    | "status"
+    | "updatedAt"
+    | "learningObjectives"
+    | "relatedScenarioIds"
+  > {
+  interactiveCardTypes?: MaterialInteractiveCard["tipe"][];
+}
 
 export interface ScenarioPersona {
   displayName: string;

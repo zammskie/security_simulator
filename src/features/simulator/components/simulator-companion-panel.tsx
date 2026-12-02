@@ -1,10 +1,11 @@
 "use client";
 
 import {
-  BookOpen,
   CheckCircle2,
   ClipboardCheck,
+  Lightbulb,
   PauseCircle,
+  PlayCircle,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -22,6 +23,7 @@ export interface SimulatorCompanionPanelProps {
   isSenderInspected: boolean;
   isFileInspected: boolean;
   isInactive: boolean;
+  isPaused?: boolean;
   coachNotes?: readonly StudentCoachNoteItem[];
   seenCoachNoteIds?: ReadonlySet<string>;
   onMarkCoachNotesViewed?: () => void;
@@ -39,6 +41,7 @@ export function SimulatorCompanionPanel({
   isSenderInspected,
   isFileInspected,
   isInactive,
+  isPaused = false,
   coachNotes = [],
   seenCoachNoteIds,
   onMarkCoachNotesViewed,
@@ -51,58 +54,71 @@ export function SimulatorCompanionPanel({
   const shortName =
     persona.displayName.split("—")[0]?.trim() || persona.displayName;
   const isExam = mode === "exam";
+  const isEnded = isInactive && !isPaused;
   const resolvedSeenSet = seenCoachNoteIds ?? new Set<string>();
+  const hasUnreadCoachNotes = coachNotes.some((n) => !resolvedSeenSet.has(n.id));
 
   return (
-    <div className={cn("flex flex-col gap-3.5", compact ? "p-4" : "")}>
-      {/* Info Konteks Simulator & Daftar Catatan Pelatih (Laptop) */}
-      <SurfaceCard
-        className="space-y-3 p-4"
-        data-companion-mode-card={isExam ? "exam" : "edu"}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <span
+    <div className={cn("flex flex-col gap-3", compact ? "p-4" : "")}>
+      {/* Kartu Atas Ringkas: Bar Status Tugas (Asesmen) atau Catatan Pelatih Terpadu (Edukasi Laptop) */}
+      {isExam ? (
+        <SurfaceCard
+          className="flex items-center justify-between gap-2 px-3.5 py-2.5"
+          data-companion-mode-card="exam"
+        >
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-warn-fg">
+            <ClipboardCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Tugas dari Guru</span>
+          </span>
+          <span className="text-[11px] text-fg-muted">1x · Tanpa petunjuk</span>
+        </SurfaceCard>
+      ) : !compact ? (
+        <SurfaceCard
+          className="space-y-2 p-3.5"
+          data-companion-mode-card="edu"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-fg">
+              <Lightbulb className="h-3.5 w-3.5 shrink-0 text-warn-fg" aria-hidden="true" />
+              <span>
+                Catatan Pelatih
+                {coachNotes.length > 0 ? ` (${coachNotes.length})` : ""}
+              </span>
+            </span>
+            {hasUnreadCoachNotes && onMarkCoachNotesViewed ? (
+              <button
+                type="button"
+                data-mark-coach-read-btn="true"
+                onClick={onMarkCoachNotesViewed}
+                className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
+              >
+                Tandai dilihat
+              </button>
+            ) : (
+              <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-semibold text-brand">
+                Latihan
+              </span>
+            )}
+          </div>
+
+          <div
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold",
-              isExam
-                ? "bg-accent-soft text-warn-fg"
-                : "bg-brand-soft text-brand",
+              coachNotes.length > 0 &&
+                "chat-scroll max-h-[250px] overflow-y-auto pr-0.5",
             )}
           >
-            {isExam ? (
-              <>
-                <ClipboardCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Tugas dari Guru</span>
-              </>
-            ) : (
-              <>
-                <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Mode Edukasi</span>
-              </>
-            )}
-          </span>
-        </div>
-        <p className="text-xs leading-relaxed text-fg-muted">
-          {isExam
-            ? "Satu kali pengerjaan tanpa petunjuk. Hasil penilaian dicek oleh gurumu."
-            : compact
-              ? "Buka ikon lampu di bagian atas chat untuk membaca catatan pelatih."
-              : "Catatan pelatih tampil per giliran di bawah ini tanpa mengganggu obrolan."}
-        </p>
-
-        {!isExam && !compact && (
-          <div className="chat-scroll max-h-[290px] overflow-y-auto border-t border-line pt-3 pr-0.5">
             <CoachNotesList
               notes={coachNotes}
               seenNoteIds={resolvedSeenSet}
               onMarkAllViewed={onMarkCoachNotesViewed}
+              hideHeader
             />
           </div>
-        )}
-      </SurfaceCard>
+        </SurfaceCard>
+      ) : null}
 
       {/* Pemeriksaan Bukti Pengirim */}
-      <SurfaceCard className="space-y-3 p-4">
+      <SurfaceCard className="space-y-3 p-3.5">
         <div className="flex items-center gap-3">
           <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent font-display text-sm font-bold text-accent-ink">
             {isExam ? "PK" : "KK"}
@@ -155,13 +171,13 @@ export function SimulatorCompanionPanel({
       </SurfaceCard>
 
       {/* Kontrol Sesi: Akhiri Percakapan selalu ada; Ulangi & Jeda hanya di Mode Edukasi */}
-      <SurfaceCard className="space-y-2 p-4" data-session-controls="true">
+      <SurfaceCard className="space-y-2 p-3.5" data-session-controls="true">
         <p className="text-xs font-bold text-fg">Kontrol Sesi</p>
         <div className="grid gap-2">
           <button
             type="button"
             data-finish-conversation-btn="true"
-            disabled={isInactive}
+            disabled={isEnded}
             onClick={onFinishEarly}
             className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-semibold text-fg transition-colors hover:border-brand hover:text-brand disabled:cursor-not-allowed disabled:opacity-55"
           >
@@ -184,12 +200,27 @@ export function SimulatorCompanionPanel({
               {onPause && (
                 <button
                   type="button"
-                  disabled={isInactive}
+                  data-pause-toggle-btn="true"
+                  disabled={isEnded}
                   onClick={onPause}
-                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-semibold text-fg-muted transition-colors hover:border-line-strong hover:text-fg disabled:cursor-not-allowed disabled:opacity-55"
+                  className={cn(
+                    "inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-55",
+                    isPaused
+                      ? "border-brand bg-brand font-bold text-white hover:opacity-95"
+                      : "border-line bg-canvas font-semibold text-fg-muted hover:border-line-strong hover:text-fg",
+                  )}
                 >
-                  <PauseCircle className="h-3.5 w-3.5 shrink-0" />
-                  <span>Jeda</span>
+                  {isPaused ? (
+                    <>
+                      <PlayCircle className="h-3.5 w-3.5 shrink-0" />
+                      <span>Lanjutkan</span>
+                    </>
+                  ) : (
+                    <>
+                      <PauseCircle className="h-3.5 w-3.5 shrink-0" />
+                      <span>Jeda</span>
+                    </>
+                  )}
                 </button>
               )}
             </div>

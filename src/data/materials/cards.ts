@@ -2,6 +2,30 @@ import type {
   MaterialInteractiveCard,
   MaterialInteractiveDeck,
 } from "../../types";
+import {
+  MAT01_ALUR_CARD,
+  MAT01_BERITA_CARD,
+  MAT01_KUIS_CARD,
+  MAT02_BEDAH_CARD,
+  MAT02_BERITA_CARD,
+  MAT02_KUIS_CARD,
+  MAT03_ALUR_CARD,
+  MAT03_BEDAH_CARD,
+  MAT03_BERITA_CARD,
+  MAT03_KUIS_CARD,
+} from "./interactive-extras-1";
+import {
+  MAT04_BEDAH_CARD,
+  MAT04_BERITA_CARD,
+  MAT04_KUIS_CARD,
+  MAT05_ALUR_CARD,
+  MAT05_BEDAH_CARD,
+  MAT05_BERITA_CARD,
+  MAT05_KUIS_CARD,
+  MAT06_ALUR_CARD,
+  MAT06_BERITA_CARD,
+  MAT06_KUIS_CARD,
+} from "./interactive-extras-2";
 
 /**
  * Dek Kartu Pendek Berurutan untuk 6 Materi Keamanan Digital (Tahap 1).
@@ -23,6 +47,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
             label: "Pengantar",
             isi: "Sebagai siswa Broadcasting dan Perfilman, kamu memakai HP dan laptop setiap hari untuk ngobrol, mengunggah karya, sampai bertransaksi. Keamanan digital bukan cuma urusan programmer, melainkan kebiasaan harian menjaga akun, perangkat, dan data pribadimu.",
           },
+          MAT01_BERITA_CARD,
           {
             id: "mat-01-b1-k2",
             tipe: "teks",
@@ -55,6 +80,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
             label: "Contoh kejadian",
             isi: "Seorang siswa memakai kata sandi yang sama di banyak situs dan belum mengaktifkan verifikasi dua langkah. Saat akunnya diambil alih, pelaku mengirim pesan pinjam uang ke teman sekelasnya karena tidak ada lapisan pelindung kedua.",
           },
+          MAT01_ALUR_CARD,
         ],
       },
       {
@@ -71,6 +97,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
               "Jangan langsung menuruti pesan mendesak sebelum memeriksa kebenarannya.",
             ],
           },
+          MAT01_KUIS_CARD,
           {
             id: "mat-01-b3-k2",
             tipe: "balik",
@@ -114,6 +141,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
             label: "Pengantar",
             isi: "Rekayasa sosial (social engineering) adalah cara memanipulasi seseorang supaya sukarela melakukan hal yang merugikan dirinya sendiri, seperti memasang berkas berbahaya atau menyerahkan kode rahasia. Penipu tidak perlu membobol sistem HP kalau berhasil membujukmu membukakan pintunya.",
           },
+          MAT02_BERITA_CARD,
           {
             id: "mat-02-b1-k2",
             tipe: "daftar",
@@ -142,6 +170,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
             label: "Contoh kejadian",
             isi: "Pengirim pesan memakai foto profil berseragam dan bicara tegas supaya siswa sungkan menolak atau bertanya. Penipu sengaja memanfaatkan sopan santun siswa untuk melewati proses pengecekan.",
           },
+          MAT02_BEDAH_CARD,
         ],
       },
       {
@@ -158,6 +187,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
               "Ceritakan pesan mencurigakan kepada wali kelas, guru, atau orang tua.",
             ],
           },
+          MAT02_KUIS_CARD,
           {
             id: "mat-02-b3-k2",
             tipe: "balik",
@@ -201,6 +231,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
             label: "Pengantar",
             isi: "Jebakan digital sekarang tidak selalu berupa situs palsu. Banyak kasus berawal dari obrolan biasa di marketplace atau chat yang pelan-pelan mengajakmu keluar dari jalur transaksi resmi.",
           },
+          MAT03_BERITA_CARD,
           {
             id: "mat-03-b1-k2",
             tipe: "teks",
@@ -217,12 +248,14 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
             tipe: "teks",
             isi: "Pada modus kerja paruh waktu palsu (task scam), pelaku sengaja membayar komisi kecil di 1 sampai 2 tugas awal agar kamu percaya. Setelah itu, kamu diminta menyetor uang deposit yang makin besar untuk membuka tugas berikutnya.",
           },
+          MAT03_ALUR_CARD,
           {
             id: "mat-03-b2-k2",
             tipe: "teks",
             label: "Contoh kejadian",
             isi: "Penjual perlengkapan kamera menawarkan potongan Rp150.000 asal pembeli membatalkan pesanan di aplikasi dan transfer ke rekening pribadi. Diskon itu dipakai sebagai umpan agar uang keluar dari perlindungan rekening bersama.",
           },
+          MAT03_BEDAH_CARD,
         ],
       },
       {
@@ -239,6 +272,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
               "Periksa kembali nama penerima dan domain resmi sebelum konfirmasi bayar.",
             ],
           },
+          MAT03_KUIS_CARD,
           {
             id: "mat-03-b3-k2",
             tipe: "balik",
@@ -282,6 +316,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
             label: "Pengantar",
             isi: "Kode OTP (One-Time Password) adalah kode sekali pakai yang dikirim ke SMS atau email untuk memastikan kamulah pemilik sah akun. Siapa pun yang mendapat kode ini bisa mengambil alih akunmu dalam hitungan detik.",
           },
+          MAT04_BERITA_CARD,
           {
             id: "mat-04-b1-k2",
             tipe: "teks",
@@ -313,6 +348,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
             label: "Contoh kejadian",
             isi: "Korban dihubungi akun berlogo perusahaan dan diminta menyebut 6 digit kode SMS supaya akunnya tidak terblokir. Padahal kode itu dipakai pelaku untuk login ke akun korban dari HP baru.",
           },
+          MAT04_BEDAH_CARD,
         ],
       },
       {
@@ -329,6 +365,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
               "Cek menu perangkat tertaut dan keluarkan perangkat asing bila merasa curiga.",
             ],
           },
+          MAT04_KUIS_CARD,
           {
             id: "mat-04-b3-k2",
             tipe: "balik",
@@ -372,6 +409,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
             label: "Pengantar",
             isi: "Salah satu modus paling marak adalah pengiriman berkas aplikasi (.apk) yang disamarkan menjadi foto paket kurir, undangan, atau surat sekolah. Ada juga modus menyamar teknisi untuk meminta kendali jarak jauh ke HP kamu.",
           },
+          MAT05_BERITA_CARD,
           {
             id: "mat-05-b1-k2",
             tipe: "teks",
@@ -393,6 +431,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
               "Izin Aksesibilitas: melihat isi layar dan mengetuk tombol sendiri secara otomatis.",
             ],
           },
+          MAT05_ALUR_CARD,
           {
             id: "mat-05-b2-k2",
             tipe: "teks",
@@ -404,6 +443,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
             label: "Contoh kejadian",
             isi: "Pengirim mengaku label paket luntur lalu menyuruh korban membuka file .apk dan menyalakan izin agar foto resi tampil. Padahal menampilkan foto sama sekali tidak butuh izin SMS, Notifikasi, atau Aksesibilitas.",
           },
+          MAT05_BEDAH_CARD,
         ],
       },
       {
@@ -420,6 +460,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
               "Pastikan izin pasang dari sumber tidak dikenal (Unknown Sources) tetap mati.",
             ],
           },
+          MAT05_KUIS_CARD,
           {
             id: "mat-05-b3-k2",
             tipe: "balik",
@@ -463,6 +504,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
             label: "Pengantar",
             isi: "Cara paling ampuh mematahkan tipuan adalah mengecek lewat jalur terpisah yang kamu buka sendiri. Jangan pernah memakai nomor atau tautan pemberian pengirim pesan untuk membuktikan keaslian dirinya.",
           },
+          MAT06_BERITA_CARD,
           {
             id: "mat-06-b1-k2",
             tipe: "teks",
@@ -489,6 +531,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
             label: "Contoh kejadian",
             isi: "Saat memindai QR kiriman chat untuk bayar iuran, layar e-wallet justru menampilkan nama toko pribadi di kota lain. Kebiasaan membaca nama merchant sebelum memasukkan PIN menyelamatkan uang dari salah kirim.",
           },
+          MAT06_ALUR_CARD,
         ],
       },
       {
@@ -505,6 +548,7 @@ export const MATERIAL_CARD_DECKS: readonly MaterialInteractiveDeck[] = [
               "Simpan kontak resmi sekolah agar mudah melakukan cek silang kapan saja.",
             ],
           },
+          MAT06_KUIS_CARD,
           {
             id: "mat-06-b3-k2",
             tipe: "balik",

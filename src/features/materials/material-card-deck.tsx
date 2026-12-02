@@ -13,8 +13,13 @@ import { flattenMaterialDeck } from "../../data/materials/cards";
 import { cn } from "../../lib/cn";
 import type { ComputedMaterialProgressSummary } from "../../lib/services/material-progress-store";
 import type { MaterialCategory, MaterialInteractiveDeck } from "../../types";
+import { MaterialCardStepStrip } from "./material-card-step-strip";
+import { MaterialNewsEvidenceCardView } from "./material-news-evidence-card";
+import { MaterialQuizCardView } from "./material-quiz-card";
+import { MaterialScamDissectCardView } from "./material-scam-dissect-card";
 import { MaterialTakeawayFlipCard } from "./material-takeaway-flip-card";
 import { MATERIAL_TOPIC_THEMES } from "./material-topic-theme";
+import { MaterialVisualFlowCardView } from "./material-visual-flow-card";
 
 export function MaterialCardDeck({
   materialId,
@@ -169,6 +174,28 @@ export function MaterialCardDeck({
     }
   }
 
+  async function handleJumpToCard(targetIndex: number) {
+    if (
+      targetIndex === currentIndex ||
+      targetIndex < 0 ||
+      targetIndex >= flatCards.length
+    ) {
+      return;
+    }
+    const dwellMs = getElapsedDwellMs();
+    const cardId = entry.card.id;
+    setCurrentIndex(targetIndex);
+
+    const data = await postProgress({
+      action: "checkpoint",
+      materialId,
+      lastCardIndex: targetIndex,
+      cardId,
+      dwellMs,
+    });
+    applySummary(data?.summary);
+  }
+
   async function handleRestart() {
     setCurrentIndex(0);
     const data = await postProgress({
@@ -225,6 +252,12 @@ export function MaterialCardDeck({
             style={{ width: `${progressPct}%` }}
           />
         </div>
+
+        <MaterialCardStepStrip
+          entries={flatCards}
+          currentIndex={currentIndex}
+          onSelectIndex={(idx) => void handleJumpToCard(idx)}
+        />
       </div>
 
       {/* Satu Kartu per Layar (mendukung geser kiri/kanan tambahan di HP) */}
@@ -290,8 +323,24 @@ export function MaterialCardDeck({
           </div>
         )}
 
+        {entry.card.tipe === "berita" && (
+          <MaterialNewsEvidenceCardView key={entry.card.id} card={entry.card} />
+        )}
+
+        {entry.card.tipe === "alur_visual" && (
+          <MaterialVisualFlowCardView key={entry.card.id} card={entry.card} />
+        )}
+
+        {entry.card.tipe === "bedah_pesan" && (
+          <MaterialScamDissectCardView key={entry.card.id} card={entry.card} />
+        )}
+
+        {entry.card.tipe === "kuis" && (
+          <MaterialQuizCardView key={entry.card.id} card={entry.card} />
+        )}
+
         {entry.card.tipe === "balik" && (
-          <MaterialTakeawayFlipCard card={entry.card} />
+          <MaterialTakeawayFlipCard key={entry.card.id} card={entry.card} />
         )}
       </SurfaceCard>
 

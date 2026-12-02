@@ -13,27 +13,28 @@ export interface CoachNotesListProps {
   notes: readonly StudentCoachNoteItem[];
   seenNoteIds: ReadonlySet<string>;
   onMarkAllViewed?: () => void;
+  hideHeader?: boolean;
   className?: string;
 }
 
 /**
- * Daftar Catatan Pelatih (terbaru di atas) untuk kartu Mode Edukasi di panel kanan (laptop)
+ * Daftar Catatan Pelatih (terbaru di atas) untuk kartu Catatan Pelatih di panel kanan (laptop)
  * dan lembar bawah header chat (HP). Penanda "baru" hilang setelah dilihat siswa.
  */
 export function CoachNotesList({
   notes,
   seenNoteIds,
   onMarkAllViewed,
+  hideHeader = false,
   className,
 }: CoachNotesListProps) {
   if (notes.length === 0) {
     return (
       <p
         data-coach-notes-empty="true"
-        className="rounded-xl border border-dashed border-line bg-canvas/70 px-3 py-2.5 text-xs leading-relaxed text-fg-muted"
+        className="text-xs leading-relaxed text-fg-muted"
       >
-        Catatan pelatih muncul sesuai giliran obrolan saat ada petunjuk yang perlu
-        diperhatikan.
+        Belum ada catatan. Petunjuk taktik muncul setelah kamu membalas pesan.
       </p>
     );
   }
@@ -51,25 +52,27 @@ export function CoachNotesList({
         }
       }}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-fg">
-          <Lightbulb className="h-3.5 w-3.5 shrink-0 text-warn-fg" aria-hidden="true" />
-          <span>Catatan pelatih ({notes.length})</span>
-        </span>
-        {hasUnread && onMarkAllViewed && (
-          <button
-            type="button"
-            data-mark-coach-read-btn="true"
-            onClick={(e) => {
-              e.stopPropagation();
-              onMarkAllViewed();
-            }}
-            className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
-          >
-            Tandai dilihat
-          </button>
-        )}
-      </div>
+      {!hideHeader && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-fg">
+            <Lightbulb className="h-3.5 w-3.5 shrink-0 text-warn-fg" aria-hidden="true" />
+            <span>Catatan pelatih ({notes.length})</span>
+          </span>
+          {hasUnread && onMarkAllViewed && (
+            <button
+              type="button"
+              data-mark-coach-read-btn="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMarkAllViewed();
+              }}
+              className="cursor-pointer text-[11px] font-bold text-brand hover:underline"
+            >
+              Tandai dilihat
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="space-y-2">
         {newestFirst.map((note) => {

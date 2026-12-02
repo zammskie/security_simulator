@@ -1,6 +1,11 @@
+import {
+  flattenMaterialDeck,
+  getMaterialCardDeck,
+} from "../../data/materials/cards";
 import type {
   AttemptView,
   Material,
+  MaterialInteractiveCard,
   MaterialSummary,
   Scenario,
   ScenarioBriefing,
@@ -51,6 +56,18 @@ export function toEduAttemptView(
 }
 
 export function toMaterialSummary(material: Material): MaterialSummary {
+  const deck = getMaterialCardDeck(material.id);
+  const interactiveCardTypes: MaterialInteractiveCard["tipe"][] = [];
+  if (deck) {
+    const seen = new Set<MaterialInteractiveCard["tipe"]>();
+    for (const entry of flattenMaterialDeck(deck)) {
+      if (!seen.has(entry.card.tipe)) {
+        seen.add(entry.card.tipe);
+        interactiveCardTypes.push(entry.card.tipe);
+      }
+    }
+  }
+
   return {
     id: material.id,
     slug: material.slug,
@@ -63,6 +80,7 @@ export function toMaterialSummary(material: Material): MaterialSummary {
     updatedAt: material.updatedAt,
     learningObjectives: material.learningObjectives,
     relatedScenarioIds: material.relatedScenarioIds,
+    interactiveCardTypes,
   };
 }
 

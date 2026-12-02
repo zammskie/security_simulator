@@ -59,7 +59,7 @@ export interface StudentCoachNoteItem {
 export interface StudentConversationSessionView {
   sessionId: string;
   scenarioId: ScenarioId;
-  uiStatus: "IN_PROGRESS" | "COMPLETED" | "ABANDONED";
+  uiStatus: "IN_PROGRESS" | "PAUSED" | "COMPLETED" | "ABANDONED";
   messages: StudentDisplayMessage[];
   coachNotes: StudentCoachNoteItem[];
   callLogSummaries: SanitizedCallLogSummary[];
@@ -222,8 +222,10 @@ function buildStudentSessionView(
   const maxCalls = readMaxCallsPerSession();
   const callCount = session.callCount ?? 0;
   const callSequence = session.callSequence ?? 0;
+  const isPaused = session.status === "IN_PROGRESS" && Boolean(session.isPaused);
   const canStartCall =
     session.status === "IN_PROGRESS" &&
+    !isPaused &&
     !session.activeCall &&
     callCount < maxCalls;
   const voiceTimeoutMs = readVoiceReadyTimeoutMs();
@@ -231,8 +233,11 @@ function buildStudentSessionView(
   return {
     sessionId: session.sessionId,
     scenarioId: session.scenarioId,
-    uiStatus:
-      session.status === "NOT_STARTED" ? "IN_PROGRESS" : session.status,
+    uiStatus: isPaused
+      ? "PAUSED"
+      : session.status === "NOT_STARTED"
+        ? "IN_PROGRESS"
+        : session.status,
     messages: sanitizeMessagesForStudentView(session.allMessages, {
       includeCoachHint: true,
       pendingCallOffer,
@@ -449,6 +454,15 @@ export async function handleStudentConversationHttpPost(params: {
 
   // 1B. Pembukaan panggilan telepon terpadu (baik siswa menelepon lebih dulu maupun penipu menelepon)
   if (action === "start_call") {
+    if (currentSession.isPaused) {
+      return {
+        status: 409,
+        body: {
+          ok: false,
+          error: "Sesi sedang dijeda. Tekan Lanjutkan untuk meneruskan percakapan.",
+        },
+      };
+    }
     const direction: CallInitiatorDirection =
       params.body.initiator === "student"
         ? "student_initiated"
@@ -650,21 +664,30 @@ export async function handleStudentConversationHttpPost(params: {
       }
       updatedSession = {
         ...updatedSession,
+        isPaused: false,
         activeCall: false,
         pendingCallOffer: false,
       };
     } else if (kind === "pause_session") {
       if (currentSession.status === "IN_PROGRESS") {
-        updatedSession = runtime.recordAction({
-          sessionId: currentSession.sessionId,
-          action: { type: "ABANDON_SESSION" },
-        });
+        updatedSession = {
+          ...currentSession,
+          isPaused: true,
+          activeCall: false,
+          pendingCallOffer: false,
+        };
       }
-      updatedSession = {
-        ...updatedSession,
-        activeCall: false,
-        pendingCallOffer: false,
-      };
+    } else if (kind === "resume_paused_session") {
+      if (
+        currentSession.status === "IN_PROGRESS" ||
+        (currentSession.status === "ABANDONED" && !currentSession.endingStatus)
+      ) {
+        updatedSession = {
+          ...currentSession,
+          status: "IN_PROGRESS",
+          isPaused: false,
+        };
+      }
     } else if (kind === "commit_call_log") {
       const parsedCall = parseIncomingCallLogPayload(
         params.body.callLog,
@@ -780,6 +803,16 @@ export async function handleStudentConversationHttpPost(params: {
   }
 
   // 3. Giliran pesan chat / telepon siswa
+  if (currentSession.isPaused) {
+    return {
+      status: 409,
+      body: {
+        ok: false,
+        error: "Sesi sedang dijeda. Tekan Lanjutkan untuk meneruskan percakapan.",
+      },
+    };
+  }
+
   const rawStudentText =
     typeof params.body.studentMessage === "string"
       ? params.body.studentMessage.trim()

@@ -1,14 +1,50 @@
 import Link from "next/link";
-import { ArrowRight, Clock, MessageSquareText } from "lucide-react";
+import {
+  ArrowRight,
+  Clock,
+  HelpCircle,
+  Layers,
+  MessageSquareText,
+  Newspaper,
+  Search,
+} from "lucide-react";
 import { ButtonLink } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { formatDate } from "../../lib/format";
-import type { MaterialReadingStatus, StudentMaterialState } from "../../types";
+import type {
+  MaterialInteractiveCard,
+  MaterialReadingStatus,
+  StudentMaterialState,
+} from "../../types";
 import {
   MATERIAL_TOPIC_THEMES,
   MaterialReadingStatusLabel,
   MaterialTopicTile,
 } from "./material-topic-theme";
+
+const FEATURE_BADGE_MAP: Partial<
+  Record<
+    MaterialInteractiveCard["tipe"],
+    { label: string; icon: "berita" | "alur" | "bedah" | "kuis" }
+  >
+> = {
+  berita: { label: "Berita & Data Resmi", icon: "berita" },
+  alur_visual: { label: "Ilustrasi Alur", icon: "alur" },
+  bedah_pesan: { label: "Bedah Pesan", icon: "bedah" },
+  kuis: { label: "Kuis Situasi", icon: "kuis" },
+};
+
+function FeatureBadgeIcon({
+  icon,
+}: {
+  icon: "berita" | "alur" | "bedah" | "kuis";
+}) {
+  const cls = "h-3 w-3 shrink-0";
+  if (icon === "berita") return <Newspaper className={cls} aria-hidden="true" />;
+  if (icon === "alur") return <Layers className={cls} aria-hidden="true" />;
+  if (icon === "bedah") return <Search className={cls} aria-hidden="true" />;
+  return <HelpCircle className={cls} aria-hidden="true" />;
+}
 
 export function resolveMaterialItemStatus(
   item: StudentMaterialState,
@@ -107,6 +143,28 @@ export function MaterialCatalogCard({
         <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-fg-muted">
           {material.summary}
         </p>
+
+        {material.interactiveCardTypes &&
+          material.interactiveCardTypes.length > 0 && (
+            <div
+              data-material-feature-badges={material.id}
+              className="mt-3 flex flex-wrap items-center gap-1.5"
+            >
+              {material.interactiveCardTypes.map((cardType) => {
+                const badge = FEATURE_BADGE_MAP[cardType];
+                if (!badge) return null;
+                return (
+                  <span
+                    key={cardType}
+                    className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas px-2 py-0.5 text-[11px] font-semibold text-fg-muted"
+                  >
+                    <FeatureBadgeIcon icon={badge.icon} />
+                    <span>{badge.label}</span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
       </div>
 
       <div className="mt-4 space-y-2.5">

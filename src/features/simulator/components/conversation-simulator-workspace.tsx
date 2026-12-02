@@ -147,7 +147,8 @@ export function ConversationSimulatorWorkspace({
         Date.now() - parsed.savedAtMs <= MAX_ACTIVE_SESSION_IDLE_MS &&
         parsed.sessionView &&
         parsed.sessionView.scenarioId === scenarioId &&
-        parsed.sessionView.uiStatus === "IN_PROGRESS";
+        (parsed.sessionView.uiStatus === "IN_PROGRESS" ||
+          parsed.sessionView.uiStatus === "PAUSED");
 
       if (!isFreshSameUser || !parsed.sessionView) {
         window.sessionStorage.removeItem(storageKey);
@@ -218,7 +219,10 @@ export function ConversationSimulatorWorkspace({
     if (!sessionView) return;
     const storageKey = getActiveSessionStorageKey(scenarioId, userId);
     try {
-      if (sessionView.uiStatus === "IN_PROGRESS") {
+      if (
+        sessionView.uiStatus === "IN_PROGRESS" ||
+        sessionView.uiStatus === "PAUSED"
+      ) {
         const snapshot: PersistedActiveSimulatorSnapshotV3 = {
           userId,
           savedAtMs: Date.now(),
@@ -243,10 +247,17 @@ export function ConversationSimulatorWorkspace({
     const studentTurnCount = sessionView.messages.filter(
       (m) => m.sender === "student",
     ).length;
-    if (studentTurnCount === 0 && sessionView.uiStatus === "IN_PROGRESS") return;
+    if (
+      studentTurnCount === 0 &&
+      (sessionView.uiStatus === "IN_PROGRESS" ||
+        sessionView.uiStatus === "PAUSED")
+    ) {
+      return;
+    }
 
     const status: "in_progress" | "completed" | "abandoned" =
-      sessionView.uiStatus === "IN_PROGRESS"
+      sessionView.uiStatus === "IN_PROGRESS" ||
+      sessionView.uiStatus === "PAUSED"
         ? "in_progress"
         : sessionView.uiStatus === "ABANDONED"
           ? "abandoned"
@@ -291,7 +302,13 @@ export function ConversationSimulatorWorkspace({
   }
 
   const isBriefingOpen = sessionView === null;
-  const isInactive = !sessionView || sessionView.uiStatus !== "IN_PROGRESS";
+  const isPaused = sessionView?.uiStatus === "PAUSED";
+  const isEnded = Boolean(
+    sessionView &&
+      (sessionView.uiStatus === "COMPLETED" ||
+        sessionView.uiStatus === "ABANDONED"),
+  );
+  const isInactive = isBriefingOpen || isPaused || isEnded;
   const briefingView = resolvePreChatBriefingView(pkg, apkTrap.mode);
 
   function triggerInitialWalletHighlight() {
@@ -671,7 +688,8 @@ export function ConversationSimulatorWorkspace({
     cancelInFlightTurn();
     if (
       sessionView &&
-      sessionView.uiStatus === "IN_PROGRESS" &&
+      (sessionView.uiStatus === "IN_PROGRESS" ||
+        sessionView.uiStatus === "PAUSED") &&
       apkTrap.mode === "edu"
     ) {
       const studentTurnCount = sessionView.messages.filter(
@@ -709,16 +727,25 @@ export function ConversationSimulatorWorkspace({
     setErrorMessage(null);
   }
 
-  function handlePauseOrExitSession() {
-    if (!sessionView || isInactive) return;
+  async function handleTogglePauseSession() {
+    if (!sessionView || isEnded) return;
+    if (isPaused) {
+      setErrorMessage(null);
+      await postUiAction("resume_paused_session");
+      setFocusTrigger((n) => n + 1);
+      return;
+    }
     cancelInFlightTurn();
     setIsTyping(false);
     setPendingStudentMsg(null);
-    void postUiAction("pause_session");
+    setIsVoiceCallActive(false);
+    setLastCallAction("NONE");
+    getCallAudioSingleton().hangup();
+    await postUiAction("pause_session");
   }
 
   function handleFinishEarly() {
-    if (!sessionView || isInactive) return;
+    if (!sessionView || isEnded) return;
     cancelInFlightTurn();
     setIsTyping(false);
     setPendingStudentMsg(null);
@@ -747,13 +774,14 @@ export function ConversationSimulatorWorkspace({
         sessionView?.inspectedClues.includes("file"),
     ),
     isInactive,
+    isPaused,
     coachNotes: activeCoachNotes,
     seenCoachNoteIds,
     onMarkCoachNotesViewed: handleMarkCoachNotesViewed,
     onInspectSender: handleInspectSenderProfile,
     onRestart: handleRestartSession,
     onFinishEarly: handleFinishEarly,
-    onPause: handlePauseOrExitSession,
+    onPause: () => void handleTogglePauseSession(),
   };
 
   return (
@@ -815,7 +843,7 @@ export function ConversationSimulatorWorkspace({
                   mode={apkTrap.mode}
                   hud={sessionView?.hud ?? apkTrap.hud}
                   decisions={apkTrap.decisions}
-                  isEnded={isInactive}
+                  isEnded={isEnded}
                   highlightWallet={highlightWalletOnce}
                 />
               ) : null
@@ -897,6 +925,28 @@ export function ConversationSimulatorWorkspace({
             </div>
           )}
 
+          {isPaused && !sessionView?.endingSummary && (
+            <div
+              data-session-paused-banner="true"
+              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2 px-4 py-2.5 text-xs text-fg"
+            >
+              <div>
+                <p className="font-bold text-fg">Sesi sedang dijeda</p>
+                <p className="mt-0.5 text-fg-muted">
+                  Riwayat obrolan tersimpan. Tekan Lanjutkan kapan saja untuk meneruskan percakapan.
+                </p>
+              </div>
+              <button
+                type="button"
+                data-resume-paused-banner-btn="true"
+                onClick={() => void handleTogglePauseSession()}
+                className="inline-flex min-h-9 cursor-pointer items-center justify-center rounded-xl bg-brand px-3.5 py-1.5 text-xs font-bold text-white transition-opacity hover:opacity-95"
+              >
+                Lanjutkan
+              </button>
+            </div>
+          )}
+
           {/* Kolom Ketik Menempel di Bawah dengan Fokus Terkunci */}
           <ChatComposerBar
             id="simulator-free-text-input"
@@ -909,11 +959,13 @@ export function ConversationSimulatorWorkspace({
             placeholder={
               isBriefingOpen
                 ? "Tekan Mulai untuk membuka percakapan"
-                : isInactive
-                  ? "Percakapan selesai. Ketuk Ulangi untuk mencoba lagi."
-                  : isVoiceCallActive
-                    ? "Sedang di dalam panggilan telepon"
-                    : "Ketik balasanmu"
+                : isPaused
+                  ? "Sesi sedang dijeda. Tekan Lanjutkan untuk membalas pesan."
+                  : isEnded
+                    ? "Percakapan selesai. Ketuk Ulangi untuk mencoba lagi."
+                    : isVoiceCallActive
+                      ? "Sedang di dalam panggilan telepon"
+                      : "Ketik balasanmu"
             }
           />
         </div>

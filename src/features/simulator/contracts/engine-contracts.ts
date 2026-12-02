@@ -275,6 +275,8 @@ export interface SimulatorSessionState {
   callSequence?: number;
   /** Menandai apakah panggilan telepon sedang berlangsung saat ini. */
   activeCall?: boolean;
+  /** Menandai apakah sesi sedang dijeda sementara oleh siswa dan dapat dilanjutkan kembali. */
+  isPaused?: boolean;
   /** Ringkasan panggilan terakhir yang telah selesai untuk konteks internal prompt AI di server. */
   lastCompletedCall?: {
     startedAt: string;

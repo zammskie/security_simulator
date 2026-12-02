@@ -3504,11 +3504,11 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
       writerStore.completeSectionFromClient("student-refresh", {
         materialId: "mat-01",
         sectionId: "b1",
-        nextCardIndex: 3,
+        nextCardIndex: 4,
       });
       writerStore.saveCheckpointFromClient("student-refresh", {
         materialId: "mat-01",
-        lastCardIndex: 4,
+        lastCardIndex: 5,
         cardId: "mat-01-b2-k2",
         dwellMs: 3400,
       });
@@ -3519,7 +3519,7 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
         seedFromMockReads: false,
       });
       const summary = reloadedStore.getMaterialSummary("student-refresh", "mat-01");
-      assert.equal(summary.lastCardIndex, 4);
+      assert.equal(summary.lastCardIndex, 5);
       assert.equal(summary.status, "sedang");
       assert.equal(summary.completedSectionCount, 1);
 
@@ -3534,8 +3534,8 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
         }),
       );
       assert.ok(
-        readerHtml.includes("5 dari 7"),
-        "Reader must resume directly at card 5 of 7 (index 4) after reload",
+        readerHtml.includes("6 dari 10"),
+        "Reader must resume directly at card 6 of 10 (index 5) after reload",
       );
       assert.ok(readerHtml.includes('data-active-card-id="mat-01-b2-k2"'));
       assert.ok(readerHtml.includes("Kembali ke Materi"));
@@ -3593,6 +3593,113 @@ describe("MATERIALS INTERACTIVE CARDS TAHAP 1 & CATALOG REDESIGN INVARIANTS", ()
     } finally {
       if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
     }
+  });
+
+  it("TEST 63B: All 6 decks include real news/data cards and interactive cards that render cleanly via SSR", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const {
+      MATERIAL_CARD_DECKS,
+      MATERIALS,
+      flattenMaterialDeck,
+    } = await import("../../../data/materials");
+    const { toMaterialSummary } = await import("../../../lib/services/mappers");
+    const { MaterialNewsEvidenceCardView } = await import(
+      "../../materials/material-news-evidence-card"
+    );
+    const { MaterialVisualFlowCardView } = await import(
+      "../../materials/material-visual-flow-card"
+    );
+    const { MaterialScamDissectCardView } = await import(
+      "../../materials/material-scam-dissect-card"
+    );
+    const { MaterialQuizCardView } = await import(
+      "../../materials/material-quiz-card"
+    );
+    const { StudentMaterialsList } = await import(
+      "../../materials/student-materials-list"
+    );
+
+    const emojiPattern = /\p{Extended_Pictographic}/u;
+
+    for (const deck of MATERIAL_CARD_DECKS) {
+      const flat = flattenMaterialDeck(deck);
+      const newsCards = flat
+        .map((e) => e.card)
+        .filter((c) => c.tipe === "berita");
+      const quizCards = flat
+        .map((e) => e.card)
+        .filter((c) => c.tipe === "kuis");
+      const visualOrDissect = flat
+        .map((e) => e.card)
+        .filter((c) => c.tipe === "alur_visual" || c.tipe === "bedah_pesan");
+
+      assert.ok(newsCards.length >= 1, `${deck.id} must include a 'berita' card`);
+      assert.ok(quizCards.length >= 1, `${deck.id} must include a 'kuis' card`);
+      assert.ok(
+        visualOrDissect.length >= 1,
+        `${deck.id} must include 'alur_visual' or 'bedah_pesan'`,
+      );
+
+      for (const news of newsCards) {
+        assert.ok(news.sumberResmi.trim().length > 5);
+        assert.ok(news.sorotanData.length >= 2);
+        const html = renderToStaticMarkup(
+          React.createElement(MaterialNewsEvidenceCardView, { card: news }),
+        );
+        assert.ok(html.includes("Sorotan Berita"));
+        assert.equal(emojiPattern.test(html), false);
+      }
+
+      for (const quiz of quizCards) {
+        assert.ok(
+          quiz.pilihan.some((p) => p.id === quiz.jawabanBenarId),
+          `${quiz.id} must have a valid jawabanBenarId`,
+        );
+        const html = renderToStaticMarkup(
+          React.createElement(MaterialQuizCardView, { card: quiz }),
+        );
+        assert.ok(html.includes("Kuis Kilat Situasi"));
+      }
+
+      for (const card of visualOrDissect) {
+        if (card.tipe === "alur_visual") {
+          assert.ok(card.tahap.length >= 3);
+          const html = renderToStaticMarkup(
+            React.createElement(MaterialVisualFlowCardView, { card }),
+          );
+          assert.ok(html.includes("Ilustrasi Alur Kejadian"));
+          assert.ok(html.includes("Di Layar HP Korban"));
+          assert.ok(html.includes("Di Balik Layar Penipu"));
+        } else {
+          assert.ok(card.segmen.some((s) => s.tandaBahaya));
+          const html = renderToStaticMarkup(
+            React.createElement(MaterialScamDissectCardView, { card }),
+          );
+          assert.ok(html.includes("Bedah Pesan Mencurigakan"));
+        }
+      }
+    }
+
+    const catalogItems = MATERIALS.map((m) => ({
+      material: toMaterialSummary(m),
+      status: "belum" as const,
+      completedSectionCount: 0,
+      totalSectionCount: 3,
+      lastCardIndex: 0,
+      totalCardCount: 9,
+      pointsEarned: 0,
+    }));
+    const listHtml = renderToStaticMarkup(
+      React.createElement(StudentMaterialsList, {
+        items: catalogItems,
+        materialPointsTotal: 0,
+      }),
+    );
+    assert.ok(listHtml.includes("Berita &amp; Data Resmi"));
+    assert.ok(listHtml.includes("Ilustrasi Alur"));
+    assert.ok(listHtml.includes("Bedah Pesan"));
+    assert.ok(listHtml.includes("Kuis Situasi"));
   });
 });
 
@@ -5676,7 +5783,25 @@ describe("UNIFIED CALL VOICE (PUCK), WA CALL LOG, COACH NOTE PANEL & NO-SCROLL P
     );
     assert.equal(examFeedHtml.includes("data-mobile-coach-btn"), false);
 
-    // Desktop right panel renders CoachNotesList inside Mode Edukasi card with "baru" badge, and clears when seen
+    // Desktop right panel renders compact Catatan Pelatih card with "baru" badge & Tandai dilihat, and clears when seen
+    const panelEmptyHtml = renderToStaticMarkup(
+      React.createElement(SimulatorCompanionPanel, {
+        mode: "edu",
+        persona: sc01.scammerPersona,
+        isSenderInspected: false,
+        isFileInspected: false,
+        isInactive: false,
+        coachNotes: [],
+        seenCoachNoteIds: new Set<string>(),
+        onInspectSender: () => {},
+        onFinishEarly: () => {},
+      }),
+    );
+    assert.equal(panelEmptyHtml.includes('data-companion-mode-card="edu"'), true);
+    assert.equal(panelEmptyHtml.includes("Catatan Pelatih"), true);
+    assert.equal(panelEmptyHtml.includes("Latihan"), true);
+    assert.equal(panelEmptyHtml.includes('data-coach-notes-empty="true"'), true);
+
     const panelUnreadHtml = renderToStaticMarkup(
       React.createElement(SimulatorCompanionPanel, {
         mode: "edu",
@@ -5686,12 +5811,14 @@ describe("UNIFIED CALL VOICE (PUCK), WA CALL LOG, COACH NOTE PANEL & NO-SCROLL P
         isInactive: false,
         coachNotes: turn1Out.body.sessionView.coachNotes,
         seenCoachNoteIds: new Set<string>(),
+        onMarkCoachNotesViewed: () => {},
         onInspectSender: () => {},
         onFinishEarly: () => {},
       }),
     );
     assert.equal(panelUnreadHtml.includes('data-coach-notes-list="true"'), true);
     assert.equal(panelUnreadHtml.includes('data-coach-new-badge="true"'), true);
+    assert.equal(panelUnreadHtml.includes('data-mark-coach-read-btn="true"'), true);
 
     const panelSeenHtml = renderToStaticMarkup(
       React.createElement(SimulatorCompanionPanel, {
@@ -6916,6 +7043,193 @@ describe("PROMPT D — UNIFIED SERVER CALL DECISION, PUCK VOICE ONLY IN UI & CHR
       feedSource.includes('lastCallAction === "START_CALL" || voiceCallStarted'),
       false,
       "Historical voiceCallStarted must NEVER auto-trigger incoming call modal on refresh/restore",
+    );
+  });
+
+  it("Jeda & Lanjutkan: pause_session menjaga riwayat (uiStatus PAUSED) dan resume_paused_session melanjutkan percakapan tanpa mengulang awal", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { getScenarioById } = await import("../scenarios/registry");
+    const { SimulatorCompanionPanel } = await import(
+      "../components/simulator-companion-panel"
+    );
+    const { handleStudentConversationHttpPost } = await import(
+      "../runtime/student-conversation-http"
+    );
+    const { LocalSimulatorDebugStore } = await import(
+      "../../../lib/services/simulator-debug-store"
+    );
+    const pkg = getScenarioById("SC-01")!;
+
+    // 1. SimulatorCompanionPanel menampilkan "Jeda" saat aktif dan "Lanjutkan" (aktif/tidak disabled) saat dijeda
+    const activeHtml = renderToStaticMarkup(
+      React.createElement(SimulatorCompanionPanel, {
+        mode: "edu",
+        persona: pkg.scammerPersona,
+        isSenderInspected: false,
+        isFileInspected: false,
+        isInactive: false,
+        isPaused: false,
+        onInspectSender: () => {},
+        onRestart: () => {},
+        onFinishEarly: () => {},
+        onPause: () => {},
+      }),
+    );
+    assert.equal(activeHtml.includes("Jeda"), true);
+    assert.equal(activeHtml.includes("Lanjutkan"), false);
+
+    const pausedHtml = renderToStaticMarkup(
+      React.createElement(SimulatorCompanionPanel, {
+        mode: "edu",
+        persona: pkg.scammerPersona,
+        isSenderInspected: false,
+        isFileInspected: false,
+        isInactive: true,
+        isPaused: true,
+        onInspectSender: () => {},
+        onRestart: () => {},
+        onFinishEarly: () => {},
+        onPause: () => {},
+      }),
+    );
+    assert.equal(pausedHtml.includes("Lanjutkan"), true);
+    const pauseToggleMatch = pausedHtml.match(
+      /<button[^>]*data-pause-toggle-btn="true"[^>]*>/,
+    );
+    assert.ok(pauseToggleMatch, "Tombol toggle Jeda/Lanjutkan wajib tampil");
+    assert.equal(
+      /\sdisabled(?:=|[\s>])/.test(pauseToggleMatch[0]),
+      false,
+      "Tombol Lanjutkan tidak boleh memiliki atribut disabled saat sesi dijeda",
+    );
+
+    // 2. Siklus server: start -> turn -> pause_session -> turn (409) -> resume (refresh, tetap PAUSED) -> resume_paused_session -> turn (200)
+    const debugStore = new LocalSimulatorDebugStore({ persistPath: null });
+    const studentUser = {
+      id: "student-01",
+      role: "student" as const,
+      displayName: "Alya Putri Ramadhani",
+      shortName: "Alya",
+      subtitle: "Kelas X BC 1 · NIS 2526101",
+      classId: "x-bc-1",
+      className: "X BC 1",
+    };
+
+    const startRes = await handleStudentConversationHttpPost({
+      body: { action: "start", scenarioId: "SC-01" },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(startRes.status, 200);
+    assert.equal(startRes.body.ok, true);
+    if (!startRes.body.ok) throw new Error("start gagal");
+    const sid = startRes.body.sessionView.sessionId;
+
+    const turn1 = await handleStudentConversationHttpPost({
+      body: {
+        action: "turn",
+        scenarioId: "SC-01",
+        sessionId: sid,
+        studentMessage: "Paket atas nama siapa ya kak?",
+        channel: "chat",
+      },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(turn1.status, 200);
+    assert.equal(turn1.body.ok, true);
+    if (!turn1.body.ok) throw new Error("turn1 gagal");
+    const countBeforePause = turn1.body.sessionView.messages.length;
+    assert.ok(countBeforePause >= 3);
+
+    const pauseRes = await handleStudentConversationHttpPost({
+      body: {
+        action: "ui_action",
+        kind: "pause_session",
+        scenarioId: "SC-01",
+        sessionId: sid,
+      },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(pauseRes.status, 200);
+    assert.equal(pauseRes.body.ok, true);
+    if (!pauseRes.body.ok) throw new Error("pause gagal");
+    assert.equal(pauseRes.body.sessionView.uiStatus, "PAUSED");
+    assert.equal(pauseRes.body.sessionView.canStartCall, false);
+    assert.equal(pauseRes.body.sessionView.messages.length, countBeforePause);
+
+    // Mengirim pesan saat dijeda ditolak 409
+    const turnWhilePaused = await handleStudentConversationHttpPost({
+      body: {
+        action: "turn",
+        scenarioId: "SC-01",
+        sessionId: sid,
+        studentMessage: "Tes kirim saat dijeda",
+        channel: "chat",
+      },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(turnWhilePaused.status, 409);
+    assert.equal(turnWhilePaused.body.ok, false);
+
+    // Refresh halaman (action: resume) saat dijeda tetap memulihkan sesi PAUSED & seluruh riwayat
+    const refreshWhilePaused = await handleStudentConversationHttpPost({
+      body: {
+        action: "resume",
+        scenarioId: "SC-01",
+        sessionId: sid,
+      },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(refreshWhilePaused.status, 200);
+    assert.equal(refreshWhilePaused.body.ok, true);
+    if (!refreshWhilePaused.body.ok) throw new Error("refresh gagal");
+    assert.equal(refreshWhilePaused.body.sessionView.uiStatus, "PAUSED");
+    assert.equal(
+      refreshWhilePaused.body.sessionView.messages.length,
+      countBeforePause,
+    );
+
+    // Tekan Lanjutkan (resume_paused_session) -> kembali IN_PROGRESS dengan riwayat utuh
+    const unpauseRes = await handleStudentConversationHttpPost({
+      body: {
+        action: "ui_action",
+        kind: "resume_paused_session",
+        scenarioId: "SC-01",
+        sessionId: sid,
+      },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(unpauseRes.status, 200);
+    assert.equal(unpauseRes.body.ok, true);
+    if (!unpauseRes.body.ok) throw new Error("unpause gagal");
+    assert.equal(unpauseRes.body.sessionView.uiStatus, "IN_PROGRESS");
+    assert.equal(unpauseRes.body.sessionView.canStartCall, true);
+    assert.equal(unpauseRes.body.sessionView.messages.length, countBeforePause);
+
+    // Giliran pesan berikutnya berhasil melanjutkan percakapan yang sama
+    const turnAfterResume = await handleStudentConversationHttpPost({
+      body: {
+        action: "turn",
+        scenarioId: "SC-01",
+        sessionId: sid,
+        studentMessage: "Nomor resi resminya berapa ya kak?",
+        channel: "chat",
+      },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(turnAfterResume.status, 200);
+    assert.equal(turnAfterResume.body.ok, true);
+    if (!turnAfterResume.body.ok) throw new Error("turnAfterResume gagal");
+    assert.ok(
+      turnAfterResume.body.sessionView.messages.length > countBeforePause,
+      "Percakapan harus berlanjut menambah pesan pada sesi yang sama",
     );
   });
 });
