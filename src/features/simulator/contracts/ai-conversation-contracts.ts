@@ -51,6 +51,8 @@ export interface StructuredAIConversationOutput {
   proposedEvents: ProposedAIScenarioEvent[];
   call_action?: AICallAction;
   student_call_stance?: StudentCallStance;
+  simIntentCategory?: "SAFE" | "PROBING" | "COMPROMISED" | "OUT_OF_BOUNDS";
+  panicDelta?: number;
 }
 
 export interface ConversationProviderMetadata {

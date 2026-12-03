@@ -7,6 +7,8 @@ export const materialDasarKeamanan: Material = {
   title: "Fondasi Dasar Keamanan Digital untuk Pelajar",
   summary:
     "Memahami aset digital pribadi, jejak informasi di internet, serta prinsip pertahanan berlapis saat beraktivitas daring.",
+  ringkasanDaftar:
+    "Menjaga akun chat, perangkat, dan data bayar dari pembajakan berantai.",
   category: "DASAR_KEAMANAN_DIGITAL",
   readingMinutes: 6,
   status: "published",
@@ -67,6 +69,8 @@ export const materialSocialEngineering: Material = {
   title: "Social Engineering: Cara Penipu Memanipulasi Psikologi",
   summary:
     "Mengenali teknik rekayasa sosial yang memanfaatkan rasa panik, hormat pada otoritas, iming-iming keuntungan, dan rasa sungkan.",
+  ringkasanDaftar:
+    "Mengenali pemicu panik, otoritas palsu, dan desakan telepon mendadak.",
   category: "SOCIAL_ENGINEERING",
   readingMinutes: 7,
   status: "published",
@@ -127,6 +131,8 @@ export const materialPhishingPenipuan: Material = {
   title: "Phishing, Transaksi di Luar Platform, dan Jebakan Finansial",
   summary:
     "Cara mengenali tautan tiruan, bahaya bertransaksi di luar aplikasi marketplace resmi, serta pola penipuan tugas daring.",
+  ringkasanDaftar:
+    "Memahami perlindungan rekening bersama dan jebakan deposit tugas daring.",
   category: "PHISHING_DAN_PENIPUAN_DIGITAL",
   readingMinutes: 8,
   status: "published",

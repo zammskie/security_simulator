@@ -34,6 +34,8 @@ export function ConsequenceConceptScreen({
   const activeChoice =
     pilihan.find((p) => p.id === (selectedChoiceId ?? viewedChoiceId)) ??
     pilihan[0]!;
+  const activeChoiceIndex = pilihan.findIndex((p) => p.id === activeChoice.id);
+  const activeChoiceLetter = String.fromCharCode(65 + Math.max(0, activeChoiceIndex));
 
   function toggleAsset(id: string) {
     setOpenAssetIds((prev) =>
@@ -46,7 +48,9 @@ export function ConsequenceConceptScreen({
       {/* Bagian 1: Konsekuensi pilihan (tanpa kotak bersarang) */}
       <div className="space-y-3 border-l-2 border-brand pl-4">
         <p className="text-xs font-semibold text-brand">
-          Dampak dari pilihanmu
+          {selectedChoiceId
+            ? `Dampak dari pilihanmu · Pilihan ${activeChoiceLetter}`
+            : `Dampak dari Pilihan ${activeChoiceLetter}`}
         </p>
         <h2 className="font-display text-xl leading-snug font-bold text-fg">
           {activeChoice.judulKonsekuensi}

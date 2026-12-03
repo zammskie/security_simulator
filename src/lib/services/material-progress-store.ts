@@ -49,6 +49,7 @@ export interface ComputedMaterialProgressSummary {
   lastCardIndex: number;
   totalCardCount: number;
   pointsEarned: number;
+  lastOpenedAt?: string;
 }
 
 export interface SectionCompletionResult {
@@ -243,9 +244,16 @@ export class LocalMaterialProgressStore {
     }
 
     const prefix = `${userId}::${deck.id}::`;
+    let latestActivityMs = 0;
+    let lastOpenedAt: string | undefined;
     for (const [k, rec] of Object.entries(this.data.sectionRecords)) {
       if (k.startsWith(prefix)) {
         pointsEarned += rec.pointsAwarded;
+        const ms = Date.parse(rec.completedAt);
+        if (Number.isFinite(ms) && ms >= latestActivityMs) {
+          latestActivityMs = ms;
+          lastOpenedAt = rec.completedAt;
+        }
       }
     }
 
@@ -254,6 +262,13 @@ export class LocalMaterialProgressStore {
         makeSectionKey(userId, deck.id, MATERIAL_COMPLETE_RECORD_ID)
       ];
     const cp = this.data.checkpoints[makeCheckpointKey(userId, deck.id)];
+    if (cp?.updatedAt) {
+      const cpMs = Date.parse(cp.updatedAt);
+      if (Number.isFinite(cpMs) && cpMs >= latestActivityMs) {
+        latestActivityMs = cpMs;
+        lastOpenedAt = cp.updatedAt;
+      }
+    }
     const lastCardIndex = cp
       ? Math.max(0, Math.min(totalCardCount - 1, cp.lastCardIndex))
       : 0;
@@ -275,6 +290,7 @@ export class LocalMaterialProgressStore {
       lastCardIndex,
       totalCardCount,
       pointsEarned,
+      lastOpenedAt,
     };
   }
 
@@ -430,6 +446,36 @@ export class LocalMaterialProgressStore {
       summary,
       totalMaterialPoints,
     };
+  }
+
+  /**
+   * Mencatat waktu terakhir siswa membuka halaman materi (tanpa mengubah status 'belum' atau poin).
+   */
+  recordMaterialOpened(
+    userId: string,
+    materialId: string,
+    nowIso = new Date().toISOString(),
+  ): void {
+    this.ensureUserSeeded(userId);
+    const deck = getMaterialCardDeck(materialId);
+    if (!deck) return;
+    const cpKey = makeCheckpointKey(userId, deck.id);
+    const existing = this.data.checkpoints[cpKey];
+    if (existing) {
+      this.data.checkpoints[cpKey] = {
+        ...existing,
+        updatedAt: nowIso,
+      };
+    } else {
+      this.data.checkpoints[cpKey] = {
+        userId,
+        materialId: deck.id,
+        lastCardIndex: 0,
+        cardDwellMs: {},
+        updatedAt: nowIso,
+      };
+    }
+    this.persistToDisk();
   }
 
   getCheckpoint(userId: string, materialId: string): MaterialCheckpointRecord | null {

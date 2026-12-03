@@ -9,7 +9,8 @@ import {
   flattenMaterialDeck,
   getMaterialCardDeck,
 } from "./cards";
-import { buildMat01StepMetas } from "./mat01-lesson";
+import { buildMaterialStepMetas } from "./mat01-lesson";
+import { getMaterialLessonFlow } from "./lessons-part-3";
 
 /**
  * Menyaring kartu dek sehingga kartu `berita` hanya muncul jika materi memiliki
@@ -41,17 +42,18 @@ export function getVisibleDeckEntries(
 
 /**
  * Satu-satunya sumber jumlah langkah terlihat untuk setiap materi.
- * - mat-01 memakai pola 6-7 layar baru (6 tanpa berita terverifikasi, 7 dengan berita terverifikasi).
- * - mat-02..mat-06 memakai dek tersaring (berita belum terverifikasi otomatis dilewati).
+ * Seluruh materi (mat-01 s.d. mat-06) memakai pola 6-7 layar baru
+ * (6 tanpa berita terverifikasi, 7 dengan berita terverifikasi).
  */
 export function getVisibleMaterialStepCount(
   materialId: string,
   newsItems: readonly MaterialNewsItem[] = MATERIAL_NEWS_ITEMS,
 ): number {
   const norm = materialId.trim().toLowerCase();
-  if (norm === "mat-01") {
-    const hasVerifiedNews = Boolean(getVerifiedNewsForMaterial("mat-01", newsItems));
-    return buildMat01StepMetas(hasVerifiedNews).length;
+  const lessonFlow = getMaterialLessonFlow(norm);
+  if (lessonFlow) {
+    const hasVerifiedNews = Boolean(getVerifiedNewsForMaterial(norm, newsItems));
+    return buildMaterialStepMetas(norm, hasVerifiedNews, lessonFlow).length;
   }
   const deck = getMaterialCardDeck(norm);
   if (!deck) return 1;
@@ -65,9 +67,12 @@ export function isValidVisibleStepId(
 ): boolean {
   if (!stepId) return false;
   const norm = materialId.trim().toLowerCase();
-  if (norm === "mat-01") {
-    const metas = buildMat01StepMetas(
-      Boolean(getVerifiedNewsForMaterial("mat-01", newsItems)),
+  const lessonFlow = getMaterialLessonFlow(norm);
+  if (lessonFlow) {
+    const metas = buildMaterialStepMetas(
+      norm,
+      Boolean(getVerifiedNewsForMaterial(norm, newsItems)),
+      lessonFlow,
     );
     if (metas.some((m) => m.id === stepId)) return true;
   }

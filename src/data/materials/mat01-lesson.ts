@@ -15,6 +15,12 @@
 
 export type LessonBranchOptionId = "a" | "b" | "c";
 
+export interface LessonChatBubble {
+  id: string;
+  waktu: string;
+  teks: string;
+}
+
 export interface LessonBranchOption {
   id: LessonBranchOptionId;
   label: string;
@@ -56,8 +62,12 @@ export interface MaterialLessonFlow {
   tujuanSatuKalimat: string;
   scenarioChoice: {
     judulLangkah: string;
+    pengantarAdegan: string;
+    namaKontak: string;
+    gelembung: LessonChatBubble[];
     situasi: string;
     pertanyaan: string;
+    pertanyaanJedaDulu: string[];
     pilihan: LessonBranchOption[];
   };
   consequenceConcept: {
@@ -89,6 +99,7 @@ export interface MaterialLessonFlow {
     judulLangkah: string;
     judulPenutup: string;
     ringkasan: string;
+    yangSudahDipelajari: string;
     labelTombolSimulasi: string;
     hrefSimulasi: string;
   };
@@ -97,12 +108,37 @@ export interface MaterialLessonFlow {
 export const MAT01_LESSON_FLOW: MaterialLessonFlow = {
   materialId: "mat-01",
   tujuanSatuKalimat:
-    "Tujuan belajar: mengenali tiga aset digital pribadimu dan membiasakan jeda verifikasi sebelum menanggapi pesan mendadak.",
+    "Mengenali tiga aset digital pribadimu (akun komunikasi, perangkat, dan alat pembayaran) serta membiasakan jeda verifikasi lewat jalur terpisah sebelum menanggapi pesan mendadak.",
   scenarioChoice: {
     judulLangkah: "Kamu di posisi itu",
+    pengantarAdegan:
+      "Malam hari seusai merapikan tugas penyuntingan video, ponselmu berbunyi:",
+    namaKontak: "Teman sebangku",
+    gelembung: [
+      {
+        id: "b1",
+        waktu: "22.00",
+        teks: "Bisa pinjam Rp200.000 sebentar malam ini? Besok pagi di kelas langsung kuganti.",
+      },
+      {
+        id: "b2",
+        waktu: "22.00",
+        teks: "Kirim ke nomor dompet digital atas nama orang lain ini dulu ya.",
+      },
+      {
+        id: "b3",
+        waktu: "22.00",
+        teks: "Tolong kirim sekarang juga ya, keadaannya lagi darurat.",
+      },
+    ],
     situasi:
-      "Pukul sepuluh malam, akun chat teman sebangkumu mendadak mengirim pesan saat kamu baru selesai merapikan tugas penyuntingan video. Ia meminta pinjaman Rp200.000 ke nomor dompet digital atas nama orang lain dan berjanji menggantinya besok pagi di kelas. Sebelum kamu sempat membalas, masuk pesan susulan yang mendesak agar uang dikirim sekarang juga karena keadaannya darurat.",
+      "Pukul sepuluh malam, akun chat teman sebangkumu mendadak mengirim pesan saat kamu baru selesai merapikan tugas penyuntingan video. Pengirim meminta pinjaman Rp200.000 ke nomor dompet digital atas nama orang lain dan berjanji menggantinya besok pagi di kelas. Sebelum kamu sempat membalas, masuk pesan susulan yang mendesak agar uang dikirim sekarang juga karena keadaannya darurat.",
     pertanyaan: "Langkah mana yang kamu ambil lebih dulu?",
+    pertanyaanJedaDulu: [
+      "Nomor tujuan atas nama siapa?",
+      "Apakah ada yang memaksa harus sekarang?",
+      "Bisa kamu pastikan lewat jalur lain?",
+    ],
     pilihan: [
       {
         id: "a",
@@ -120,7 +156,7 @@ export const MAT01_LESSON_FLOW: MaterialLessonFlow = {
           "Mengecek ulang itu kebiasaan bagus, tetapi mengecek lewat jalur chat yang sudah dikuasai pelaku masih mudah dikecoh.",
         judulKonsekuensi: "Penipu membaca riwayat chat lama untuk menjawab",
         uraianKonsekuensi:
-          "Orang yang menguasai akun temanmu bisa menggulir obrolan lama kalian di ponselnya. Ia dengan mudah meniru gaya bicara dan menyebut panggilan akrab temanmu, sehingga verifikasi di ruang chat yang sama belum cukup aman.",
+          "Orang yang menguasai akun temanmu bisa menggulir obrolan lama kalian di ponselnya. Pelaku dengan mudah meniru gaya bicara dan menyebut panggilan akrab temanmu, sehingga verifikasi di ruang chat yang sama belum cukup aman.",
       },
       {
         id: "c",
@@ -299,6 +335,8 @@ export const MAT01_LESSON_FLOW: MaterialLessonFlow = {
     judulPenutup: "Fondasi dasar selesai kamu pelajari",
     ringkasan:
       "Kamu sudah mempraktikkan cara menahan diri saat menerima pesan mendesak, mengenali tanda bahaya pada akun yang dibajak, dan menerapkan pertahanan berlapis. Sekarang kamu bisa menguji ketelitianmu menghadapi obrolan dari nomor asing kapan saja.",
+    yangSudahDipelajari:
+      "Mengenali tiga aset digital pribadimu (akun komunikasi, perangkat, dan alat pembayaran) serta membiasakan jeda verifikasi lewat jalur terpisah sebelum menanggapi pesan mendadak.",
     labelTombolSimulasi: "Latih di Simulasi",
     hrefSimulasi: "/student/scenarios",
   },
@@ -320,49 +358,58 @@ export interface Mat01LessonStepMeta {
   completesSectionId?: "b1" | "b2" | "b3";
 }
 
-export function buildMat01StepMetas(hasVerifiedNews: boolean): Mat01LessonStepMeta[] {
+export function buildMaterialStepMetas(
+  materialId: string,
+  hasVerifiedNews: boolean,
+  flow: MaterialLessonFlow,
+): Mat01LessonStepMeta[] {
+  const norm = materialId.trim().toLowerCase();
   const steps: Mat01LessonStepMeta[] = [];
   if (hasVerifiedNews) {
     steps.push({
-      id: "mat-01-step-news",
+      id: `${norm}-step-news`,
       kind: "news_clipping",
       title: "Potongan berita",
     });
   }
   steps.push(
     {
-      id: "mat-01-step-choice",
+      id: `${norm}-step-choice`,
       kind: "scenario_choice",
-      title: MAT01_LESSON_FLOW.scenarioChoice.judulLangkah,
+      title: flow.scenarioChoice.judulLangkah,
     },
     {
-      id: "mat-01-step-concept",
+      id: `${norm}-step-concept`,
       kind: "consequence_concept",
-      title: MAT01_LESSON_FLOW.consequenceConcept.judulLangkah,
+      title: flow.consequenceConcept.judulLangkah,
       completesSectionId: "b1",
     },
     {
-      id: "mat-01-step-dissect",
+      id: `${norm}-step-dissect`,
       kind: "message_dissect",
-      title: MAT01_LESSON_FLOW.messageDissect.judulLangkah,
+      title: flow.messageDissect.judulLangkah,
       completesSectionId: "b2",
     },
     {
-      id: "mat-01-step-summary",
+      id: `${norm}-step-summary`,
       kind: "summary_points",
-      title: MAT01_LESSON_FLOW.summaryPoints.judulLangkah,
+      title: flow.summaryPoints.judulLangkah,
     },
     {
-      id: "mat-01-step-quiz",
+      id: `${norm}-step-quiz`,
       kind: "quick_quiz",
-      title: MAT01_LESSON_FLOW.quickQuiz.judulLangkah,
+      title: flow.quickQuiz.judulLangkah,
     },
     {
-      id: "mat-01-step-closing",
+      id: `${norm}-step-closing`,
       kind: "practice_closing",
-      title: MAT01_LESSON_FLOW.practiceClosing.judulLangkah,
+      title: flow.practiceClosing.judulLangkah,
       completesSectionId: "b3",
     },
   );
   return steps;
+}
+
+export function buildMat01StepMetas(hasVerifiedNews: boolean): Mat01LessonStepMeta[] {
+  return buildMaterialStepMetas("mat-01", hasVerifiedNews, MAT01_LESSON_FLOW);
 }

@@ -14,113 +14,119 @@ export function resolveMaterialItemStatus(
 export function MaterialCatalogCard({
   item,
   isNextRecommended,
-  linkedPracticeLabel,
 }: {
   item: StudentMaterialState;
   isNextRecommended: boolean;
-  linkedPracticeLabel: string;
+  linkedPracticeLabel?: string;
 }) {
   const { material } = item;
   const progress = deriveMaterialStepProgress(item);
-  const hasActiveScenario = material.relatedScenarioIds.includes("SC-01");
   const orderNumber = String(material.order).padStart(2, "0");
+  const shortSummary = material.ringkasanDaftar || material.summary;
 
-  let actionLabel = "Mulai";
   let actionHref = `/student/materials/${material.id}`;
-
-  if (progress.status === "sedang") {
-    actionLabel = "Lanjutkan";
-  } else if (progress.status === "selesai") {
-    actionLabel = "Baca ulang";
+  if (progress.status === "selesai") {
     actionHref = `/student/materials/${material.id}?ulang=1`;
   }
 
-  return (
-    <article
-      data-material-card={material.id}
-      data-material-status={progress.status}
-      data-material-highlighted={isNextRecommended ? "true" : "false"}
-      className={cn(
-        "flex flex-col gap-3 py-5 transition-colors sm:flex-row sm:items-start sm:justify-between sm:gap-6",
-        isNextRecommended &&
-          "-mx-4 rounded-xl bg-surface px-4 sm:-mx-5 sm:px-5 border-l-2 border-l-brand",
-      )}
-    >
-      <div className="flex min-w-0 flex-1 items-start gap-3.5 sm:gap-4">
-        <span
-          aria-hidden="true"
-          className={cn(
-            "num-tabular mt-0.5 shrink-0 font-display text-base font-bold",
-            isNextRecommended ? "text-brand" : "text-fg-subtle",
-          )}
-        >
-          {orderNumber}
-        </span>
-
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <h2 className="font-display text-lg leading-snug font-bold text-fg">
-            <Link
-              href={actionHref}
-              className="hover:text-brand focus-visible:rounded-sm"
+  // Baris tersorot opsional (hanya dipakai jika tidak ada banner di atas)
+  if (isNextRecommended) {
+    return (
+      <article
+        data-material-card={material.id}
+        data-material-status={progress.status}
+        data-material-highlighted="true"
+        className="flex flex-col gap-3 border-l-2 border-l-brand py-3.5 pl-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6"
+      >
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex items-baseline gap-2.5">
+            <span
+              aria-hidden="true"
+              className="num-tabular shrink-0 font-display text-sm font-bold text-brand"
             >
-              {material.title}
-            </Link>
-          </h2>
+              {orderNumber}
+            </span>
+            <h2 className="font-display text-[18px] leading-snug font-bold text-fg">
+              <Link
+                href={actionHref}
+                className="hover:text-brand focus-visible:rounded-sm"
+              >
+                {material.title}
+              </Link>
+            </h2>
+          </div>
 
-          <p className="max-w-[65ch] text-sm leading-relaxed text-fg-muted sm:text-[15px]">
-            {material.summary}
+          <p className="pl-7 text-[15px] leading-snug text-fg-muted">
+            {shortSummary}
           </p>
 
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-1 text-xs text-fg-muted sm:text-[13px]">
-            <span className="num-tabular">{material.readingMinutes} menit</span>
-            <span aria-hidden="true">·</span>
-            <span
-              className={cn(
-                "num-tabular font-semibold",
-                progress.status === "sedang" && "text-brand",
-                progress.status === "selesai" && "text-safe",
-                progress.status === "belum" && "text-fg-muted",
-              )}
-            >
+          <p className="num-tabular pl-7 text-[13px] leading-snug text-fg-muted">
+            <span>{material.readingMinutes} menit</span>
+            <span aria-hidden="true"> · </span>
+            <span className="font-semibold text-brand">
               {progress.statusText}
             </span>
-            {hasActiveScenario && (
-              <>
-                <span aria-hidden="true">·</span>
-                <Link
-                  href="/student/scenarios"
-                  data-simulator-connector={material.id}
-                  className="inline-flex min-h-11 items-center font-semibold text-fg hover:text-brand sm:min-h-0"
-                >
-                  Latihan: {linkedPracticeLabel}
-                </Link>
-              </>
-            )}
-          </div>
+          </p>
         </div>
+
+        <ButtonLink
+          href={actionHref}
+          variant="primary"
+          size="md"
+          className="min-h-11 shrink-0 rounded-xl px-4 text-sm shadow-none"
+        >
+          <span>Lanjutkan</span>
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </ButtonLink>
+      </article>
+    );
+  }
+
+  // Baris polos: seluruh baris berupa satu tautan penuh, tinggi <= 96px di 1280px
+  return (
+    <Link
+      href={actionHref}
+      data-material-card={material.id}
+      data-material-status={progress.status}
+      data-material-highlighted="false"
+      className="group flex min-h-11 items-center justify-between gap-4 rounded-lg py-3.5 transition-colors hover:bg-surface-2/60 sm:px-2"
+    >
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex items-baseline gap-2.5">
+          <span
+            aria-hidden="true"
+            className="num-tabular shrink-0 font-display text-sm font-bold text-fg-subtle"
+          >
+            {orderNumber}
+          </span>
+          <h2 className="font-display text-[18px] leading-snug font-bold text-fg transition-colors group-hover:text-brand">
+            {material.title}
+          </h2>
+        </div>
+
+        <p className="pl-7 text-[15px] leading-snug text-fg-muted">
+          {shortSummary}
+        </p>
+
+        <p className="num-tabular pl-7 text-[13px] leading-snug text-fg-muted">
+          <span>{material.readingMinutes} menit</span>
+          <span aria-hidden="true"> · </span>
+          <span
+            className={cn(
+              progress.status === "sedang"
+                ? "font-semibold text-brand"
+                : "text-fg-muted",
+            )}
+          >
+            {progress.statusText}
+          </span>
+        </p>
       </div>
 
-      <div className="shrink-0 pl-8 sm:pl-0 sm:pt-0.5">
-        {isNextRecommended ? (
-          <ButtonLink
-            href={actionHref}
-            variant="primary"
-            size="md"
-            className="min-h-11 rounded-xl px-4 text-sm shadow-none"
-          >
-            <span>{actionLabel}</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </ButtonLink>
-        ) : (
-          <Link
-            href={actionHref}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-brand transition-colors hover:bg-brand-soft/60"
-          >
-            <span>{actionLabel}</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
-        )}
-      </div>
-    </article>
+      <ArrowRight
+        aria-hidden="true"
+        className="h-4 w-4 shrink-0 text-fg-subtle transition-transform group-hover:translate-x-0.5 group-hover:text-brand"
+      />
+    </Link>
   );
 }

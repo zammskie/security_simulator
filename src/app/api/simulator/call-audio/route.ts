@@ -3,7 +3,28 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import {
+  PREVIEW_ROLE_COOKIE,
+  PREVIEW_STUDENT_COOKIE,
+} from "@/lib/config";
+
+const LEGACY_AUDIO_RATE_WINDOW_MS = 60_000;
+const LEGACY_AUDIO_RATE_MAX = 15;
+const legacyAudioBuckets = new Map<string, number[]>();
+
+function isLegacyAudioRateLimited(actorKey: string, nowMs = Date.now()): boolean {
+  const prev = legacyAudioBuckets.get(actorKey) ?? [];
+  const active = prev.filter((ts) => nowMs - ts < LEGACY_AUDIO_RATE_WINDOW_MS);
+  if (active.length >= LEGACY_AUDIO_RATE_MAX) {
+    legacyAudioBuckets.set(actorKey, active);
+    return true;
+  }
+  active.push(nowMs);
+  legacyAudioBuckets.set(actorKey, active);
+  return false;
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -127,6 +148,23 @@ function toIndonesianPhonetic(raw: string): string {
 }
 
 export async function GET(request: Request) {
+  const cookieStore = await cookies();
+  const rawRole = cookieStore.get(PREVIEW_ROLE_COOKIE)?.value;
+  if (rawRole !== "student" && rawRole !== "admin") {
+    return NextResponse.json(
+      { ok: false, error: "Sesi pengguna aktif diperlukan." },
+      { status: 401 },
+    );
+  }
+  const actorKey =
+    cookieStore.get(PREVIEW_STUDENT_COOKIE)?.value || rawRole;
+  if (isLegacyAudioRateLimited(actorKey)) {
+    return NextResponse.json(
+      { ok: false, error: "Terlalu banyak permintaan audio." },
+      { status: 429 },
+    );
+  }
+
   const { searchParams } = new URL(request.url);
   const text = (searchParams.get("text") ?? "").trim();
   const voiceIdx = Number(searchParams.get("v") ?? "0");

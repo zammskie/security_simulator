@@ -31,13 +31,17 @@ export function buildTeacherSessionSummary(
   const sessionAttempts = allAttempts.filter(
     (a) => a.assessmentSessionId === session.id && !a.isTeacherPreview,
   );
+  const rosterIds = new Set(roster.map((s) => s.id));
+  const extraAttempts = sessionAttempts.filter(
+    (a) => !rosterIds.has(a.studentId),
+  );
   const completedCount = sessionAttempts.filter(
     (a) => a.status !== "in_progress",
   ).length;
   const inProgressCount = sessionAttempts.filter(
     (a) => a.status === "in_progress",
   ).length;
-  const totalStudents = roster.length;
+  const totalStudents = roster.length + extraAttempts.length;
   const notStartedCount = Math.max(
     0,
     totalStudents - completedCount - inProgressCount,
@@ -66,7 +70,23 @@ export function buildTeacherSessionMonitorView(
   );
   const byStudent = new Map(sessionAttempts.map((a) => [a.studentId, a]));
 
-  const rows: TeacherSessionStudentRow[] = roster.map((student) => {
+  const rosterIds = new Set(roster.map((s) => s.id));
+  const extraStudents: Student[] = sessionAttempts
+    .filter((a) => !rosterIds.has(a.studentId))
+    .map((a) => {
+      const debugRec = defaultSimulatorDebugStore.getServerSessionRecord(a.id);
+      const fullName = debugRec?.userDisplayName || a.studentId;
+      return {
+        id: a.studentId,
+        nis: "-",
+        fullName,
+        nickname: fullName.split(" ")[0] || fullName,
+        classId: session.className,
+      };
+    });
+  const combinedRoster: Student[] = [...roster, ...extraStudents];
+
+  const rows: TeacherSessionStudentRow[] = combinedRoster.map((student) => {
     const attempt = byStudent.get(student.id);
     if (!attempt) {
       return {

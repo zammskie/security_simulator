@@ -16,6 +16,18 @@ export {
   flattenMaterialDeck,
   getMaterialCardDeck,
 } from "./cards";
+export {
+  type MaterialLessonFlow,
+  type Mat01LessonStepKind,
+  type Mat01LessonStepMeta,
+  MAT01_LESSON_FLOW,
+  buildMat01StepMetas,
+  buildMaterialStepMetas,
+} from "./mat01-lesson";
+export {
+  MATERIAL_LESSON_FLOWS,
+  getMaterialLessonFlow,
+} from "./lessons-part-3";
 
 export const MATERIALS: Material[] = [
   materialDasarKeamanan,

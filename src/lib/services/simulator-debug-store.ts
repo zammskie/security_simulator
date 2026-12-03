@@ -6,6 +6,10 @@ import type {
   SimulatorSessionState,
 } from "../../features/simulator/contracts/engine-contracts";
 import type { ScenarioId } from "../../features/simulator/engine/types";
+import type {
+  SimIntentCategory,
+  SimNodeCode,
+} from "../../features/sim/nodes";
 import type { SimMode } from "../../features/sim/score";
 import type { SessionUser } from "../../types";
 
@@ -119,6 +123,15 @@ export interface ServerTrackedEduHudState {
   inspectedClues: string[];
   apkCancelledCount: number;
   callLogSummaries?: SanitizedCallLogSummary[];
+  currentNode?: SimNodeCode;
+  turnCount?: number;
+  offCount?: number;
+  penalty?: boolean;
+  turnHistory?: Array<{
+    code: SimNodeCode;
+    i: SimIntentCategory;
+    act?: boolean;
+  }>;
 }
 
 export interface StoredAttemptDebugRecord {

@@ -155,6 +155,7 @@ function buildStudentProgressSync(
       lastCardIndex: interactive.lastCardIndex,
       totalCardCount: interactive.totalCardCount,
       pointsEarned: interactive.pointsEarned,
+      lastOpenedAt: interactive.lastOpenedAt,
     };
   });
 

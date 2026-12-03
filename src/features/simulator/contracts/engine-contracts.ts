@@ -188,6 +188,7 @@ export interface ChatMessageRecord {
   secondaryIntent?: IntentCategory;
   intentConfidence?: number;
   attachmentLabel?: string;
+  linkUrl?: string;
   variantId?: string;
   dialogueStrategy?: DialogueStrategyType;
 }

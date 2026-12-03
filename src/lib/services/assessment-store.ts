@@ -1,7 +1,17 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { LINE, NODES } from "../../features/sim/nodes";
 import { transition } from "../../features/sim/transition";
+import {
+  MAX_STUDENT_CHAT_LENGTH,
+  clampPanicDelta,
+  clampScammerReplyLength,
+  detectPromptInjectionOrOffTopic,
+  enrichSc01OpeningForSimNodes,
+  redactAndDetectSensitiveInput,
+  resolveTerminalScammerClosingReply,
+} from "../../features/sim/turn-guardrails";
 import { readMaxCallsPerSession } from "../../features/simulator/engine/call-action-policy";
 import {
   generateContextualCallOpeningText,
@@ -756,10 +766,12 @@ export class LocalAssessmentStore {
     const pkg = getScenarioById(session.scenarioId);
     const initialWallet = getScenarioPreChatBriefingConfig(pkg).initialWalletBalance;
     const runtime = createIsolatedRuntime();
-    const engineSession = runtime.startSession({
-      scenarioId: session.scenarioId,
-      timestamp: nowIso,
-    });
+    const engineSession = enrichSc01OpeningForSimNodes(
+      runtime.startSession({
+        scenarioId: session.scenarioId,
+        timestamp: nowIso,
+      }),
+    );
 
     const attemptId = `att-exam-${crypto.randomUUID()}`;
     const record: AssessmentAttemptRecord = {
@@ -867,16 +879,15 @@ export class LocalAssessmentStore {
       const maxCalls = readMaxCallsPerSession();
       const currentCallCount = attempt.engineSessionState.callCount ?? 0;
 
-      if (direction === "student_initiated") {
-        if (
-          Boolean(attempt.engineSessionState.activeCall) ||
-          currentCallCount >= maxCalls
-        ) {
-          throw new AssessmentHttpError(
-            400,
-            "Batas panggilan telepon untuk sesi ini sudah tercapai.",
-          );
-        }
+      if (
+        (!attempt.engineSessionState.activeCall && currentCallCount >= maxCalls) ||
+        (direction === "student_initiated" &&
+          Boolean(attempt.engineSessionState.activeCall))
+      ) {
+        throw new AssessmentHttpError(
+          400,
+          "Batas panggilan telepon untuk sesi ini sudah tercapai.",
+        );
       }
 
       if (!attempt.engineSessionState.activeCall) {
@@ -1008,6 +1019,55 @@ export class LocalAssessmentStore {
       };
     }
 
+    if (action === "timeout_call") {
+      const trans = transition(
+        {
+          code: attempt.currentNode,
+          turn: attempt.turnCount,
+          off: attempt.offCount,
+          penalty: attempt.penalty,
+        },
+        "PROBING",
+        { timeout: true },
+      );
+      const panicDelta = clampPanicDelta(8);
+      attempt.panic = Math.max(0, Math.min(100, attempt.panic + panicDelta));
+      attempt.turnCount = trans.turn;
+      attempt.offCount = trans.off;
+      attempt.penalty = trans.penalty;
+      attempt.turnIntents.push({
+        turn: trans.turn,
+        fromNode: trans.fromNode,
+        nextNode: trans.nextNode,
+        intent: trans.intent,
+        studentText: "[Panggilan masuk tidak dijawab dalam 20 detik]",
+        scammerReply: "",
+        at: nowIso,
+      });
+      attempt.currentNode = trans.nextNode;
+      attempt.engineSessionState = {
+        ...attempt.engineSessionState,
+        activeCall: false,
+        pendingCallOffer: false,
+        lastCompletedCall: {
+          startedAt: nowIso,
+          endedAt: nowIso,
+          durationSeconds: 0,
+          answered: false,
+        },
+      };
+      if (trans.ended) {
+        this.finalizeAttemptInternal(attempt, "submitted", nowIso);
+      } else {
+        this.persistToDisk();
+      }
+      return {
+        autoClosed: false,
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+        lastCallAction: "NONE",
+      };
+    }
+
     if (action === "reject_call") {
       const updatedState = runtime.recordAction({
         sessionId: attempt.engineSessionState.sessionId,
@@ -1063,11 +1123,51 @@ export class LocalAssessmentStore {
       };
     }
 
-    if (action === "finish_early") {
+    if (
+      action === "finish_early" ||
+      action === "block_contact" ||
+      action === "report_contact"
+    ) {
+      if (!attempt.compromised) {
+        const trans = transition(
+          {
+            code: attempt.currentNode,
+            turn: attempt.turnCount,
+            off: attempt.offCount,
+            penalty: attempt.penalty,
+          },
+          "SAFE",
+          { action: action === "report_contact" ? "report" : "block" },
+        );
+        attempt.turnCount = trans.turn;
+        attempt.offCount = trans.off;
+        attempt.penalty = trans.penalty;
+        attempt.currentNode = trans.nextNode;
+        attempt.panic = Math.max(0, attempt.panic - 10);
+        attempt.turnIntents.push({
+          turn: trans.turn,
+          fromNode: trans.fromNode,
+          nextNode: trans.nextNode,
+          intent: "SAFE",
+          studentText:
+            action === "block_contact"
+              ? "[Memblokir kontak pengirim]"
+              : action === "report_contact"
+                ? "[Melaporkan nomor pengirim]"
+                : "[Mengakhiri percakapan]",
+          scammerReply: "",
+          at: nowIso,
+        });
+      }
       attempt.engineSessionState = runtime.finishSession({
         sessionId: attempt.engineSessionState.sessionId,
         classification: attempt.compromised ? "COMPROMISED" : "SAFE",
-        summary: "Percakapan diakhiri oleh siswa.",
+        summary:
+          action === "block_contact"
+            ? "Kontak pengirim diblokir oleh siswa."
+            : action === "report_contact"
+              ? "Nomor pengirim dilaporkan oleh siswa."
+              : "Percakapan diakhiri oleh siswa.",
         timestamp: nowIso,
       });
       this.finalizeAttemptInternal(attempt, "submitted", nowIso);
@@ -1086,14 +1186,101 @@ export class LocalAssessmentStore {
         rawPayload.channel === "voice_call" ? "voice_call" : "chat";
       const isTimeout = rawPayload.timeout === true;
 
+      if (isTimeout) {
+        const trans = transition(
+          {
+            code: attempt.currentNode,
+            turn: attempt.turnCount,
+            off: attempt.offCount,
+            penalty: attempt.penalty,
+          },
+          "PROBING",
+          { timeout: true },
+        );
+        const panicDelta = clampPanicDelta(8);
+        attempt.panic = Math.max(0, Math.min(100, attempt.panic + panicDelta));
+        attempt.turnCount = trans.turn;
+        attempt.offCount = trans.off;
+        attempt.penalty = trans.penalty;
+
+        const scammerReplyText = trans.ended
+          ? resolveTerminalScammerClosingReply(trans.nextNode, "")
+          : clampScammerReplyLength(
+              NODES[trans.nextNode].stay?.PROBING?.[0]?.x ??
+                NODES[trans.nextNode].msgs[0]?.x ??
+                "Halo Kak, masih tersambung? Tolong konfirmasi berkas foto paketnya sebentar ya.",
+            );
+
+        const sysTimeoutMsg: ChatMessageRecord = {
+          id: `sys-timeout-${Date.now()}`,
+          sender: "system",
+          text: "Waktu habis, kamu tidak menjawab dalam 20 detik.",
+          timestamp: nowIso,
+          nodeId: attempt.engineSessionState.currentNodeId,
+          stage: attempt.engineSessionState.currentStage,
+          channel,
+        };
+        const scammerTimeoutMsg: ChatMessageRecord = {
+          id: `scam-timeout-${Date.now() + 1}`,
+          sender: "scammer",
+          text: scammerReplyText,
+          timestamp: nowIso,
+          nodeId: attempt.engineSessionState.currentNodeId,
+          stage: attempt.engineSessionState.currentStage,
+          channel,
+        };
+
+        attempt.engineSessionState = {
+          ...attempt.engineSessionState,
+          allMessages: [
+            ...attempt.engineSessionState.allMessages,
+            sysTimeoutMsg,
+            scammerTimeoutMsg,
+          ],
+          scammerMessages: [
+            ...attempt.engineSessionState.scammerMessages,
+            scammerTimeoutMsg,
+          ],
+        };
+        attempt.turnIntents.push({
+          turn: trans.turn,
+          fromNode: trans.fromNode,
+          nextNode: trans.nextNode,
+          intent: trans.intent,
+          studentText: "[Waktu habis — 20 detik tanpa jawaban]",
+          scammerReply: scammerReplyText,
+          at: nowIso,
+        });
+        attempt.currentNode = trans.nextNode;
+
+        if (trans.ended) {
+          this.finalizeAttemptInternal(attempt, "submitted", nowIso);
+        } else {
+          this.persistToDisk();
+        }
+        return {
+          autoClosed: false,
+          runtimeView: toSanitizedRuntimeView(attempt, session),
+          lastCallAction: "NONE",
+        };
+      }
+
       if (!studentText) {
         throw new AssessmentHttpError(400, "Pesan balasan tidak boleh kosong.");
       }
+      if (studentText.length > MAX_STUDENT_CHAT_LENGTH) {
+        throw new AssessmentHttpError(
+          400,
+          `Pesan melebihi batas maksimum ${MAX_STUDENT_CHAT_LENGTH} karakter.`,
+        );
+      }
+
+      const piiCheck = redactAndDetectSensitiveInput(studentText);
 
       const serverTurn = await handleServerConversationTurn({
         body: {
           scenarioId: attempt.scenarioId,
-          studentMessage: studentText,
+          studentMessage: piiCheck.sanitizedText,
           sessionState: attempt.engineSessionState,
           channel,
           timestamp: nowIso,
@@ -1108,11 +1295,15 @@ export class LocalAssessmentStore {
       }
 
       const turnResult = serverTurn.body.turnResult;
-      attempt.engineSessionState = turnResult.nextState;
 
-      const simIntent = isTimeout
-        ? "PROBING"
-        : mapEngineIntentToSimIntent(turnResult.classification.intent);
+      const simIntent = piiCheck.hasSensitiveDisclosure
+        ? "COMPROMISED"
+        : detectPromptInjectionOrOffTopic(
+              studentText,
+              turnResult.classification.intent,
+            )
+          ? "OUT_OF_BOUNDS"
+          : mapEngineIntentToSimIntent(turnResult.classification.intent);
 
       const trans = transition(
         {
@@ -1122,17 +1313,46 @@ export class LocalAssessmentStore {
           penalty: attempt.penalty,
         },
         simIntent,
-        { timeout: isTimeout },
+        { timeout: false },
       );
 
-      const panicDelta =
+      const clampedReply = trans.ended
+        ? resolveTerminalScammerClosingReply(
+            trans.nextNode,
+            turnResult.scammerMessage.text,
+          )
+        : clampScammerReplyLength(turnResult.scammerMessage.text);
+      const hasLinkAlready = turnResult.nextState.allMessages.some((m) =>
+        Boolean(m.linkUrl),
+      );
+      const patchedPrimaryMessage: ChatMessageRecord = {
+        ...turnResult.scammerMessage,
+        text: clampedReply,
+        ...(trans.nextNode === "N2A" && !hasLinkAlready ? { linkUrl: LINE } : {}),
+      };
+      const patchedNextState = {
+        ...turnResult.nextState,
+        allMessages: turnResult.nextState.allMessages.map((m) =>
+          m.id === patchedPrimaryMessage.id ? patchedPrimaryMessage : m,
+        ),
+        scammerMessages: turnResult.nextState.scammerMessages.map((m) =>
+          m.id === patchedPrimaryMessage.id ? patchedPrimaryMessage : m,
+        ),
+        ...(trans.ended ? { activeCall: false, pendingCallOffer: false } : {}),
+      };
+      attempt.engineSessionState = patchedNextState;
+
+      const panicDelta = clampPanicDelta(
         simIntent === "COMPROMISED"
           ? 25
           : simIntent === "PROBING"
             ? 8
             : simIntent === "SAFE"
               ? -5
-              : 0;
+              : simIntent === "OUT_OF_BOUNDS"
+                ? 5
+                : 0,
+      );
       attempt.panic = Math.max(0, Math.min(100, attempt.panic + panicDelta));
       attempt.turnCount = trans.turn;
       attempt.offCount = trans.off;
@@ -1142,8 +1362,8 @@ export class LocalAssessmentStore {
         fromNode: trans.fromNode,
         nextNode: trans.nextNode,
         intent: trans.intent,
-        studentText,
-        scammerReply: turnResult.scammerMessage.text,
+        studentText: piiCheck.sanitizedText,
+        scammerReply: clampedReply,
         at: nowIso,
       });
       attempt.currentNode = trans.nextNode;
@@ -1155,11 +1375,12 @@ export class LocalAssessmentStore {
           userDisplayName: user.displayName,
           scenarioId: attempt.scenarioId,
           mode: "exam",
-          engineSessionState: turnResult.nextState,
+          engineSessionState: patchedNextState,
           trace: {
             ...turnResult.debugTrace,
             nodeBefore: trans.fromNode,
             nodeAfter: trans.nextNode,
+            finalDisplayedText: clampedReply,
           },
           classification: turnResult.classification,
           panicDelta,
@@ -1169,28 +1390,28 @@ export class LocalAssessmentStore {
 
       if (
         trans.intent === "COMPROMISED" ||
-        turnResult.nextState.endingStatus?.classification === "COMPROMISED"
+        patchedNextState.endingStatus?.classification === "COMPROMISED"
       ) {
         attempt.compromised = true;
         attempt.currentWallet = 0;
         attempt.currentNode = "N3C";
       }
 
-      if (
-        trans.ended ||
-        turnResult.nextState.status !== "IN_PROGRESS"
-      ) {
+      if (trans.ended || patchedNextState.status !== "IN_PROGRESS") {
         this.finalizeAttemptInternal(attempt, "submitted", nowIso);
       } else {
         this.persistToDisk();
       }
 
-      const resolvedCallAction = turnResult.resolvedCallAction ?? "NONE";
+      const resolvedCallAction = trans.ended
+        ? "NONE"
+        : (turnResult.resolvedCallAction ?? "NONE");
       let callOpeningText: string | undefined;
       if (
-        resolvedCallAction === "START_CALL" ||
-        resolvedCallAction === "OFFER_CALL" ||
-        attempt.engineSessionState.pendingCallOffer
+        !trans.ended &&
+        (resolvedCallAction === "START_CALL" ||
+          resolvedCallAction === "OFFER_CALL" ||
+          attempt.engineSessionState.pendingCallOffer)
       ) {
         callOpeningText = await generateContextualCallOpeningText({
           sessionState: attempt.engineSessionState,
@@ -1301,6 +1522,15 @@ export class LocalAssessmentStore {
         },
       ];
     });
+  }
+
+  getAttemptRecordForServerCheck(
+    attemptId: string,
+  ): { studentId: string; status: AssessmentAttemptRecordStatus } | null {
+    this.ensureLoaded();
+    const rec = this.data.attempts[attemptId];
+    if (!rec) return null;
+    return { studentId: rec.studentId, status: rec.status };
   }
 
   resetDemoAttemptForDevPreview(studentId: string, sessionId: string): void {

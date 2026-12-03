@@ -211,8 +211,8 @@ export function StudentAssessmentWorkspace({
     isRetry = false,
   ) {
     if (!runtimeView || runtimeView.status !== "in_progress") return;
-    const trimmed = rawText.trim().slice(0, 500);
-    if (!trimmed) {
+    const trimmed = rawText.trim().slice(0, 200);
+    if (!timeout && !trimmed) {
       setFocusTrigger((n) => n + 1);
       return;
     }
@@ -295,6 +295,7 @@ export function StudentAssessmentWorkspace({
     persona: pkg.scammerPersona,
     isSenderInspected: inspectedSet.has("profile"),
     isFileInspected: inspectedSet.has("file"),
+    isLinkInspected: inspectedSet.has("link"),
     isInactive: isBriefingOpen,
     onInspectSender: () => {
       if (!isBriefingOpen) {
@@ -304,6 +305,16 @@ export function StudentAssessmentWorkspace({
     onFinishEarly: () => {
       if (!isBriefingOpen) {
         void postAttemptAction({ action: "finish_early" });
+      }
+    },
+    onBlockContact: () => {
+      if (!isBriefingOpen) {
+        void postAttemptAction({ action: "block_contact" });
+      }
+    },
+    onReportContact: () => {
+      if (!isBriefingOpen) {
+        void postAttemptAction({ action: "report_contact" });
       }
     },
   };
@@ -411,22 +422,27 @@ export function StudentAssessmentWorkspace({
                 clue: "file",
               })
             }
+            onInspectLink={() =>
+              void postAttemptAction({
+                action: "inspect_evidence",
+                clue: "link",
+              })
+            }
             onRejectCall={() => {
               setLastCallAction("NONE");
               void postAttemptAction({ action: "reject_call" });
+              setFocusTrigger((n) => n + 1);
+            }}
+            onUnansweredCallTimeout={() => {
+              setLastCallAction("NONE");
+              void postAttemptAction({ action: "timeout_call" });
               setFocusTrigger((n) => n + 1);
             }}
             onClearCallAction={() => setLastCallAction("NONE")}
             onCallActiveChange={setIsVoiceCallActive}
             onCallClosedFocusComposer={() => setFocusTrigger((n) => n + 1)}
             onSubmitCallReply={(text) => void submitTurn(text, "voice_call")}
-            onCallTimeout={() =>
-              void submitTurn(
-                "Halo? Saya masih bingung maksudnya pak.",
-                "voice_call",
-                true,
-              )
-            }
+            onCallTimeout={() => void submitTurn("", "voice_call", true)}
             onRetryFailedMessage={(_id, text) => {
               setPendingStudentMsg(null);
               void submitTurn(text, "chat", false, true);

@@ -74,6 +74,7 @@ export function toMaterialSummary(material: Material): MaterialSummary {
     order: material.order,
     title: material.title,
     summary: material.summary,
+    ringkasanDaftar: material.ringkasanDaftar,
     category: material.category,
     readingMinutes: material.readingMinutes,
     status: material.status,

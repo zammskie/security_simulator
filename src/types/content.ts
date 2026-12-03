@@ -176,6 +176,7 @@ export interface Material {
   order: number;
   title: string;
   summary: string;
+  ringkasanDaftar: string;
   category: MaterialCategory;
   readingMinutes: number;
   status: PublishStatus;
@@ -197,6 +198,7 @@ export interface MaterialSummary
     | "order"
     | "title"
     | "summary"
+    | "ringkasanDaftar"
     | "category"
     | "readingMinutes"
     | "status"

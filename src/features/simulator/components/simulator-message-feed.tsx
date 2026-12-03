@@ -5,14 +5,17 @@ import Link from "next/link";
 import {
   ArrowDown,
   ChevronLeft,
+  ExternalLink,
   Lightbulb,
   MoreVertical,
   Phone,
   PhoneIncoming,
   PhoneMissed,
   RotateCcw,
+  Search,
   X,
 } from "lucide-react";
+import { CLUES } from "../../sim/nodes";
 import { IncomingCallBanner } from "../../sim/incoming-call-banner";
 import {
   type CommittedCallSessionPayload,
@@ -216,7 +219,9 @@ export function SimulatorMessageFeed({
   onInspectSenderProfile,
   onOpenAttachmentFile,
   onInspectAttachmentFile,
+  onInspectLink,
   onRejectCall,
+  onUnansweredCallTimeout,
   onClearCallAction,
   onCallActiveChange,
   onCallClosedFocusComposer,
@@ -261,7 +266,9 @@ export function SimulatorMessageFeed({
   onInspectSenderProfile?: () => void;
   onOpenAttachmentFile?: (filename: string) => void;
   onInspectAttachmentFile?: (filename: string) => void;
+  onInspectLink?: () => void;
   onRejectCall?: () => void;
+  onUnansweredCallTimeout?: () => void;
   onClearCallAction?: () => void;
   onCallActiveChange?: (active: boolean) => void;
   onCallClosedFocusComposer?: () => void;
@@ -281,6 +288,7 @@ export function SimulatorMessageFeed({
   const [inspectedAttachmentMsgIds, setInspectedAttachmentMsgIds] = useState<
     string[]
   >([]);
+  const [inspectedLinkMsgIds, setInspectedLinkMsgIds] = useState<string[]>([]);
   const [isCallModalOpen, setIsCallModalOpen] = useState(false);
   const [activeCallStartedAt, setActiveCallStartedAt] = useState<string | null>(
     null,
@@ -900,6 +908,13 @@ export function SimulatorMessageFeed({
           callTurnIndex={callTurnIndex}
           isScammerResponding={isVoiceCallResponding}
           onReject={handleRejectIncomingCall}
+          onRingTimeout={() => {
+            setIsCallModalOpen(false);
+            setIsCallOfferDismissed(true);
+            onClearCallAction?.();
+            onUnansweredCallTimeout?.();
+            onCallClosedFocusComposer?.();
+          }}
           onHangup={handleHangupCall}
           onVoiceTurnResolved={(info) => {
             onRecordVoiceTurn?.(info);
@@ -1198,6 +1213,66 @@ export function SimulatorMessageFeed({
                               toggleInspectAttachment(msg.id, "Foto-Paket.apk")
                             }
                           />
+                        </div>
+                      )}
+
+                      {!isStudent && Boolean(msg.linkUrl) && (
+                        <div className="mt-2 w-full max-w-[296px] rounded-2xl border border-line bg-surface p-3 shadow-2xs">
+                          <div className="flex items-start gap-2.5">
+                            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand">
+                              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-bold text-fg">
+                                Cek Resi Paket
+                              </p>
+                              <p className="num-tabular truncate text-[11px] text-fg-muted">
+                                {msg.linkUrl}
+                              </p>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            data-inspect-link-btn="true"
+                            onClick={() => {
+                              setInspectedLinkMsgIds((prev) =>
+                                prev.includes(msg.id)
+                                  ? prev.filter((id) => id !== msg.id)
+                                  : [...prev, msg.id],
+                              );
+                              onInspectLink?.();
+                            }}
+                            className={cn(
+                              "mt-2.5 inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors",
+                              inspectedLinkMsgIds.includes(msg.id)
+                                ? "border-safe/40 bg-safe-soft text-safe"
+                                : "border-brand bg-brand-soft/60 text-brand hover:bg-brand-soft",
+                            )}
+                          >
+                            <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {inspectedLinkMsgIds.includes(msg.id)
+                                ? "Tautan Sudah Diperiksa"
+                                : "Periksa tautan"}
+                            </span>
+                          </button>
+
+                          {inspectedLinkMsgIds.includes(msg.id) && (
+                            <div className="mt-2 space-y-1 rounded-xl bg-surface-2 p-2.5 text-[11px] leading-relaxed text-fg-muted">
+                              {CLUES.link.rows.map(([label, val]) => (
+                                <p key={label}>
+                                  <span className="font-semibold text-fg">
+                                    {label}:
+                                  </span>{" "}
+                                  <span className="num-tabular">{val}</span>
+                                </p>
+                              ))}
+                              <p className="pt-1 font-semibold text-danger-fg">
+                                {CLUES.link.res}
+                              </p>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

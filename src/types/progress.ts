@@ -92,6 +92,7 @@ export interface StudentMaterialState {
   lastCardIndex?: number;
   totalCardCount?: number;
   pointsEarned?: number;
+  lastOpenedAt?: string;
 }
 
 export interface StudentProgress {

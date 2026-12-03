@@ -6,13 +6,16 @@ import { Button } from "../../components/ui";
 import {
   MAT01_LESSON_FLOW,
   type LessonBranchOptionId,
-  buildMat01StepMetas,
+  buildMaterialStepMetas,
 } from "../../data/materials/mat01-lesson";
+import { getMaterialLessonFlow } from "../../data/materials/lessons-part-3";
 import {
   type MaterialNewsItem,
   getVerifiedNewsForMaterial,
 } from "../../data/news/material-news";
+import { cn } from "../../lib/cn";
 import type { ComputedMaterialProgressSummary } from "../../lib/services/material-progress-store";
+import { SegmentedStepBar } from "./components/segmented-step-bar";
 import { ConsequenceConceptScreen } from "./screens/consequence-concept-screen";
 import { MessageDissectScreen } from "./screens/message-dissect-screen";
 import { NewsClippingScreen } from "./screens/news-clipping-screen";
@@ -34,6 +37,11 @@ export function MaterialLessonRunner({
   verifiedNewsOverride?: MaterialNewsItem | null;
   onSummaryChange?: (next: ComputedMaterialProgressSummary) => void;
 }) {
+  const lessonFlow = useMemo(
+    () => getMaterialLessonFlow(materialId) ?? MAT01_LESSON_FLOW,
+    [materialId],
+  );
+
   const verifiedNews = useMemo(
     () =>
       verifiedNewsOverride !== undefined
@@ -43,14 +51,18 @@ export function MaterialLessonRunner({
   );
 
   const steps = useMemo(
-    () => buildMat01StepMetas(Boolean(verifiedNews)),
-    [verifiedNews],
+    () => buildMaterialStepMetas(materialId, Boolean(verifiedNews), lessonFlow),
+    [materialId, verifiedNews, lessonFlow],
   );
 
-  const [currentIndex, setCurrentIndex] = useState(() => {
-    if (restartFromFirst) return 0;
-    return Math.max(0, Math.min(steps.length - 1, initialSummary.lastCardIndex));
-  });
+  const initialIdx = restartFromFirst
+    ? 0
+    : Math.max(0, Math.min(steps.length - 1, initialSummary.lastCardIndex));
+
+  const [currentIndex, setCurrentIndex] = useState(initialIdx);
+  const [maxVisitedIndex, setMaxVisitedIndex] = useState(() =>
+    initialSummary.status === "selesai" ? steps.length - 1 : initialIdx,
+  );
   const [summary, setSummary] = useState(initialSummary);
   const [selectedChoiceId, setSelectedChoiceId] =
     useState<LessonBranchOptionId | null>(null);
@@ -65,7 +77,9 @@ export function MaterialLessonRunner({
   const activeStep = steps[currentIndex] ?? steps[0]!;
   const isFirst = currentIndex === 0;
   const isLast = currentIndex === steps.length - 1;
-  const progressPct = Math.round(((currentIndex + 1) / steps.length) * 100);
+  const isTwoColumnStep = activeStep.kind === "scenario_choice";
+  const needsChoiceBeforeNext =
+    activeStep.kind === "scenario_choice" && selectedChoiceId === null;
 
   function getDwellMs(): number {
     if (enteredAtRef.current <= 0) return 0;
@@ -95,6 +109,22 @@ export function MaterialLessonRunner({
     }
   }
 
+  async function handleSelectVisitedStep(targetIdx: number) {
+    if (targetIdx < 0 || targetIdx > maxVisitedIndex || targetIdx === currentIndex) {
+      return;
+    }
+    const dwellMs = getDwellMs();
+    setCurrentIndex(targetIdx);
+    const data = await postProgress({
+      action: "checkpoint",
+      materialId,
+      lastCardIndex: targetIdx,
+      cardId: activeStep.id,
+      dwellMs,
+    });
+    applySummary(data?.summary);
+  }
+
   async function handlePrev() {
     if (isFirst) return;
     const prevIdx = currentIndex - 1;
@@ -111,14 +141,15 @@ export function MaterialLessonRunner({
   }
 
   async function handleNextOrComplete() {
+    if (needsChoiceBeforeNext) return;
     const dwellMs = getDwellMs();
 
     if (!isLast) {
       const nextIdx = currentIndex + 1;
       const nextStep = steps[nextIdx];
       setCurrentIndex(nextIdx);
+      setMaxVisitedIndex((prev) => Math.max(prev, nextIdx));
 
-      // Jika langkah saat ini atau langkah penutup berikutnya menyelesaikan milestone bagian, catat di server.
       const sectionToComplete =
         activeStep.completesSectionId ??
         (nextStep?.kind === "practice_closing"
@@ -151,7 +182,6 @@ export function MaterialLessonRunner({
       return;
     }
 
-    // Langkah terakhir (bila status materi belum selesai, pastikan milestone b3 tercatat).
     const data = await postProgress({
       action: "complete_section",
       materialId,
@@ -179,55 +209,30 @@ export function MaterialLessonRunner({
   }
 
   return (
-    <div data-lesson-runner={materialId} className="space-y-6">
-      {/* Penanda progres tipis + judul langkah aktif + posisi Langkah X dari N */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <p
-            data-active-step-title="true"
-            className="text-sm font-semibold text-fg"
-          >
-            {activeStep.title}
-          </p>
-          <span
-            data-card-progress-text="true"
-            className="num-tabular text-xs font-semibold text-fg-muted"
-          >
-            Langkah {currentIndex + 1} dari {steps.length}
-          </span>
-        </div>
+    <div data-lesson-runner={materialId} className="space-y-4">
+      <SegmentedStepBar
+        steps={steps}
+        currentIndex={currentIndex}
+        maxVisitedIndex={maxVisitedIndex}
+        onSelectStep={(idx) => void handleSelectVisitedStep(idx)}
+      />
 
-        <div
-          role="progressbar"
-          aria-valuenow={progressPct}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-label={`Progres materi: Langkah ${currentIndex + 1} dari ${steps.length}`}
-          className="h-1 w-full overflow-hidden rounded-full bg-surface-2"
+      {pointsNotice && (
+        <p
+          role="status"
+          aria-live="polite"
+          data-points-toast="true"
+          className="text-xs font-semibold text-brand"
         >
-          <div
-            className="h-full rounded-full bg-brand transition-[width] duration-300 ease-out"
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
+          {pointsNotice}
+        </p>
+      )}
 
-        {pointsNotice && (
-          <p
-            role="status"
-            aria-live="polite"
-            data-points-toast="true"
-            className="text-xs font-semibold text-brand"
-          >
-            {pointsNotice}
-          </p>
-        )}
-      </div>
-
-      {/* Konten layar aktif (editorial, tanpa kartu luar berborder) */}
+      {/* Konten layar aktif: lebar 2 kolom untuk Pilihan, maks 680px editorial untuk layar lain */}
       <div
         data-active-card-id={activeStep.id}
         data-active-card-type={activeStep.kind}
-        className="pt-2"
+        className={cn("pt-1", !isTwoColumnStep && "max-w-[680px]")}
       >
         {activeStep.kind === "news_clipping" && verifiedNews && (
           <NewsClippingScreen item={verifiedNews} />
@@ -235,12 +240,12 @@ export function MaterialLessonRunner({
 
         {activeStep.kind === "scenario_choice" && (
           <ScenarioChoiceScreen
-            objectiveSentence={
-              !verifiedNews ? MAT01_LESSON_FLOW.tujuanSatuKalimat : undefined
-            }
-            situasi={MAT01_LESSON_FLOW.scenarioChoice.situasi}
-            pertanyaan={MAT01_LESSON_FLOW.scenarioChoice.pertanyaan}
-            pilihan={MAT01_LESSON_FLOW.scenarioChoice.pilihan}
+            pengantarAdegan={lessonFlow.scenarioChoice.pengantarAdegan}
+            namaKontak={lessonFlow.scenarioChoice.namaKontak}
+            gelembung={lessonFlow.scenarioChoice.gelembung}
+            pertanyaan={lessonFlow.scenarioChoice.pertanyaan}
+            pertanyaanJedaDulu={lessonFlow.scenarioChoice.pertanyaanJedaDulu}
+            pilihan={lessonFlow.scenarioChoice.pilihan}
             selectedId={selectedChoiceId}
             onSelect={setSelectedChoiceId}
           />
@@ -248,57 +253,61 @@ export function MaterialLessonRunner({
 
         {activeStep.kind === "consequence_concept" && (
           <ConsequenceConceptScreen
-            pilihan={MAT01_LESSON_FLOW.scenarioChoice.pilihan}
+            pilihan={lessonFlow.scenarioChoice.pilihan}
             selectedChoiceId={selectedChoiceId}
-            defaultChoiceId={MAT01_LESSON_FLOW.consequenceConcept.defaultChoiceId}
-            pengantarKonsep={MAT01_LESSON_FLOW.consequenceConcept.pengantarKonsep}
-            judulGarisWaktu={MAT01_LESSON_FLOW.consequenceConcept.judulGarisWaktu}
+            defaultChoiceId={lessonFlow.consequenceConcept.defaultChoiceId}
+            pengantarKonsep={lessonFlow.consequenceConcept.pengantarKonsep}
+            judulGarisWaktu={lessonFlow.consequenceConcept.judulGarisWaktu}
             instruksiGarisWaktu={
-              MAT01_LESSON_FLOW.consequenceConcept.instruksiGarisWaktu
+              lessonFlow.consequenceConcept.instruksiGarisWaktu
             }
-            aset={MAT01_LESSON_FLOW.consequenceConcept.aset}
+            aset={lessonFlow.consequenceConcept.aset}
           />
         )}
 
         {activeStep.kind === "message_dissect" && (
           <MessageDissectScreen
-            instruksi={MAT01_LESSON_FLOW.messageDissect.instruksi}
-            namaKontak={MAT01_LESSON_FLOW.messageDissect.namaKontak}
-            waktuPesan={MAT01_LESSON_FLOW.messageDissect.waktuPesan}
-            frasa={MAT01_LESSON_FLOW.messageDissect.frasa}
+            instruksi={lessonFlow.messageDissect.instruksi}
+            namaKontak={lessonFlow.messageDissect.namaKontak}
+            waktuPesan={lessonFlow.messageDissect.waktuPesan}
+            frasa={lessonFlow.messageDissect.frasa}
           />
         )}
 
         {activeStep.kind === "summary_points" && (
           <SummaryPointsScreen
-            pengantar={MAT01_LESSON_FLOW.summaryPoints.pengantar}
-            poin={MAT01_LESSON_FLOW.summaryPoints.poin}
+            pengantar={lessonFlow.summaryPoints.pengantar}
+            poin={lessonFlow.summaryPoints.poin}
           />
         )}
 
         {activeStep.kind === "quick_quiz" && (
           <QuickQuizScreen
-            pengantar={MAT01_LESSON_FLOW.quickQuiz.pengantar}
-            soal={MAT01_LESSON_FLOW.quickQuiz.soal}
+            pengantar={lessonFlow.quickQuiz.pengantar}
+            soal={lessonFlow.quickQuiz.soal}
           />
         )}
 
         {activeStep.kind === "practice_closing" && (
           <PracticeClosingScreen
-            judulPenutup={MAT01_LESSON_FLOW.practiceClosing.judulPenutup}
-            ringkasan={MAT01_LESSON_FLOW.practiceClosing.ringkasan}
-            labelTombolSimulasi={
-              MAT01_LESSON_FLOW.practiceClosing.labelTombolSimulasi
-            }
-            hrefSimulasi={MAT01_LESSON_FLOW.practiceClosing.hrefSimulasi}
+            judulPenutup={lessonFlow.practiceClosing.judulPenutup}
+            ringkasan={lessonFlow.practiceClosing.ringkasan}
+            yangSudahDipelajari={lessonFlow.practiceClosing.yangSudahDipelajari}
+            labelTombolSimulasi={lessonFlow.practiceClosing.labelTombolSimulasi}
+            hrefSimulasi={lessonFlow.practiceClosing.hrefSimulasi}
             pointsEarned={summary.pointsEarned}
             onRestart={() => void handleRestart()}
           />
         )}
       </div>
 
-      {/* Navigasi bawah (disembunyikan tombol Lanjut di layar penutup yang sudah punya aksi utama) */}
-      <div className="flex items-center justify-between gap-3 border-t border-line pt-5">
+      {/* Navigasi bawah */}
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4",
+          !isTwoColumnStep && "max-w-[680px]",
+        )}
+      >
         <button
           type="button"
           data-deck-prev-btn="true"
@@ -311,23 +320,31 @@ export function MaterialLessonRunner({
         </button>
 
         {!isLast ? (
-          <Button
-            variant="primary"
-            size="lg"
-            data-deck-next-btn="true"
-            onClick={() => void handleNextOrComplete()}
-            className="min-h-12 rounded-xl px-6 text-sm shadow-none sm:text-base"
-          >
-            <span>Lanjut</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Button>
+          <div className="flex items-center gap-3">
+            {needsChoiceBeforeNext && (
+              <span className="hidden text-xs text-fg-muted sm:inline">
+                Pilih salah satu tindakan untuk lanjut
+              </span>
+            )}
+            <Button
+              variant="primary"
+              size="md"
+              data-deck-next-btn="true"
+              disabled={needsChoiceBeforeNext}
+              onClick={() => void handleNextOrComplete()}
+              className="min-h-11 rounded-xl px-5 text-sm shadow-none sm:text-base"
+            >
+              <span>Lanjut</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
         ) : summary.status !== "selesai" ? (
           <Button
             variant="primary"
-            size="lg"
+            size="md"
             data-deck-next-btn="true"
             onClick={() => void handleNextOrComplete()}
-            className="min-h-12 rounded-xl px-6 text-sm shadow-none sm:text-base"
+            className="min-h-11 rounded-xl px-5 text-sm shadow-none sm:text-base"
           >
             <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
             <span>Tandai selesai</span>

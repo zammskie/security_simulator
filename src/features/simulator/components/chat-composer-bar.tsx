@@ -9,7 +9,7 @@ import {
 import { Send } from "lucide-react";
 import { cn } from "../../../lib/cn";
 
-export const MAX_CHAT_COMPOSER_LENGTH = 500;
+export const MAX_CHAT_COMPOSER_LENGTH = 200;
 const MAX_COMPOSER_HEIGHT_PX = 104; // Sekitar 4 baris teks
 
 /**

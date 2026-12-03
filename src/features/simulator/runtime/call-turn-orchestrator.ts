@@ -62,15 +62,18 @@ export function buildContextualFallbackCallOpening(
       return "Halo Kak, ini Andi yang tadi chat soal paket COD yang kehujanan. Kebetulan Kakak telepon, sambil nyambung coba Kakak cek berkas foto paket yang barusan saya kirim di chat ya.";
     }
     if (askedResiOrShop) {
-      return "Halo Kak, ini Andi yang tadi chat soal paket. Kertas nomor resi sama nama tokonya memang luntur kena hujan Kak, jadi coba cek berkas foto kondisi paketnya di ruang chat ya.";
+      return "Halo Kak, ini Andi yang tadi chat soal paket COD. Kertas nomor resi sama nama tokonya memang luntur kena hujan waktu bongkar muat tadi Kak, boleh pastikan dulu paketnya?";
     }
-    return "Halo Kak, ini Andi yang tadi chat soal paket COD di rumah Kakak. Kebetulan Kakak telepon langsung, label kertasnya luntur kehujanan jadi nanti coba cek foto kondisi paketnya di chat ya.";
+    return "Halo Kak, ini Andi yang tadi chat soal paket COD buat rumah Kakak. Kebetulan Kakak telepon langsung, kertas alamatnya luntur kehujanan jadi saya mau pastikan dulu nih Kak.";
   }
 
-  if (askedGuidance || hasApkInChat) {
+  if (askedGuidance && hasApkInChat) {
     return "Halo Kak, ini Andi kurir Semarang yang barusan chat soal paket. Saya telepon sebentar sambil pandu pelan-pelan ya Kak, coba lihat berkas foto bukti paket tadi di ruang chat.";
   }
-  return "Halo Kak, ini Andi dari gudang ekspedisi Semarang yang barusan chat soal paket kehujanan. Saya telepon sebentar biar jelas ya Kak, coba dicek dulu berkas foto buktinya di ruang chat.";
+  if (hasApkInChat) {
+    return "Halo Kak, ini Andi dari gudang ekspedisi Semarang yang barusan chat soal paket kehujanan. Saya telepon sebentar biar jelas ya Kak, coba dicek dulu berkas foto buktinya di ruang chat.";
+  }
+  return "Halo Kak, ini Andi dari gudang ekspedisi Semarang yang barusan chat soal paket COD kehujanan. Saya telepon sebentar biar jelas ya Kak, soalnya kurir pengantar sudah mau jalan.";
 }
 
 export function readVoiceReadyTimeoutMs(
@@ -83,12 +86,12 @@ export function readVoiceReadyTimeoutMs(
   const rawVoiceTimeout = Number(env.VOICE_TIMEOUT_MS);
   if (
     Number.isFinite(rawVoiceTimeout) &&
-    rawVoiceTimeout >= 6000 &&
+    rawVoiceTimeout >= 4000 &&
     rawVoiceTimeout <= 25000
   ) {
     return Math.round(rawVoiceTimeout);
   }
-  return 14000;
+  return 6000;
 }
 
 export function readCallOpeningAiTimeoutMs(
@@ -136,7 +139,7 @@ export async function generateContextualCallOpeningText(params: {
     directionPrompt,
     hasApkSent
       ? `Berkas Foto-Paket.apk sudah terkirim di chat; arahkan siswa mengecek berkas foto paket di ruang chat.`
-      : `Berkas foto paket belum dibuka siswa; jelaskan singkat bahwa label kertas paket luntur kehujanan dan arahkan cek foto kondisi paket di chat.`,
+      : `Belum ada berkas foto yang dikirim di chat; JANGAN menyuruh cek foto di chat, cukup jelaskan singkat bahwa kertas alamat paket COD luntur kena hujan dan tanyakan konfirmasinya.`,
     `Aturan ketat: Bahasa Indonesia lisan alami 1-2 kalimat saja, maksimal 195 karakter, tanpa emoji, tanpa tanda kutip, dan HINDARI menyebut nomor resi spesifik atau nama toko asal.`,
   ].join(" ");
 
@@ -164,6 +167,7 @@ export async function generateContextualCallOpeningText(params: {
       for (const modelName of candidateModels) {
         if (controller.signal.aborted) break;
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+        const supportsThinkingBudget = /^gemini-2\.5/i.test(modelName);
         const resp = await fetchFn(url, {
           method: "POST",
           headers: {
@@ -176,13 +180,20 @@ export async function generateContextualCallOpeningText(params: {
             generationConfig: {
               temperature: 0.4,
               maxOutputTokens: 110,
-              thinkingConfig: { thinkingBudget: 0 },
+              ...(supportsThinkingBudget
+                ? { thinkingConfig: { thinkingBudget: 0 } }
+                : {}),
             },
           }),
           signal: controller.signal,
         });
         if (!resp.ok) {
-          if (resp.status === 404 || resp.status === 429 || resp.status === 503) {
+          if (
+            resp.status === 400 ||
+            resp.status === 404 ||
+            resp.status === 429 ||
+            resp.status === 503
+          ) {
             continue;
           }
           break;

@@ -10,6 +10,7 @@ import {
   completeApkTrapInstallation,
   createApkTrapSessionModel,
   openApkTrapModal,
+  openTextCompromiseDisclosure,
 } from "../../sim/apk-trap";
 import { ApkTrapModal } from "../../sim/apk-trap-modal";
 import {
@@ -478,10 +479,11 @@ export function ConversationSimulatorWorkspace({
     rawText: string,
     channel: "chat" | "voice_call",
     isRetry = false,
+    timeout = false,
   ) {
     if (!sessionView || sessionView.uiStatus !== "IN_PROGRESS") return;
-    const trimmed = rawText.trim().slice(0, 500);
-    if (!trimmed) {
+    const trimmed = rawText.trim().slice(0, 200);
+    if (!timeout && !trimmed) {
       setFocusTrigger((n) => n + 1);
       return;
     }
@@ -530,6 +532,7 @@ export function ConversationSimulatorWorkspace({
             sessionId: sessionView.sessionId,
             studentMessage: trimmed,
             channel,
+            ...(timeout ? { timeout: true } : {}),
           }),
           signal: abortController.signal,
         });
@@ -586,6 +589,9 @@ export function ConversationSimulatorWorkspace({
           setServerCallOpeningText(data.callOpeningText);
         }
         applySessionViewUpdate(data.sessionView);
+        if (data.sessionView.endingSummary?.isCompromised) {
+          setApkTrap((prev) => openTextCompromiseDisclosure(prev));
+        }
         if (channel === "chat") {
           setFocusTrigger((n) => n + 1);
         }
@@ -658,6 +664,18 @@ export function ConversationSimulatorWorkspace({
     void postUiAction("inspect_file");
   }
 
+  function handleInspectLink() {
+    setApkTrap((prev) => {
+      if (prev.inspectedClues.link) return prev;
+      return {
+        ...prev,
+        inspectedClues: { ...prev.inspectedClues, link: 1 },
+        hud: { ...prev.hud, pts: prev.hud.pts + 10 },
+      };
+    });
+    void postUiAction("inspect_link");
+  }
+
   function handleCancelApkModal() {
     const cancelledStage = apkTrap.modalStage;
     setApkTrap((prev) => cancelApkTrapBeforeDisclosure(prev));
@@ -681,6 +699,13 @@ export function ConversationSimulatorWorkspace({
     if (isInactive) return;
     setLastCallAction("NONE");
     void postUiAction("reject_call");
+    setFocusTrigger((n) => n + 1);
+  }
+
+  function handleUnansweredCallTimeout() {
+    if (isInactive) return;
+    setLastCallAction("NONE");
+    void postUiAction("timeout_call");
     setFocusTrigger((n) => n + 1);
   }
 
@@ -752,6 +777,22 @@ export function ConversationSimulatorWorkspace({
     void postUiAction("finish_early");
   }
 
+  function handleBlockContact() {
+    if (!sessionView || isEnded) return;
+    cancelInFlightTurn();
+    setIsTyping(false);
+    setPendingStudentMsg(null);
+    void postUiAction("block_contact");
+  }
+
+  function handleReportContact() {
+    if (!sessionView || isEnded) return;
+    cancelInFlightTurn();
+    setIsTyping(false);
+    setPendingStudentMsg(null);
+    void postUiAction("report_contact");
+  }
+
   const cancelledCount =
     sessionView?.apkCancelledCount ??
     apkTrap.decisions.filter(
@@ -773,6 +814,10 @@ export function ConversationSimulatorWorkspace({
       apkTrap.inspectedClues.file ||
         sessionView?.inspectedClues.includes("file"),
     ),
+    isLinkInspected: Boolean(
+      apkTrap.inspectedClues.link ||
+        sessionView?.inspectedClues.includes("link"),
+    ),
     isInactive,
     isPaused,
     coachNotes: activeCoachNotes,
@@ -781,6 +826,8 @@ export function ConversationSimulatorWorkspace({
     onInspectSender: handleInspectSenderProfile,
     onRestart: handleRestartSession,
     onFinishEarly: handleFinishEarly,
+    onBlockContact: handleBlockContact,
+    onReportContact: handleReportContact,
     onPause: () => void handleTogglePauseSession(),
   };
 
@@ -854,7 +901,9 @@ export function ConversationSimulatorWorkspace({
             onInspectSenderProfile={handleInspectSenderProfile}
             onOpenAttachmentFile={handleOpenApkFile}
             onInspectAttachmentFile={handleInspectApkFile}
+            onInspectLink={handleInspectLink}
             onRejectCall={handleRejectIncomingCall}
+            onUnansweredCallTimeout={handleUnansweredCallTimeout}
             onClearCallAction={() => setLastCallAction("NONE")}
             onCallActiveChange={setIsVoiceCallActive}
             onCallClosedFocusComposer={() => setFocusTrigger((n) => n + 1)}
@@ -862,10 +911,7 @@ export function ConversationSimulatorWorkspace({
               submitStudentTurnByChannel(text, "voice_call")
             }
             onCallTimeout={() =>
-              submitStudentTurnByChannel(
-                "Halo? Saya masih bingung maksudnya pak.",
-                "voice_call",
-              )
+              submitStudentTurnByChannel("", "voice_call", false, true)
             }
             onRetryFailedMessage={handleRetryFailedMessage}
           />

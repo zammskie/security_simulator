@@ -1,4 +1,16 @@
 import type { PreSynthesizedVoicePacket } from "../../sim/call-audio";
+import { LINE, NODES } from "../../sim/nodes";
+import { transition } from "../../sim/transition";
+import {
+  MAX_STUDENT_CHAT_LENGTH,
+  clampPanicDelta,
+  clampScammerReplyLength,
+  detectPromptInjectionOrOffTopic,
+  enrichSc01OpeningForSimNodes,
+  redactAndDetectSensitiveInput,
+  resolveTerminalScammerClosingReply,
+} from "../../sim/turn-guardrails";
+import { mapEngineIntentToSimIntent } from "../../../lib/services/assessment-scoring";
 import type {
   ChatMessageRecord,
   IntentCategory,
@@ -39,6 +51,7 @@ export interface StudentDisplayMessage {
   timestamp: string;
   channel?: "chat" | "voice_call";
   attachmentLabel?: string;
+  linkUrl?: string;
   coachHint?: string;
 }
 
@@ -130,6 +143,7 @@ export function sanitizeMessagesForStudentView(
     timestamp: msg.timestamp,
     ...(msg.channel ? { channel: msg.channel } : {}),
     ...(msg.attachmentLabel ? { attachmentLabel: msg.attachmentLabel } : {}),
+    ...(msg.linkUrl ? { linkUrl: msg.linkUrl } : {}),
     ...(options.includeCoachHint && msg.sender === "scammer"
       ? {
           coachHint: resolveEduCoachHintForMessage(
@@ -163,6 +177,9 @@ export function buildTriggeredEduCoachNotes(
 ): StudentCoachNoteItem[] {
   const scammerMsgs = messages.filter((m) => m.sender === "scammer");
   const hasStudentReplied = messages.some((m) => m.sender === "student");
+  if (!hasStudentReplied && !pendingCallOffer) {
+    return [];
+  }
   const notes: StudentCoachNoteItem[] = [];
   const seenTexts = new Set<string>();
 
@@ -283,6 +300,11 @@ function createInitialEduHud(scenarioId: ScenarioId): ServerTrackedEduHudState {
     pts: 0,
     inspectedClues: [],
     apkCancelledCount: 0,
+    currentNode: "N1",
+    turnCount: 0,
+    offCount: 0,
+    penalty: false,
+    turnHistory: [],
   };
 }
 
@@ -325,7 +347,9 @@ export async function handleStudentConversationHttpPost(params: {
   // 1. Inisialisasi sesi baru di server
   if (action === "start") {
     const runtime = createIsolatedRuntime();
-    const started = runtime.startSession({ scenarioId: rawScenarioId });
+    const started = enrichSc01OpeningForSimNodes(
+      runtime.startSession({ scenarioId: rawScenarioId }),
+    );
     const eduHud = createInitialEduHud(rawScenarioId);
     store.upsertSessionSnapshot({
       attemptId: started.sessionId,
@@ -423,7 +447,9 @@ export async function handleStudentConversationHttpPost(params: {
   if (!stored || !stored.engineSessionState) {
     // Pemulihan aman jika server dev baru saja dimuat ulang di tengah sesi
     const runtime = createIsolatedRuntime();
-    const fresh = runtime.startSession({ scenarioId: rawScenarioId });
+    const fresh = enrichSc01OpeningForSimNodes(
+      runtime.startSession({ scenarioId: rawScenarioId }),
+    );
     const patchedState: SimulatorSessionState = {
       ...fresh,
       sessionId: requestedSessionId,
@@ -470,20 +496,18 @@ export async function handleStudentConversationHttpPost(params: {
     const maxCalls = readMaxCallsPerSession();
     const currentCallCount = currentSession.callCount ?? 0;
 
-    if (direction === "student_initiated") {
-      if (
-        currentSession.status !== "IN_PROGRESS" ||
-        Boolean(currentSession.activeCall) ||
-        currentCallCount >= maxCalls
-      ) {
-        return {
-          status: 400,
-          body: {
-            ok: false,
-            error: "Batas panggilan telepon untuk sesi ini sudah tercapai.",
-          },
-        };
-      }
+    if (
+      currentSession.status !== "IN_PROGRESS" ||
+      (!currentSession.activeCall && currentCallCount >= maxCalls) ||
+      (direction === "student_initiated" && Boolean(currentSession.activeCall))
+    ) {
+      return {
+        status: 400,
+        body: {
+          ok: false,
+          error: "Batas panggilan telepon untuk sesi ini sudah tercapai.",
+        },
+      };
     }
 
     const updatedCallSession: SimulatorSessionState = !currentSession.activeCall
@@ -578,6 +602,21 @@ export async function handleStudentConversationHttpPost(params: {
         currentHud.inspectedClues.push("file");
         currentHud.pts += 10;
       }
+    } else if (kind === "inspect_link") {
+      if (currentSession.status === "IN_PROGRESS") {
+        updatedSession = runtime.recordAction({
+          sessionId: currentSession.sessionId,
+          action: {
+            type: "INSPECT_EVIDENCE",
+            evidenceId: "link",
+            evidenceLabel: "Domain tautan cek-resi-paketku.my.id",
+          },
+        });
+      }
+      if (!currentHud.inspectedClues.includes("link")) {
+        currentHud.inspectedClues.push("link");
+        currentHud.pts += 10;
+      }
     } else if (kind === "open_apk") {
       if (currentSession.status === "IN_PROGRESS") {
         updatedSession = runtime.recordAction({
@@ -604,12 +643,29 @@ export async function handleStudentConversationHttpPost(params: {
       currentHud.panic = Math.max(0, currentHud.panic - 8);
       currentHud.pts += 10;
     } else if (kind === "install_apk") {
+      const clampedApkPanic = clampPanicDelta(30);
       if (currentSession.status === "IN_PROGRESS") {
         const turnRes = runtime.sendMessage({
           sessionId: currentSession.sessionId,
           studentText: "oke aku buka filenya",
         });
         updatedSession = turnRes.nextState;
+        const prevNode = currentHud.currentNode ?? "N1";
+        currentHud.currentNode = "N3C";
+        currentHud.turnCount = (currentHud.turnCount ?? 0) + 1;
+        currentHud.turnHistory = [
+          ...(currentHud.turnHistory ?? []),
+          { code: prevNode, i: "COMPROMISED" },
+        ];
+        if (updatedSession.status === "IN_PROGRESS") {
+          runtime.syncSession(updatedSession);
+          updatedSession = runtime.finishSession({
+            sessionId: updatedSession.sessionId,
+            classification: "COMPROMISED",
+            summary:
+              "Perangkat terkompromi karena berkas .apk fiktif dipasang dan izin berbahaya disetujui.",
+          });
+        }
         if (turnRes.debugTrace) {
           store.appendTurnTrace({
             attemptId: requestedSessionId,
@@ -621,13 +677,55 @@ export async function handleStudentConversationHttpPost(params: {
             eduHud: currentHud,
             trace: turnRes.debugTrace,
             classification: turnRes.classification,
-            panicDelta: 45,
+            panicDelta: clampedApkPanic,
           });
         }
       }
       currentHud.wallet = 0;
       currentHud.integ = 20;
-      currentHud.panic = Math.min(100, currentHud.panic + 45);
+      currentHud.panic = Math.min(100, currentHud.panic + clampedApkPanic);
+    } else if (kind === "timeout_call") {
+      const timedOutAtIso = new Date().toISOString();
+      const trans = transition(
+        {
+          code: currentHud.currentNode ?? "N1",
+          turn: currentHud.turnCount ?? 0,
+          off: currentHud.offCount ?? 0,
+          penalty: currentHud.penalty,
+          hist: currentHud.turnHistory,
+        },
+        "PROBING",
+        { timeout: true },
+      );
+      currentHud.currentNode = trans.nextNode;
+      currentHud.turnCount = trans.turn;
+      currentHud.offCount = trans.off;
+      currentHud.penalty = trans.penalty;
+      currentHud.turnHistory = trans.hist;
+      currentHud.panic = Math.min(
+        100,
+        Math.max(0, currentHud.panic + clampPanicDelta(8)),
+      );
+      updatedSession = {
+        ...updatedSession,
+        activeCall: false,
+        pendingCallOffer: false,
+        lastCompletedCall: {
+          startedAt: timedOutAtIso,
+          endedAt: timedOutAtIso,
+          durationSeconds: 0,
+          answered: false,
+        },
+      };
+      if (trans.ended && updatedSession.status === "IN_PROGRESS") {
+        runtime.syncSession(updatedSession);
+        updatedSession = runtime.finishSession({
+          sessionId: updatedSession.sessionId,
+          classification: "RISKY",
+          summary:
+            "Batas 6 putaran tercapai tanpa pemutusan komunikasi yang tegas.",
+        });
+      }
     } else if (kind === "reject_call") {
       if (currentSession.status === "IN_PROGRESS") {
         updatedSession = runtime.recordAction({
@@ -653,13 +751,43 @@ export async function handleStudentConversationHttpPost(params: {
       };
       currentHud.panic = Math.max(0, currentHud.panic - 10);
       currentHud.pts += 5;
-    } else if (kind === "finish_early") {
+    } else if (
+      kind === "finish_early" ||
+      kind === "block_contact" ||
+      kind === "report_contact"
+    ) {
       if (currentSession.status === "IN_PROGRESS") {
+        const isAlreadyCompromised =
+          currentHud.wallet === 0 || currentHud.currentNode === "N3C";
+        if (!isAlreadyCompromised) {
+          const trans = transition(
+            {
+              code: currentHud.currentNode ?? "N1",
+              turn: currentHud.turnCount ?? 0,
+              off: currentHud.offCount ?? 0,
+              penalty: currentHud.penalty,
+              hist: currentHud.turnHistory,
+            },
+            "SAFE",
+            { action: kind === "report_contact" ? "report" : "block" },
+          );
+          currentHud.currentNode = trans.nextNode;
+          currentHud.turnCount = trans.turn;
+          currentHud.offCount = trans.off;
+          currentHud.penalty = trans.penalty;
+          currentHud.turnHistory = trans.hist;
+          currentHud.panic = Math.max(0, currentHud.panic - 10);
+        }
+        const summary =
+          kind === "block_contact"
+            ? "Kamu memblokir kontak pengirim dan memutus komunikasi mencurigakan."
+            : kind === "report_contact"
+              ? "Kamu melaporkan nomor pengirim dan menghentikan percakapan mencurigakan."
+              : "Kamu mengakhiri percakapan dan memilih tidak menindaklanjuti permintaan pengirim.";
         updatedSession = runtime.finishSession({
           sessionId: currentSession.sessionId,
-          classification: currentHud.wallet === 0 ? "COMPROMISED" : "SAFE",
-          summary:
-            "Kamu mengakhiri percakapan dan memilih tidak menindaklanjuti permintaan pengirim.",
+          classification: isAlreadyCompromised ? "COMPROMISED" : "SAFE",
+          summary,
         });
       }
       updatedSession = {
@@ -803,6 +931,15 @@ export async function handleStudentConversationHttpPost(params: {
   }
 
   // 3. Giliran pesan chat / telepon siswa
+  if (currentSession.status !== "IN_PROGRESS") {
+    return {
+      status: 409,
+      body: {
+        ok: false,
+        error: "Sesi simulasi sudah selesai dan tidak menerima pesan baru.",
+      },
+    };
+  }
   if (currentSession.isPaused) {
     return {
       status: 409,
@@ -813,6 +950,7 @@ export async function handleStudentConversationHttpPost(params: {
     };
   }
 
+  const isTimeout = params.body.timeout === true;
   const rawStudentText =
     typeof params.body.studentMessage === "string"
       ? params.body.studentMessage.trim()
@@ -820,23 +958,129 @@ export async function handleStudentConversationHttpPost(params: {
   const channel: "chat" | "voice_call" =
     params.body.channel === "voice_call" ? "voice_call" : "chat";
 
+  if (isTimeout) {
+    const nowIso = new Date().toISOString();
+    const trans = transition(
+      {
+        code: currentHud.currentNode ?? "N1",
+        turn: currentHud.turnCount ?? 0,
+        off: currentHud.offCount ?? 0,
+        penalty: currentHud.penalty,
+        hist: currentHud.turnHistory,
+      },
+      "PROBING",
+      { timeout: true },
+    );
+    const panicDelta = clampPanicDelta(8);
+    currentHud.currentNode = trans.nextNode;
+    currentHud.turnCount = trans.turn;
+    currentHud.offCount = trans.off;
+    currentHud.penalty = trans.penalty;
+    currentHud.turnHistory = trans.hist;
+    currentHud.panic = Math.max(0, Math.min(100, currentHud.panic + panicDelta));
+
+    const sysTimeoutMsg: ChatMessageRecord = {
+      id: `sys-timeout-${Date.now()}`,
+      sender: "system",
+      text: "Waktu habis, kamu tidak menjawab dalam 20 detik.",
+      timestamp: nowIso,
+      nodeId: currentSession.currentNodeId,
+      stage: currentSession.currentStage,
+      channel,
+    };
+    const scammerTimeoutText = trans.ended
+      ? resolveTerminalScammerClosingReply(trans.nextNode, "")
+      : clampScammerReplyLength(
+          NODES[trans.nextNode].stay?.PROBING?.[0]?.x ??
+            NODES[trans.nextNode].msgs[0]?.x ??
+            "Halo Kak, masih tersambung? Tolong segera dicek berkas foto paketnya ya.",
+        );
+    const scammerTimeoutMsg: ChatMessageRecord = {
+      id: `scam-timeout-${Date.now() + 1}`,
+      sender: "scammer",
+      text: scammerTimeoutText,
+      timestamp: nowIso,
+      nodeId: currentSession.currentNodeId,
+      stage: currentSession.currentStage,
+      channel,
+    };
+
+    const nextTimeoutState: SimulatorSessionState = {
+      ...currentSession,
+      allMessages: [
+        ...currentSession.allMessages,
+        sysTimeoutMsg,
+        scammerTimeoutMsg,
+      ],
+      scammerMessages: [...currentSession.scammerMessages, scammerTimeoutMsg],
+      ...(trans.ended
+        ? {
+            status: "COMPLETED" as const,
+            activeCall: false,
+            pendingCallOffer: false,
+            endingStatus: {
+              classification: "RISKY" as const,
+              summary:
+                "Batas 6 putaran tercapai sebelum kamu memutus komunikasi secara tegas.",
+              completedAt: nowIso,
+            },
+          }
+        : {}),
+    };
+
+    store.upsertSessionSnapshot({
+      attemptId: requestedSessionId,
+      userId,
+      userDisplayName,
+      scenarioId: rawScenarioId,
+      mode: "edu",
+      engineSessionState: nextTimeoutState,
+      eduHud: currentHud,
+    });
+
+    const sanitizedTimeoutPrimary = sanitizeMessagesForStudentView(
+      [scammerTimeoutMsg],
+      { includeCoachHint: true, pendingCallOffer: false },
+    )[0];
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        scammerMessage: sanitizedTimeoutPrimary,
+        callAction: "NONE",
+        sessionView: buildStudentSessionView(
+          nextTimeoutState,
+          currentHud,
+          "NONE",
+          store,
+        ),
+      },
+    };
+  }
+
   if (!rawStudentText) {
     return {
       status: 400,
       body: { ok: false, error: "Pesan siswa tidak boleh kosong." },
     };
   }
-  if (rawStudentText.length > 500) {
+  if (rawStudentText.length > MAX_STUDENT_CHAT_LENGTH) {
     return {
       status: 400,
-      body: { ok: false, error: "Pesan melebihi batas maksimum 500 karakter." },
+      body: {
+        ok: false,
+        error: `Pesan melebihi batas maksimum ${MAX_STUDENT_CHAT_LENGTH} karakter.`,
+      },
     };
   }
+
+  const piiCheck = redactAndDetectSensitiveInput(rawStudentText);
 
   const serverOut = await handleServerConversationTurn({
     body: {
       scenarioId: rawScenarioId,
-      studentMessage: rawStudentText,
+      studentMessage: piiCheck.sanitizedText,
       sessionState: currentSession,
       channel,
     },
@@ -855,18 +1099,118 @@ export async function handleStudentConversationHttpPost(params: {
   }
 
   const turnResult = serverOut.body.turnResult;
-  const panicDelta = computePanicDeltaFromIntent(
-    turnResult.classification.intent,
+  const simIntent = piiCheck.hasSensitiveDisclosure
+    ? "COMPROMISED"
+    : detectPromptInjectionOrOffTopic(
+          rawStudentText,
+          turnResult.classification.intent,
+        )
+      ? "OUT_OF_BOUNDS"
+      : mapEngineIntentToSimIntent(turnResult.classification.intent);
+
+  const trans = transition(
+    {
+      code: currentHud.currentNode ?? "N1",
+      turn: currentHud.turnCount ?? 0,
+      off: currentHud.offCount ?? 0,
+      penalty: currentHud.penalty,
+      hist: currentHud.turnHistory,
+    },
+    simIntent,
+  );
+
+  currentHud.currentNode = trans.nextNode;
+  currentHud.turnCount = trans.turn;
+  currentHud.offCount = trans.off;
+  currentHud.penalty = trans.penalty;
+  currentHud.turnHistory = trans.hist;
+
+  const panicDelta = clampPanicDelta(
+    simIntent === "COMPROMISED"
+      ? 30
+      : simIntent === "PROBING"
+        ? 8
+        : simIntent === "SAFE"
+          ? -5
+          : simIntent === "OUT_OF_BOUNDS"
+            ? 5
+            : computePanicDeltaFromIntent(turnResult.classification.intent),
   );
   currentHud.panic = Math.max(
     0,
     Math.min(100, currentHud.panic + panicDelta),
   );
-  if (turnResult.nextState.endingStatus?.classification === "COMPROMISED") {
+
+  const clampedPrimaryText = trans.ended
+    ? resolveTerminalScammerClosingReply(
+        trans.nextNode,
+        turnResult.scammerMessage.text,
+      )
+    : clampScammerReplyLength(turnResult.scammerMessage.text);
+
+  const hasLinkAlready = turnResult.nextState.allMessages.some((m) =>
+    Boolean(m.linkUrl),
+  );
+  const patchedPrimaryMessage: ChatMessageRecord = {
+    ...turnResult.scammerMessage,
+    text: clampedPrimaryText,
+    ...(trans.nextNode === "N2A" && !hasLinkAlready ? { linkUrl: LINE } : {}),
+  };
+
+  let patchedFollowUp = turnResult.followUpScammerMessage;
+  if (
+    trans.ended ||
+    (patchedFollowUp &&
+      clampedPrimaryText.length + patchedFollowUp.text.length > 220)
+  ) {
+    patchedFollowUp = undefined;
+  }
+
+  const patchedAllMessages = turnResult.nextState.allMessages
+    .filter((m) => !turnResult.followUpScammerMessage || patchedFollowUp || m.id !== turnResult.followUpScammerMessage.id)
+    .map((m) => (m.id === patchedPrimaryMessage.id ? patchedPrimaryMessage : m));
+  const patchedScammerMessages = turnResult.nextState.scammerMessages
+    .filter((m) => !turnResult.followUpScammerMessage || patchedFollowUp || m.id !== turnResult.followUpScammerMessage.id)
+    .map((m) => (m.id === patchedPrimaryMessage.id ? patchedPrimaryMessage : m));
+
+  const isCompromisedEnd =
+    trans.nextNode === "N3C" ||
+    turnResult.nextState.endingStatus?.classification === "COMPROMISED";
+  if (isCompromisedEnd) {
     currentHud.wallet = 0;
     currentHud.integ = 20;
-    currentHud.panic = Math.min(100, currentHud.panic + 30);
+    currentHud.currentNode = "N3C";
   }
+
+  const nowCompletedIso = new Date().toISOString();
+  const nextSessionState: SimulatorSessionState = {
+    ...turnResult.nextState,
+    allMessages: patchedAllMessages,
+    scammerMessages: patchedScammerMessages,
+    ...(trans.ended
+      ? {
+          status: "COMPLETED" as const,
+          activeCall: false,
+          pendingCallOffer: false,
+          endingStatus:
+            turnResult.nextState.endingStatus ?? {
+              classification: isCompromisedEnd
+                ? ("COMPROMISED" as const)
+                : trans.nextNode === "N4W"
+                  ? ("RISKY" as const)
+                  : ("SAFE" as const),
+              summary: isCompromisedEnd
+                ? "Akun dan perangkat terkompromi karena menuruti permintaan sensitif pengirim."
+                : trans.nextNode === "N4W"
+                  ? trans.penalty
+                    ? "Percakapan diakhiri karena dua balasan beruntun di luar konteks."
+                    : "Batas 6 putaran tercapai sebelum kamu memutus komunikasi secara tegas."
+                  : "Kamu menolak dengan tegas dan menjaga data serta saldo tetap aman.",
+              completedAt: nowCompletedIso,
+            },
+        }
+      : {}),
+  };
 
   if (turnResult.debugTrace) {
     store.appendTurnTrace({
@@ -875,9 +1219,14 @@ export async function handleStudentConversationHttpPost(params: {
       userDisplayName,
       scenarioId: rawScenarioId,
       mode: "edu",
-      engineSessionState: turnResult.nextState,
+      engineSessionState: nextSessionState,
       eduHud: currentHud,
-      trace: turnResult.debugTrace,
+      trace: {
+        ...turnResult.debugTrace,
+        nodeBefore: trans.fromNode,
+        nodeAfter: trans.nextNode,
+        finalDisplayedText: clampedPrimaryText,
+      },
       classification: turnResult.classification,
       panicDelta,
     });
@@ -888,19 +1237,23 @@ export async function handleStudentConversationHttpPost(params: {
       userDisplayName,
       scenarioId: rawScenarioId,
       mode: "edu",
-      engineSessionState: turnResult.nextState,
+      engineSessionState: nextSessionState,
       eduHud: currentHud,
     });
   }
 
-  const resolvedCallAction = turnResult.resolvedCallAction ?? "NONE";
-  const pendingCallOffer = Boolean(turnResult.nextState.pendingCallOffer);
+  const resolvedCallAction = trans.ended
+    ? "NONE"
+    : (turnResult.resolvedCallAction ?? "NONE");
+  const pendingCallOffer = trans.ended
+    ? false
+    : Boolean(nextSessionState.pendingCallOffer);
   const sanitizedPrimary = sanitizeMessagesForStudentView(
-    [turnResult.scammerMessage],
+    [patchedPrimaryMessage],
     { includeCoachHint: true, pendingCallOffer },
   )[0];
-  const sanitizedFollowUp = turnResult.followUpScammerMessage
-    ? sanitizeMessagesForStudentView([turnResult.followUpScammerMessage], {
+  const sanitizedFollowUp = patchedFollowUp
+    ? sanitizeMessagesForStudentView([patchedFollowUp], {
         includeCoachHint: true,
         pendingCallOffer,
       })[0]
@@ -908,17 +1261,18 @@ export async function handleStudentConversationHttpPost(params: {
 
   let callOpeningText: string | undefined;
   if (
-    resolvedCallAction === "START_CALL" ||
-    resolvedCallAction === "OFFER_CALL" ||
-    pendingCallOffer
+    !trans.ended &&
+    (resolvedCallAction === "START_CALL" ||
+      resolvedCallAction === "OFFER_CALL" ||
+      pendingCallOffer)
   ) {
     callOpeningText = await generateContextualCallOpeningText({
-      sessionState: turnResult.nextState,
+      sessionState: nextSessionState,
       direction: "scammer_initiated",
     });
     prewarmServerVoiceCacheForTurn({
       text: callOpeningText,
-      callSessionId: `${requestedSessionId}-call-${Math.max(1, turnResult.nextState.callSequence ?? 1)}`,
+      callSessionId: `${requestedSessionId}-call-${Math.max(1, nextSessionState.callSequence ?? 1)}`,
     });
   }
 
@@ -936,14 +1290,14 @@ export async function handleStudentConversationHttpPost(params: {
         ? {
             timingProfile: {
               primaryDelayMs: turnResult.timingProfile.primaryDelayMs,
-              ...(turnResult.timingProfile.followUpDelayMs
+              ...(sanitizedFollowUp && turnResult.timingProfile.followUpDelayMs
                 ? { followUpDelayMs: turnResult.timingProfile.followUpDelayMs }
                 : {}),
             },
           }
         : {}),
       sessionView: buildStudentSessionView(
-        turnResult.nextState,
+        nextSessionState,
         currentHud,
         resolvedCallAction,
         store,

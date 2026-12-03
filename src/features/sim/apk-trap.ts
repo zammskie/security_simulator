@@ -65,22 +65,22 @@ export const FAKE_APP_PERMISSIONS: ReadonlyArray<{
   title: string;
   promptDescription: string;
 }> = [
-  {
-    id: "SMS_ACCESS",
-    title: "Izin Pesan Teks (SMS)",
-    promptDescription: "Membaca seluruh pesan teks masuk dan keluar secara otomatis.",
-  },
-  {
-    id: "NOTIFICATION_ACCESS",
-    title: "Izin Akses Notifikasi",
-    promptDescription: "Membaca isi pemberitahuan layar dari seluruh aplikasi.",
-  },
-  {
-    id: "ACCESSIBILITY_ACCESS",
-    title: "Izin Layanan Aksesibilitas",
-    promptDescription: "Mengamati tampilan layar dan menjalankan ketukan otomatis.",
-  },
-];
+    {
+      id: "SMS_ACCESS",
+      title: "Izin Pesan Teks (SMS)",
+      promptDescription: "Membaca seluruh pesan teks masuk dan keluar secara otomatis.",
+    },
+    {
+      id: "NOTIFICATION_ACCESS",
+      title: "Izin Akses Notifikasi",
+      promptDescription: "Membaca isi pemberitahuan layar dari seluruh aplikasi.",
+    },
+    {
+      id: "ACCESSIBILITY_ACCESS",
+      title: "Izin Layanan Aksesibilitas",
+      promptDescription: "Mengamati tampilan layar dan menjalankan ketukan otomatis.",
+    },
+  ];
 
 export function createApkTrapSessionModel(
   mode: SimMode = "edu",
@@ -208,6 +208,37 @@ export function completeApkTrapInstallation(
     hist: tr.hist,
     decisions: [...model.decisions, decision],
     lastScore: computedScore,
+  };
+}
+
+export function openTextCompromiseDisclosure(
+  model: ApkTrapSessionModel,
+  timestamp = new Date().toISOString(),
+): ApkTrapSessionModel {
+  if (model.modalStage !== "CLOSED") return model;
+  const nextHud: SimHudSnapshot = {
+    ...model.hud,
+    wallet: 0,
+    integ: 20,
+    panic: Math.min(100, model.hud.panic + 30),
+  };
+  const decision: ApkReportDecision = {
+    id: `apk-dec-${model.decisions.length + 1}`,
+    action: "INSTALLED_COMPROMISED",
+    stage: "STAGE_3_DISCLOSURE",
+    filename: model.activeFilename,
+    summary:
+      "Menyetujui pemasangan berkas berbahaya atau menyerahkan informasi sensitif melalui percakapan hingga terkompromi (N3C).",
+    timestamp,
+  };
+  return {
+    ...model,
+    node: "N3C",
+    ended: true,
+    compromised: true,
+    modalStage: "STAGE_3_DISCLOSURE",
+    hud: nextHud,
+    decisions: [...model.decisions, decision],
   };
 }
 

@@ -1741,6 +1741,9 @@ export async function playVoiceTurnWithOrderedFallback(params: {
             ...(params.callDirection
               ? { callDirection: params.callDirection }
               : {}),
+            ...(params.disableRecordedClipFallback
+              ? { disableClipFallback: true }
+              : {}),
           }),
           signal:
             typeof AbortSignal !== "undefined" ? controller.signal : undefined,

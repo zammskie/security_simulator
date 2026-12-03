@@ -135,6 +135,7 @@ export interface IncomingCallPlayerProps {
   callTurnIndex?: number;
   isScammerResponding?: boolean;
   onReject: () => void;
+  onRingTimeout?: () => void;
   onHangup: () => void;
   onSubmitReply: (text: string) => void;
   onTimeout: () => void;
@@ -162,6 +163,7 @@ export function IncomingCallPlayer({
   callTurnIndex = 0,
   isScammerResponding = false,
   onReject,
+  onRingTimeout,
   onHangup,
   onSubmitReply,
   onTimeout,
@@ -422,7 +424,7 @@ export function IncomingCallPlayer({
   }, [answered, isClosing, isScammerResponding, timerActive]);
 
   function dispatchSpokenTurn(rawTranscript: string) {
-    const trimmed = rawTranscript.trim().slice(0, 500);
+    const trimmed = rawTranscript.trim().slice(0, 200);
     if (
       !trimmed ||
       submitLockRef.current ||
@@ -492,7 +494,7 @@ export function IncomingCallPlayer({
         setIsClosing(true);
         playerRef.current?.hangup();
         commitCallSessionOnce(false);
-        onReject();
+        (onRingTimeout ?? onTimeout)();
       }
     }, UNANSWERED_RING_TIMEOUT_SECONDS * 1000);
     return () => clearTimeout(ringTimeout);
@@ -1193,7 +1195,7 @@ export function IncomingCallPlayer({
                   <textarea
                     ref={bindMultiLinePhoneRef}
                     rows={2}
-                    maxLength={500}
+                    maxLength={200}
                     enterKeyHint="send"
                     autoComplete="off"
                     autoCorrect="off"
@@ -1215,7 +1217,7 @@ export function IncomingCallPlayer({
                   <input
                     ref={bindSingleLinePhoneRef}
                     type="text"
-                    maxLength={500}
+                    maxLength={200}
                     enterKeyHint="send"
                     autoComplete="off"
                     autoCorrect="off"

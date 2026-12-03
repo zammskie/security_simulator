@@ -7,6 +7,8 @@ export const materialKeamananOtp: Material = {
   title: "Keamanan Akun, Kode OTP, dan Layanan Pelanggan Palsu",
   summary:
     "Memahami mengapa kode OTP setara dengan kunci pintu akunmu dan bagaimana mengenali akun Customer Service tiruan.",
+  ringkasanDaftar:
+    "Menjaga kerahasiaan kode OTP dari akun layanan pelanggan tiruan.",
   category: "KEAMANAN_AKUN_DAN_OTP",
   readingMinutes: 6,
   status: "published",
@@ -65,6 +67,8 @@ export const materialKeamananAplikasi: Material = {
   title: "Keamanan Aplikasi, Berkas .APK, dan Izin Sensitif Perangkat",
   summary:
     "Membedakan berkas dokumen dengan pemasang aplikasi (.apk), memahami risiko izin SMS/Notifikasi/Aksesibilitas, serta bahaya remote access.",
+  ringkasanDaftar:
+    "Membedakan berkas foto asli dari aplikasi .apk penyadap pesan SMS.",
   category: "KEAMANAN_APLIKASI_DAN_PERANGKAT",
   readingMinutes: 8,
   status: "published",
@@ -131,6 +135,8 @@ export const materialVerifikasiInformasi: Material = {
   title: "Teknik Verifikasi Informasi, Saluran Resmi, dan Keamanan QRIS",
   summary:
     "Langkah praktis memeriksa bukti digital di Evidence Inspector: nomor pengirim, resi, klaim investasi, hingga nama merchant QRIS.",
+  ringkasanDaftar:
+    "Mengecek klaim lewat jalur resmi terpisah dan membaca konfirmasi QRIS.",
   category: "VERIFIKASI_INFORMASI_DIGITAL",
   readingMinutes: 7,
   status: "published",

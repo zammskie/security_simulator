@@ -1,8 +1,10 @@
 "use client";
 
 import {
+  Ban,
   CheckCircle2,
   ClipboardCheck,
+  Flag,
   Lightbulb,
   PauseCircle,
   PlayCircle,
@@ -22,6 +24,7 @@ export interface SimulatorCompanionPanelProps {
   persona: ScammerPersonaConfig;
   isSenderInspected: boolean;
   isFileInspected: boolean;
+  isLinkInspected?: boolean;
   isInactive: boolean;
   isPaused?: boolean;
   coachNotes?: readonly StudentCoachNoteItem[];
@@ -31,6 +34,8 @@ export interface SimulatorCompanionPanelProps {
   onInspectSender: () => void;
   onRestart?: () => void;
   onFinishEarly: () => void;
+  onBlockContact?: () => void;
+  onReportContact?: () => void;
   onPause?: () => void;
   compact?: boolean;
 }
@@ -40,6 +45,7 @@ export function SimulatorCompanionPanel({
   persona,
   isSenderInspected,
   isFileInspected,
+  isLinkInspected = false,
   isInactive,
   isPaused = false,
   coachNotes = [],
@@ -48,6 +54,8 @@ export function SimulatorCompanionPanel({
   onInspectSender,
   onRestart,
   onFinishEarly,
+  onBlockContact,
+  onReportContact,
   onPause,
   compact = false,
 }: SimulatorCompanionPanelProps) {
@@ -168,12 +176,49 @@ export function SimulatorCompanionPanel({
               : "Properti berkas lampiran sudah diperiksa (+10)."}
           </p>
         )}
+
+        {isLinkInspected && (
+          <p className="text-xs font-semibold text-safe">
+            {isExam
+              ? "Domain tautan sudah diperiksa."
+              : "Domain tautan sudah diperiksa (+10)."}
+          </p>
+        )}
       </SurfaceCard>
 
-      {/* Kontrol Sesi: Akhiri Percakapan selalu ada; Ulangi & Jeda hanya di Mode Edukasi */}
+      {/* Kontrol Sesi: Blokir, Laporkan, & Akhiri Percakapan; Ulangi & Jeda hanya di Mode Edukasi */}
       <SurfaceCard className="space-y-2 p-3.5" data-session-controls="true">
         <p className="text-xs font-bold text-fg">Kontrol Sesi</p>
         <div className="grid gap-2">
+          {(onBlockContact || onReportContact) && (
+            <div className="grid grid-cols-2 gap-2">
+              {onBlockContact && (
+                <button
+                  type="button"
+                  data-block-contact-btn="true"
+                  disabled={isEnded}
+                  onClick={onBlockContact}
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-danger-fg/40 bg-danger-soft/60 px-3 py-2 text-xs font-bold text-danger-fg transition-colors hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-55"
+                >
+                  <Ban className="h-3.5 w-3.5 shrink-0" />
+                  <span>Blokir</span>
+                </button>
+              )}
+              {onReportContact && (
+                <button
+                  type="button"
+                  data-report-contact-btn="true"
+                  disabled={isEnded}
+                  onClick={onReportContact}
+                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-warn-fg/40 bg-warn-soft/60 px-3 py-2 text-xs font-bold text-warn-fg transition-colors hover:bg-warn-soft disabled:cursor-not-allowed disabled:opacity-55"
+                >
+                  <Flag className="h-3.5 w-3.5 shrink-0" />
+                  <span>Laporkan</span>
+                </button>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             data-finish-conversation-btn="true"

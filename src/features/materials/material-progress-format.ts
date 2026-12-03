@@ -1,4 +1,4 @@
-import type { MaterialReadingStatus } from "../../types";
+import type { MaterialReadingStatus, StudentMaterialState } from "../../types";
 
 export interface MaterialStepProgressInput {
   status?: MaterialReadingStatus;
@@ -63,4 +63,31 @@ export function deriveMaterialStepProgress(
     statusText: "Belum mulai",
     progressPct: 0,
   };
+}
+
+/**
+ * Memilih materi berstatus "sedang" yang TERAKHIR DIBUKA (berdasarkan lastOpenedAt terbaru,
+ * bukan urutan daftar). Bila belum ada lastOpenedAt, jatuh ke materi "sedang" pertama.
+ */
+export function pickMostRecentlyOpenedActiveMaterial(
+  items: readonly StudentMaterialState[],
+): StudentMaterialState | null {
+  const activeItems = items.filter(
+    (item) => deriveMaterialStepProgress(item).status === "sedang",
+  );
+  if (activeItems.length === 0) return null;
+
+  let best = activeItems[0]!;
+  let bestMs = Date.parse(best.lastOpenedAt ?? "");
+  if (!Number.isFinite(bestMs)) bestMs = -1;
+
+  for (let i = 1; i < activeItems.length; i += 1) {
+    const candidate = activeItems[i]!;
+    const ms = Date.parse(candidate.lastOpenedAt ?? "");
+    if (Number.isFinite(ms) && ms > bestMs) {
+      best = candidate;
+      bestMs = ms;
+    }
+  }
+  return best;
 }

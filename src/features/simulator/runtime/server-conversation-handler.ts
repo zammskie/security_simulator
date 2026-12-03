@@ -1,4 +1,5 @@
 import { CALL_MAX_VOICE_TEXT_LENGTH } from "../../sim/call-audio";
+import { MAX_STUDENT_CHAT_LENGTH } from "../../sim/turn-guardrails";
 import { prewarmServerVoiceCacheForTurn } from "./call-turn-orchestrator";
 import type { ServerAIConfigurationSummary } from "../contracts/ai-conversation-contracts";
 import type {
@@ -43,7 +44,7 @@ export interface ServerConversationHandlerOutput {
   body: ServerConversationSuccessResponse | ServerConversationErrorResponse;
 }
 
-const MAX_STUDENT_MESSAGE_LENGTH = 1500;
+const MAX_STUDENT_MESSAGE_LENGTH = MAX_STUDENT_CHAT_LENGTH;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));

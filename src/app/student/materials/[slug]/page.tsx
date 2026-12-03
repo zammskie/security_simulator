@@ -35,6 +35,7 @@ export default async function StudentMaterialDetailPage({
     notFound();
   }
 
+  defaultMaterialProgressStore.recordMaterialOpened(user.id, material.id);
   const initialSummary = defaultMaterialProgressStore.getMaterialSummary(
     user.id,
     material.id,
