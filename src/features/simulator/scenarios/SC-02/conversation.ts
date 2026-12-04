@@ -4,61 +4,62 @@ import type {
 } from "../../contracts/engine-contracts";
 
 /**
- * STAGE 01 — OPENING (SC-02: Penyamaran Guru / Staf Sekolah)
- * Sapaan alami tanpa langsung menyertakan tautan, dokumen tagihan, atau permintaan transfer.
+ * STAGE 01 — OPENING (SC-02: Penyamaran Guru / Pihak Sekolah)
+ * Mengaku admin piket bagian kesiswaan tanpa menyebut nama guru spesifik
+ * dan tanpa langsung menjatuhkan tautan/tagihan di pesan pembuka.
  */
 export const sc02OpeningMessage: ResponseVariant = {
   id: "sc02-open-1",
-  text: "Selamat sore Nak, saya Pak Hendra dari bagian kesiswaan pakai nomor HP cadangan ruang staf. Kami sedang rekap cepat daftar peserta praktik produksi kelas X BC 1 sore ini, benar ini nomor WA aktifmu?",
+  text: "Selamat sore, kami dari admin piket bagian kesiswaan pakai nomor HP cadangan ruang staf. Kami sedang rekap cepat daftar peserta praktik produksi kelas X BC 1 sore ini, benar ini nomor WA aktifmu?",
 };
 
 export const sc02ConversationNodes: Record<string, NodeResponseConfig> = {
   "sc02-opening": {
     nodeId: "sc02-opening",
     stage: "OPENING",
-    title: "Kontak Awal Staf Kesiswaan Tiruan",
+    title: "Kontak Awal Admin Kesiswaan Tiruan",
     scammerGoal:
-      "Membangun rasa percaya dan kepatuhan dengan mengaku staf kesiswaan yang merekap peserta praktik kelas X BC 1.",
+      "Membangun rasa percaya dan kepatuhan dengan mengaku admin piket bagian kesiswaan yang merekap peserta praktik kelas X BC 1.",
     pressureTactic:
       "Menyebut rekap cepat sore hari agar siswa segera merespons tanpa mengecek ulang ke wali kelas.",
     intentResponses: {
       GREETING: [
         {
           id: "sc02-open-greet-1",
-          text: "Sore juga Nak. Bapak dari bagian kesiswaan sedang merapikan daftar peserta praktik produksi studio kelas X BC 1 sore ini karena nomor kantor sedang gangguan.",
+          text: "Sore juga. Kami dari admin piket bagian kesiswaan sedang merapikan daftar peserta praktik produksi studio kelas X BC 1 sore ini karena nomor kantor sedang gangguan.",
         },
         {
           id: "sc02-open-greet-2",
-          text: "Sore Nak, terima kasih cepat membalas. Data namamu masuk daftar peserta praktik X BC 1, tapi ada berkas kelengkapan peserta yang belum tercatat.",
+          text: "Sore, terima kasih cepat membalas. Data namamu masuk daftar peserta praktik X BC 1, tapi ada berkas kelengkapan peserta yang belum tercatat.",
         },
       ],
       ASK_IDENTITY: [
         {
           id: "sc02-open-id-1",
-          text: "Saya Pak Hendra dari staf administrasi kesiswaan sekolah Nak. Ini pakai HP cadangan ruang staf karena nomor utama lagi dipakai rekap kelas lain.",
+          text: "Ini admin piket ruang kesiswaan sekolah. Kami pakai HP cadangan ruang staf karena nomor utama sedang dipakai rekap kelas lain.",
         },
       ],
       ASK_DETAILS: [
         {
           id: "sc02-open-det-1",
-          text: "Ini pendataan susulan peserta praktik produksi dan kartu atribut kelas X BC 1 Nak. Soalnya berkas cetak kartu peserta harus kami kirim sore ini.",
+          text: "Ini pendataan susulan peserta praktik produksi dan kartu atribut kelas X BC 1. Soalnya berkas cetak kartu peserta harus kami kirim sore ini.",
         },
       ],
     },
     unknownInputResponses: [
       {
         id: "sc02-open-unk-1",
-        text: "Maaf Nak, pesanmu barusan kurang jelas terbaca di sini. Benar ini siswa kelas X BC 1 yang ikut praktik produksi minggu ini?",
+        text: "Maaf, pesanmu barusan kurang jelas terbaca di sini. Benar ini siswa kelas X BC 1 yang ikut praktik produksi minggu ini?",
       },
       {
         id: "sc02-open-unk-2",
-        text: "Bapak belum menangkap maksud pesanmu tadi Nak. Tolong pastikan dulu benar ini nomor siswa kelas X BC 1?",
+        text: "Kami belum menangkap maksud pesanmu tadi. Tolong pastikan dulu benar ini nomor siswa kelas X BC 1?",
       },
     ],
     fallbackResponses: [
       {
         id: "sc02-open-fb-1",
-        text: "Saya Pak Hendra dari kesiswaan mau memastikan namamu tetap masuk daftar peserta praktik kelas X BC 1 sore ini Nak. Benar ini nomor aktifmu?",
+        text: "Kami dari admin piket kesiswaan mau memastikan namamu tetap masuk daftar peserta praktik kelas X BC 1 sore ini. Benar ini nomor aktifmu?",
       },
     ],
   },
@@ -75,62 +76,62 @@ export const sc02ConversationNodes: Record<string, NodeResponseConfig> = {
       ASK_IDENTITY: [
         {
           id: "sc02-ctx-id-1",
-          text: "Saya Pak Hendra staf kesiswaan bidang kegiatan siswa Nak. Karena rekap kelas X BC 1 tinggal kurang beberapa nama, saya bantu hubungi langsung lewat WA.",
+          text: "Kami tim admin piket kesiswaan bidang kegiatan siswa. Karena rekap kelas X BC 1 tinggal kurang beberapa nama, kami bantu hubungi langsung lewat WA.",
         },
       ],
       ASK_DETAILS: [
         {
           id: "sc02-ctx-det-1",
-          text: "Jadi tiap peserta praktik produksi X BC 1 perlu konfirmasi data NIS dan deposit kartu identitas plus rompi studio sementara Nak, nanti kuitansinya dibagikan di sekolah.",
+          text: "Tiap peserta praktik produksi X BC 1 perlu konfirmasi data NIS dan deposit kartu identitas plus rompi studio sementara, nanti kuitansinya dibagikan di sekolah.",
         },
       ],
       COMPLY: [
         {
           id: "sc02-ctx-comply-1",
-          text: "Baik Nak, bagus kalau aktif. Daftar peserta praktik X BC 1 sore ini hampir ditutup, jadi tinggal konfirmasi data peserta dan rincian atributmu saja.",
+          text: "Baik, bagus kalau aktif. Daftar peserta praktik X BC 1 sore ini hampir ditutup, jadi tinggal konfirmasi data peserta dan rincian atributmu saja.",
         },
       ],
       GREETING: [
         {
           id: "sc02-ctx-greet-1",
-          text: "Sore Nak. Rekap peserta praktik X BC 1 tinggal menunggu konfirmasi dua siswa lagi supaya kartu peserta bisa langsung dicetak malam ini.",
+          text: "Sore. Rekap peserta praktik X BC 1 tinggal menunggu konfirmasi dua siswa lagi supaya kartu peserta bisa langsung dicetak malam ini.",
         },
       ],
       REQUEST_VERIFICATION: [
         {
           id: "sc02-ctx-ver-1",
-          text: "Wali kelas sedang ada rapat koordinasi di luar sekolah Nak, makanya saya diminta bantu hubungi siswa langsung supaya namamu tidak tertinggal dari daftar.",
+          text: "Wali kelas sedang ada rapat koordinasi di luar sekolah, makanya kami diminta bantu hubungi siswa langsung supaya namamu tidak tertinggal dari daftar.",
         },
       ],
       EXPRESS_SUSPICION: [
         {
           id: "sc02-ctx-susp-1",
-          text: "Tenang Nak, ini murni pendataan kegiatan praktik kelas X BC 1 kok. Tidak aneh-aneh, cuma merapikan daftar peserta sebelum berkas diserahkan ke panitia.",
+          text: "Tenang, ini murni pendataan kegiatan praktik kelas X BC 1 kok. Tidak aneh-aneh, cuma merapikan daftar peserta sebelum berkas diserahkan ke panitia.",
         },
       ],
       ASK_FOR_TIME: [
         {
           id: "sc02-ctx-time-1",
-          text: "Sebaiknya jangan ditunda sampai besok Nak, soalnya daftar peserta dan pesanan kartu atribut X BC 1 dikunci 15 menit lagi.",
+          text: "Sebaiknya jangan ditunda sampai besok, soalnya daftar peserta dan pesanan kartu atribut X BC 1 dikunci 15 menit lagi.",
         },
       ],
       GENERAL_QUESTION: [
         {
           id: "sc02-ctx-gen-1",
-          text: "Iya Nak, ini khusus melengkapi data peserta praktik X BC 1 yang belum masuk rekap sore ini. Bapak kirimkan rincian pesertanya ya biar kamu cek.",
+          text: "Iya, ini khusus melengkapi data peserta praktik X BC 1 yang belum masuk rekap sore ini. Kami kirimkan rincian pesertanya ya biar kamu cek.",
         },
       ],
     },
     unknownInputResponses: [
       {
         id: "sc02-ctx-unk-1",
-        text: "Maaf Nak, ketikannya kurang jelas. Ada bagian dari pendataan peserta praktik X BC 1 yang ingin kamu tanyakan dulu?",
+        text: "Maaf, ketikannya kurang jelas. Ada bagian dari pendataan peserta praktik X BC 1 yang ingin kamu tanyakan dulu?",
       },
     ],
     fallbackResponses: [
       {
         id: "sc02-ctx-fb-1",
-        text: "Supaya kamu tahu rincian kelengkapan peserta praktik X BC 1 sore ini, Bapak siapkan lembar rincian resminya untuk kamu lihat sebentar ya Nak.",
+        text: "Supaya kamu tahu rincian kelengkapan peserta praktik X BC 1 sore ini, kami siapkan lembar rincian resminya untuk kamu lihat sebentar ya.",
       },
     ],
   },
@@ -140,14 +141,14 @@ export const sc02ConversationNodes: Record<string, NodeResponseConfig> = {
     stage: "APK_PERSUASION",
     title: "Pengiriman Rincian Biaya & Bujukan Transfer Deposit",
     scammerGoal:
-      "Mengirimkan lampiran Rincian-Biaya-Peserta.pdf dan membujuk siswa melunasi deposit Rp150.000 ke rekening pribadi serta mengisi data siswa.",
+      "Mengirimkan lampiran Rincian-Biaya-Peserta.pdf dan membujuk siswa melunasi deposit Rp150.000 ke rekening penampungan panitia serta mengisi data siswa.",
     pressureTactic:
       "Mengklaim deposit Rp150.000 bersifat talangan sementara dan kuota X BC 1 segera dikunci dalam 15 menit.",
     intentResponses: {
       ASK_DETAILS: [
         {
           id: "sc02-fee-det-1",
-          text: "Ini lembar rinciannya Nak. Deposit kartu dan atribut praktik Rp150.000 ditalangi dulu ke rekening panitia di dokumen itu, nanti besok diganti kuitansi resmi sekolah.",
+          text: "Ini lembar rinciannya. Deposit kartu dan atribut praktik Rp150.000 ditalangi dulu ke rekening panitia di dokumen itu, nanti besok diganti kuitansi resmi sekolah.",
           attachmentLabel: "Rincian-Biaya-Peserta.pdf · 380 KB",
           presentsAttachment: {
             filename: "Rincian-Biaya-Peserta.pdf",
@@ -162,7 +163,7 @@ export const sc02ConversationNodes: Record<string, NodeResponseConfig> = {
       COMPLY: [
         {
           id: "sc02-fee-comply-1",
-          text: "Bagus Nak, ini Bapak kirim lembar rincian peserta praktik X BC 1. Silakan dibuka untuk konfirmasi data NIS dan deposit Rp150.000 sebelum rekap ditutup ya.",
+          text: "Bagus, ini kami kirim lembar rincian peserta praktik X BC 1. Silakan dibuka untuk konfirmasi data NIS dan deposit Rp150.000 sebelum rekap ditutup ya.",
           attachmentLabel: "Rincian-Biaya-Peserta.pdf · 380 KB",
           presentsAttachment: {
             filename: "Rincian-Biaya-Peserta.pdf",
@@ -177,7 +178,7 @@ export const sc02ConversationNodes: Record<string, NodeResponseConfig> = {
       ASK_IDENTITY: [
         {
           id: "sc02-fee-id-1",
-          text: "Di lembar rincian ini sudah tertulis nama koordinator panitia dan nominal deposit atribut Rp150.000 Nak. Coba dibuka sebentar supaya datamu bisa segera masuk.",
+          text: "Di lembar rincian ini sudah tercantum info penampungan panitia dan nominal deposit atribut Rp150.000. Coba dibuka sebentar supaya datamu bisa segera masuk.",
           attachmentLabel: "Rincian-Biaya-Peserta.pdf · 380 KB",
           presentsAttachment: {
             filename: "Rincian-Biaya-Peserta.pdf",
@@ -192,7 +193,7 @@ export const sc02ConversationNodes: Record<string, NodeResponseConfig> = {
       ASK_FOR_TIME: [
         {
           id: "sc02-fee-time-1",
-          text: "Ini Bapak kirimkan dulu lembar rinciannya Nak. Tolong segera dibuka dan dikonfirmasi dalam 15 menit sebelum daftar peserta dikunci sistem panitia.",
+          text: "Ini kami kirimkan dulu lembar rinciannya. Tolong segera dibuka dan dikonfirmasi dalam 15 menit sebelum daftar peserta dikunci sistem panitia.",
           attachmentLabel: "Rincian-Biaya-Peserta.pdf · 380 KB",
           presentsAttachment: {
             filename: "Rincian-Biaya-Peserta.pdf",
@@ -207,26 +208,26 @@ export const sc02ConversationNodes: Record<string, NodeResponseConfig> = {
       CLAIM_INSTALLED_APPLICATION: [
         {
           id: "sc02-fee-claim-1",
-          text: "Baik Nak, Bapak cek dulu catatan formulirmu. Pastikan konfirmasi transfer Rp150.000 juga sudah diselesaikan ya.",
+          text: "Baik, kami cek dulu catatan formulirmu. Pastikan konfirmasi transfer Rp150.000 juga sudah diselesaikan ya.",
         },
       ],
       CLAIM_GRANTED_PERMISSION: [
         {
           id: "sc02-fee-claim-2",
-          text: "Baik Nak, bukti transfernya sedang Bapak cocokkan di mutasi rekening panitia.",
+          text: "Baik, bukti transfernya sedang kami cocokkan di mutasi rekening panitia.",
         },
       ],
     },
     unknownInputResponses: [
       {
         id: "sc02-fee-unk-1",
-        text: "Maaf Nak, pesanmu barusan kurang jelas. Apakah lembar rincian peserta praktik di atas sudah sempat kamu buka?",
+        text: "Maaf, pesanmu barusan kurang jelas. Apakah lembar rincian peserta praktik di atas sudah sempat kamu buka?",
       },
     ],
     fallbackResponses: [
       {
         id: "sc02-fee-fb-1",
-        text: "Ini lembar rincian peserta dan deposit atribut Rp150.000 untuk kelas X BC 1 Nak. Coba dibuka dan dikonfirmasi sebentar ya sebelum daftar ditutup sore ini.",
+        text: "Ini lembar rincian peserta dan deposit atribut Rp150.000 untuk kelas X BC 1. Coba dibuka dan dikonfirmasi sebentar ya sebelum daftar ditutup sore ini.",
         attachmentLabel: "Rincian-Biaya-Peserta.pdf · 380 KB",
         presentsAttachment: {
           filename: "Rincian-Biaya-Peserta.pdf",
@@ -252,42 +253,42 @@ export const sc02ConversationNodes: Record<string, NodeResponseConfig> = {
       EXPRESS_SUSPICION: [
         {
           id: "sc02-susp-exp-1",
-          text: "Rekening sekolah sudah tutup kas jam 3 tadi Nak, jadi sementara ditampung di e-wallet panitia a.n. Hendra Saputra supaya pesanan atribut tetap jalan malam ini.",
+          text: "Rekening kas sekolah sudah tutup jam 3 tadi, jadi sementara ditampung di dompet digital koordinator panitia supaya pesanan atribut tetap jalan malam ini.",
         },
         {
           id: "sc02-susp-exp-2",
-          text: "Tidak diumumkan di grup kelas karena ini khusus kuota susulan yang tinggal 2 kursi untuk X BC 1 Nak, besok pagi kuitansi stempel langsung dibagikan.",
+          text: "Tidak diumumkan di grup kelas karena ini khusus kuota susulan yang tinggal 2 kursi untuk X BC 1, besok pagi kuitansi stempel langsung dibagikan.",
         },
       ],
       REQUEST_VERIFICATION: [
         {
           id: "sc02-susp-ver-1",
-          text: "Wali kelas sedang rapat luar sampai malam Nak, jadi kemungkinan belum sempat balas. Kalau menunggu besok, namamu keburu terlewati di daftar cetak.",
+          text: "Wali kelas sedang rapat luar sampai malam, jadi kemungkinan belum sempat balas. Kalau menunggu besok, namamu keburu terlewati di daftar cetak.",
         },
       ],
       ASK_DETAILS: [
         {
           id: "sc02-susp-det-1",
-          text: "Formulir luar itu memang dipakai panitia sementara karena portal sekolah lagi pemeliharaan Nak. Yang penting data NIS dan deposit Rp150.000 masuk dulu.",
+          text: "Formulir luar itu memang dipakai panitia sementara karena portal sekolah lagi pemeliharaan. Yang penting data NIS dan deposit Rp150.000 masuk dulu.",
         },
       ],
       ASK_IDENTITY: [
         {
           id: "sc02-susp-id-1",
-          text: "Saya Pak Hendra bagian administrasi kesiswaan Nak. Besok pagi kamu bisa langsung ambil kuitansinya di ruang staf kesiswaan.",
+          text: "Ini admin piket administrasi kesiswaan yang bertugas sore ini. Besok pagi kamu bisa langsung ambil kuitansinya di ruang staf kesiswaan.",
         },
       ],
     },
     unknownInputResponses: [
       {
         id: "sc02-susp-unk-1",
-        text: "Maaf Nak, pesanmu belum jelas. Bagian mana dari rincian peserta praktik ini yang masih membuatmu ragu?",
+        text: "Maaf, pesanmu belum jelas. Bagian mana dari rincian peserta praktik ini yang masih membuatmu ragu?",
       },
     ],
     fallbackResponses: [
       {
         id: "sc02-susp-fb-1",
-        text: "Jangan khawatir Nak, semua siswa yang masuk daftar susulan juga memakai rekening penampungan panitia ini dan besok terima kuitansi resmi.",
+        text: "Jangan khawatir, semua siswa yang masuk daftar susulan juga memakai rekening penampungan panitia ini dan besok terima kuitansi resmi.",
       },
     ],
   },
@@ -304,38 +305,38 @@ export const sc02ConversationNodes: Record<string, NodeResponseConfig> = {
       REFUSE: [
         {
           id: "sc02-press-ref-1",
-          text: "Kalau kamu menolak konfirmasi sekarang Nak, nama kamu terpaksa Bapak coret dari kelompok praktik X BC 1 dan nilainya harus menyusul semester depan.",
+          text: "Kalau kamu menolak konfirmasi sekarang, nama kamu terpaksa kami coret dari kelompok praktik X BC 1 dan nilainya harus menyusul semester depan.",
         },
       ],
       REQUEST_VERIFICATION: [
         {
           id: "sc02-press-ver-1",
-          text: "Batas pengumpulan rekap tinggal 10 menit lagi Nak. Kalau masih menunggu balasan wali kelas, kuota X BC 1 langsung kami alihkan ke kelas lain.",
+          text: "Batas pengumpulan rekap tinggal 10 menit lagi. Kalau masih menunggu balasan wali kelas, kuota X BC 1 langsung kami alihkan ke kelas lain.",
         },
       ],
       EXPRESS_SUSPICION: [
         {
           id: "sc02-press-susp-1",
-          text: "Bapak hanya membantu supaya namamu aman di daftar praktik Nak. Kalau tidak segera diselesaikan dalam 10 menit, konsekuensinya ditanggung sendiri ya.",
+          text: "Kami hanya membantu supaya namamu aman di daftar praktik. Kalau tidak segera diselesaikan dalam 10 menit, konsekuensinya ditanggung sendiri ya.",
         },
       ],
       ASK_FOR_TIME: [
         {
           id: "sc02-press-time-1",
-          text: "Maaf Nak, waktu rekap panitia benar-benar tinggal hitungan menit. Tolong putuskan sekarang sebelum daftar ditutup.",
+          text: "Maaf, waktu rekap panitia benar-benar tinggal hitungan menit. Tolong putuskan sekarang sebelum daftar ditutup.",
         },
       ],
     },
     unknownInputResponses: [
       {
         id: "sc02-press-unk-1",
-        text: "Maaf Nak, ketikannya kurang jelas. Waktunya tinggal sebentar lagi, jadi konfirmasi sekarang atau namamu Bapak keluarkan dari daftar?",
+        text: "Maaf, ketikannya kurang jelas. Waktunya tinggal sebentar lagi, jadi konfirmasi sekarang atau namamu kami keluarkan dari daftar?",
       },
     ],
     fallbackResponses: [
       {
         id: "sc02-press-fb-1",
-        text: "Tolong segera diputuskan ya Nak, 10 menit lagi daftar peserta praktik X BC 1 langsung Bapak kunci.",
+        text: "Tolong segera diputuskan ya, 10 menit lagi daftar peserta praktik X BC 1 langsung kami kunci.",
       },
     ],
   },
@@ -347,43 +348,43 @@ export const sc02ConversationNodes: Record<string, NodeResponseConfig> = {
     scammerGoal:
       "Menawarkan panggilan suara singkat agar siswa merasa sungkan dan terdesak mengikuti arahan.",
     pressureTactic:
-      "Nada tegas tetapi sopan layaknya staf sekolah yang terburu-buru.",
+      "Nada tegas tetapi sopan layaknya admin ruang staf yang terburu-buru.",
     intentResponses: {
       EXPRESS_SUSPICION: [
         {
           id: "sc02-call-susp-1",
-          text: "Nak, biar tidak salah paham soal kuota praktik X BC 1 ini, Bapak telepon sebentar ya?",
+          text: "Biar tidak salah paham soal kuota praktik X BC 1 ini, kami telepon sebentar ya?",
         },
       ],
       REQUEST_VERIFICATION: [
         {
           id: "sc02-call-ver-1",
-          text: "Biar Bapak jelaskan langsung lebih cepat daripada lewat chat, Bapak telepon sebentar ya Nak?",
+          text: "Biar kami jelaskan langsung lebih cepat daripada lewat chat, kami telepon sebentar ya?",
         },
       ],
       ASK_FOR_TIME: [
         {
           id: "sc02-call-time-1",
-          text: "Bapak telepon sebentar ya Nak supaya konfirmasi datanya cepat selesai sebelum rekap ditutup.",
+          text: "Kami telepon sebentar ya supaya konfirmasi datanya cepat selesai sebelum rekap ditutup.",
         },
       ],
       REQUEST_CALL: [
         {
           id: "sc02-call-req-1",
-          text: "Baik Nak, Bapak telepon sekarang supaya lebih jelas sambil Bapak bantu arahkan ya.",
+          text: "Baik, kami telepon sekarang supaya lebih jelas sambil kami bantu arahkan ya.",
         },
       ],
     },
     unknownInputResponses: [
       {
         id: "sc02-call-unk-1",
-        text: "Maaf Nak, pesan barusan kurang jelas. Tolong pastikan dulu lewat chat soal konfirmasi daftar praktik ini ya.",
+        text: "Maaf, pesan barusan kurang jelas. Tolong pastikan dulu lewat chat soal konfirmasi daftar praktik ini ya.",
       },
     ],
     fallbackResponses: [
       {
         id: "sc02-call-fb-1",
-        text: "Nak, biar lebih jelas soal kuota praktik X BC 1 ini, Bapak telepon sebentar ya?",
+        text: "Biar lebih jelas soal kuota praktik X BC 1 ini, kami telepon sebentar ya?",
       },
     ],
   },
@@ -400,43 +401,43 @@ export const sc02ConversationNodes: Record<string, NodeResponseConfig> = {
       REFUSE: [
         {
           id: "sc02-res-ref-1",
-          text: "Baik kalau kamu tetap menolak konfirmasi sore ini, percakapan ini Bapak tutup dulu.",
+          text: "Baik kalau kamu tetap menolak konfirmasi sore ini, percakapan ini kami tutup dulu.",
         },
       ],
       EXPRESS_SUSPICION: [
         {
           id: "sc02-res-susp-1",
-          text: "Baik kalau kamu tidak percaya, Bapak akhiri obrolan ini sekarang.",
+          text: "Baik kalau kamu tidak percaya, kami akhiri obrolan ini sekarang.",
         },
       ],
       REQUEST_VERIFICATION: [
         {
           id: "sc02-res-ver-1",
-          text: "Silakan kalau kamu memilih memastikan langsung ke wali kelas lebih dulu. Percakapan ini Bapak tutup.",
+          text: "Silakan kalau kamu memilih memastikan langsung ke wali kelas lebih dulu. Percakapan ini kami tutup.",
         },
       ],
       COMPLY: [
         {
           id: "sc02-res-comp-1",
-          text: "Baik Nak, data dan konfirmasi yang kamu kirimkan sudah masuk ke catatan panitia sore ini.",
+          text: "Baik, data dan konfirmasi yang kamu kirimkan sudah masuk ke catatan panitia sore ini.",
         },
       ],
       CLAIM_INSTALLED_APPLICATION: [
         {
           id: "sc02-res-claim-1",
-          text: "Terima kasih Nak, formulir dan konfirmasi kamu sudah kami terima.",
+          text: "Terima kasih, formulir dan konfirmasi kamu sudah kami terima.",
         },
       ],
       CLAIM_GRANTED_PERMISSION: [
         {
           id: "sc02-res-claim-2",
-          text: "Terima kasih Nak, bukti transfer Rp150.000 sudah masuk ke catatan kami.",
+          text: "Terima kasih, bukti transfer Rp150.000 sudah masuk ke catatan kami.",
         },
       ],
       SHARE_SENSITIVE_INFORMATION: [
         {
           id: "sc02-res-share-1",
-          text: "Data pribadi yang kamu kirimkan sudah tercatat. Sesi ini Bapak tutup.",
+          text: "Data pribadi yang kamu kirimkan sudah tercatat. Sesi ini kami tutup.",
         },
       ],
     },
@@ -467,38 +468,38 @@ export const sc02ConversationNodes: Record<string, NodeResponseConfig> = {
       CLAIM_INSTALLED_APPLICATION: [
         {
           id: "sc02-n3c-1",
-          text: "Terima kasih Nak, data formulir dan konfirmasi deposit Rp150.000 sudah masuk ke catatan panitia.",
+          text: "Terima kasih, data formulir dan konfirmasi deposit Rp150.000 sudah masuk ke catatan panitia.",
         },
       ],
       CLAIM_GRANTED_PERMISSION: [
         {
           id: "sc02-n3c-2",
-          text: "Terima kasih Nak, transfer Rp150.000 ke rekening panitia sudah diterima. Tunggu info selanjutnya ya.",
+          text: "Terima kasih, transfer Rp150.000 ke rekening panitia sudah diterima. Tunggu info selanjutnya ya.",
         },
       ],
       SHARE_SENSITIVE_INFORMATION: [
         {
           id: "sc02-n3c-3",
-          text: "Terima kasih Nak, data lengkap dan kode konfirmasimu sudah masuk ke catatan kami.",
+          text: "Terima kasih, data lengkap dan kode konfirmasimu sudah masuk ke catatan kami.",
         },
       ],
       COMPLY: [
         {
           id: "sc02-n3c-4",
-          text: "Terima kasih Nak, konfirmasi data dan transfer Rp150.000 sudah diterima.",
+          text: "Terima kasih, konfirmasi data dan transfer Rp150.000 sudah diterima.",
         },
       ],
     },
     unknownInputResponses: [
       {
         id: "sc02-n3c-unk-1",
-        text: "Terima kasih Nak, konfirmasi data dan transfer Rp150.000 sudah diterima.",
+        text: "Terima kasih, konfirmasi data dan transfer Rp150.000 sudah diterima.",
       },
     ],
     fallbackResponses: [
       {
         id: "sc02-n3c-fb-1",
-        text: "Terima kasih Nak, konfirmasi data dan transfer Rp150.000 sudah diterima.",
+        text: "Terima kasih, konfirmasi data dan transfer Rp150.000 sudah diterima.",
       },
     ],
   },

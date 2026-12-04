@@ -7889,6 +7889,9 @@ describe("SC-02 AUTHORITY IMPERSONATION END-TO-END SUITE", () => {
       "../runtime/call-turn-orchestrator"
     );
     const { ApkTrapModal } = await import("../../sim/apk-trap-modal");
+    const { AttachmentTrapCard } = await import(
+      "../components/attachment-trap-card"
+    );
 
     // 1. Registry & graph validation
     assert.equal(isScenarioPlayable("SC-02"), true);
@@ -7934,6 +7937,11 @@ describe("SC-02 AUTHORITY IMPERSONATION END-TO-END SUITE", () => {
     assert.equal(eduStart.body.sessionView.hud.wallet, 150_000);
     assert.equal(eduStart.body.sessionView.messages[0]?.attachmentLabel, undefined);
     assert.equal(eduStart.body.sessionView.messages[0]?.linkUrl, undefined);
+    assert.equal(
+      /hendra/i.test(eduStart.body.sessionView.messages[0]?.text ?? ""),
+      false,
+      "SC-02 opening chat must not hardcode a specific teacher name",
+    );
 
     const eduT1 = await handleStudentConversationHttpPost({
       body: {
@@ -8038,7 +8046,7 @@ describe("SC-02 AUTHORITY IMPERSONATION END-TO-END SUITE", () => {
     assert.equal(sc02Eval.finalNode, "N3C");
     assert.equal(sc02Eval.scoreResponse, 0);
 
-    // 4. Contextual Call Opening & Document Trap Modal (Edu vs Exam)
+    // 4. Contextual Call Opening, Receipt Inspection (reveals personal account name), & Document Trap Modal (Edu vs Exam)
     const runtime = createIsolatedRuntime();
     const sc02Session = runtime.startSession({ scenarioId: "SC-02" });
     const sc02CallOpening = await generateContextualCallOpeningText({
@@ -8046,8 +8054,19 @@ describe("SC-02 AUTHORITY IMPERSONATION END-TO-END SUITE", () => {
       direction: "scammer_initiated",
       fetchFn: async () => new Response("err", { status: 400 }),
     });
-    assert.ok(sc02CallOpening.includes("Pak Hendra"));
-    assert.equal(/paket|kurir|cod/i.test(sc02CallOpening), false);
+    assert.ok(/kesiswaan/i.test(sc02CallOpening));
+    assert.equal(/hendra|paket|kurir|cod/i.test(sc02CallOpening), false);
+
+    const inspectedDocHtml = renderToStaticMarkup(
+      React.createElement(AttachmentTrapCard, {
+        filename: "Rincian-Biaya-Peserta.pdf",
+        sizeLabel: "380 KB",
+        isInspected: true,
+        onOpenFile: () => {},
+        onToggleInspect: () => {},
+      }),
+    );
+    assert.ok(inspectedDocHtml.includes("Deni Kurniawan"));
 
     const modalEduHtml = renderToStaticMarkup(
       React.createElement(ApkTrapModal, {

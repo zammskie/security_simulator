@@ -82,7 +82,7 @@ export function AttachmentTrapCard({
               </p>
               <p className="mt-1 text-fg-muted">
                 Tidak memiliki nomor surat resmi sekolah, dan tujuan transfer Rp150.000
-                tercatat atas nama rekening pribadi (Hendra Saputra), bukan rekening
+                tercatat atas nama pribadi asing (Deni Kurniawan), bukan rekening
                 institusi sekolah.
               </p>
             </>

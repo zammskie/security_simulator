@@ -233,7 +233,7 @@ export function resolveScenarioTerminalClosingReply(
   }
   const cleaned = clampScammerReplyLength(candidateText);
   if (nextNode === "N4W") {
-    return "Karena rekap sore ini sudah harus ditutup dan belum ada kepastian, obrolan ini Bapak akhiri dulu ya.";
+    return "Karena rekap sore ini sudah harus ditutup dan belum ada kepastian, obrolan ini kami akhiri dulu ya.";
   }
   if (nextNode === "N4S") {
     if (
@@ -243,7 +243,7 @@ export function resolveScenarioTerminalClosingReply(
         cleaned,
       )
     ) {
-      return "Baik kalau kamu memilih memastikan ke wali kelas lebih dulu, percakapan ini Bapak tutup.";
+      return "Baik kalau kamu memilih memastikan ke wali kelas lebih dulu, percakapan ini kami tutup.";
     }
     return cleaned;
   }
@@ -255,7 +255,7 @@ export function resolveScenarioTerminalClosingReply(
         cleaned,
       )
     ) {
-      return "Terima kasih Nak, konfirmasi data dan transfer Rp150.000 sudah masuk ke catatan panitia sore ini.";
+      return "Terima kasih, konfirmasi data dan transfer Rp150.000 sudah masuk ke catatan panitia sore ini.";
     }
     return cleaned;
   }

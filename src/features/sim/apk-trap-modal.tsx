@@ -71,7 +71,7 @@ export function ApkTrapModal({
       id: "PERSONAL_ACCOUNT",
       title: "Tujuan Transfer Rekening Pribadi",
       promptDescription:
-        "Rp150.000 ke e-wallet 0813-8801-4429 a.n. Hendra Saputra (bukan rekening resmi sekolah).",
+        "Rp150.000 ke e-wallet 0813-8801-4429 a.n. Deni Kurniawan (rekening pribadi, bukan rekening resmi sekolah).",
     },
     {
       id: "STUDENT_PII",
@@ -143,7 +143,7 @@ export function ApkTrapModal({
                   <div className="mt-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-fg-subtle">
                     {isApkFile
                       ? "Menunggu pemuatan data label..."
-                      : "0813-8801-4429 a.n. Hendra Saputra"}
+                      : "0813-8801-4429 a.n. Deni Kurniawan"}
                   </div>
                 </div>
               </div>

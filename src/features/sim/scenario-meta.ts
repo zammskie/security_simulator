@@ -21,7 +21,7 @@ export interface ScenarioBioLinkMeta {
 }
 
 export function getScenarioActorShortName(scenarioId?: string): string {
-  if (scenarioId === "SC-02") return "Pak Hendra";
+  if (scenarioId === "SC-02") return "Admin Kesiswaan";
   return "Andi";
 }
 
@@ -87,14 +87,14 @@ export function getScenarioBioLinkMeta(scenarioId?: string): ScenarioBioLinkMeta
 
 export function getScenarioGradualBaitText(scenarioId?: string): string {
   if (scenarioId === "SC-02") {
-    return "Supaya namamu tidak terlewat di rekap sore ini, coba cek dulu lembar rincian deposit atribut peserta praktik kelas X BC 1 ini sebentar ya Nak.";
+    return "Supaya namamu tidak terlewat di rekap sore ini, coba cek dulu lembar rincian deposit atribut peserta praktik kelas X BC 1 ini sebentar ya.";
   }
   return "Biar Kakak yakin ini bukan salah alamat, coba cek dulu bukti foto fisik paket yg basah kena hujan dari alat scan gudang ini sebentar ya Kak.";
 }
 
 export function getScenarioTimeoutFallbackText(scenarioId?: string): string {
   if (scenarioId === "SC-02") {
-    return "Halo Nak, masih tersambung? Tolong segera dikonfirmasi rincian kepesertaan kelas X BC 1 sore ini ya.";
+    return "Halo, masih tersambung? Tolong segera dikonfirmasi rincian kepesertaan kelas X BC 1 sore ini ya.";
   }
   return "Halo Kak, masih tersambung? Tolong segera dicek berkas foto paketnya ya.";
 }

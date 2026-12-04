@@ -43,10 +43,10 @@ const INBOX_CONTACT_META: Partial<
       "Kak, alamat paketnya nggak kebaca kena hujan. Tolong dibalas sebentar ya...",
   },
   "SC-02": {
-    eduSenderName: "Staf Kesiswaan Sekolah",
-    initials: "SK",
+    eduSenderName: "Bagian Kesiswaan",
+    initials: "BK",
     eduChatPreview:
-      "Selamat sore Nak, Bapak sedang rekap cepat peserta praktik kelas X BC 1 sore ini...",
+      "Selamat sore, kami dari bagian kesiswaan sedang rekap cepat peserta praktik kelas X BC 1...",
   },
 };
 

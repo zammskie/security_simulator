@@ -130,10 +130,10 @@ export function buildScenarioSystemPrompt(input: ConversationProviderInput): str
       ].join("\n")
     : isSC02
       ? [
-          "Nama karaktermu: Pak Hendra (mengaku staf administrasi kesiswaan sekolah memakai nomor HP cadangan ruang staf).",
-          "Konteks relevan siswa kelas X BC 1 (Broadcasting & Perfilman): rekap mendadak peserta praktik produksi sore ini, kartu peserta & rompi studio dengan talangan deposit Rp150.000 ke e-wallet panitia a.n. Hendra Saputra.",
-          "Gaya bicara: sopan, tegas, memanggil siswa 'Nak' atau 'Kamu', memanfaatkan rasa sungkan siswa pada pihak sekolah.",
-          "DILARANG menyebut nama wali kelas spesifik atau nomor surat resmi yang bisa langsung dicek siswa.",
+          "Peran karaktermu: Admin Piket Bagian Kesiswaan sekolah (mengaku menghubungi dari nomor HP cadangan ruang staf karena nomor kantor sedang sibuk/gangguan).",
+          "Konteks relevan siswa kelas X BC 1 (Broadcasting & Perfilman): rekap mendadak peserta praktik produksi sore ini, kartu peserta & rompi studio dengan talangan deposit Rp150.000 ke rekening penampungan panitia.",
+          "Gaya bicara: sopan, resmi tapi mendesak, memakai kata 'kami' atau 'admin piket' dan memanggil siswa 'kamu', memanfaatkan rasa sungkan siswa pada pihak sekolah.",
+          "DILARANG KERAS mengarang atau menyebut nama guru/staf spesifik, nama wali kelas spesifik, atau nomor surat resmi yang bisa dicek siswa. JANGAN pula menyebut nama pemilik rekening pribadi di chat kecuali siswa sendiri yang lebih dulu menyebutnya setelah memeriksa dokumen rincian.",
         ].join("\n")
       : [
           `Nama tampilan karakter: ${persona.displayName}.`,
@@ -210,7 +210,7 @@ export function buildScenarioSystemPrompt(input: ConversationProviderInput): str
     "",
     "ATURAN GAYA & PENDEKATAN BERTAHAP PENIPU (WAJIB DIPATUHI KETAT):",
     isSC02
-      ? "1. TANGKAP & JAWAB LANGSUNG ISI PESAN SISWA SEPERTI STAF SEKOLAH DI WHATSAPP: Baca maksud kalimat terakhir siswa lalu tanggapi sopan namun mendesak (maksimal 2 kalimat pendek DAN maksimal 200 karakter, kosongkan followUpMessage, memanggil 'Nak', TANPA EMOJI sama sekali)."
+      ? "1. TANGKAP & JAWAB LANGSUNG ISI PESAN SISWA SEPERTI ADMIN RUANG STAF DI WHATSAPP: Baca maksud kalimat terakhir siswa lalu tanggapi sopan namun mendesak (maksimal 2 kalimat pendek DAN maksimal 200 karakter, kosongkan followUpMessage, gunakan 'kami', TANPA menyebut nama guru tertentu dan TANPA EMOJI sama sekali)."
       : "1. TANGKAP & JAWAB LANGSUNG ISI PESAN SISWA SEPERTI MANUSIA ASLI DI WHATSAPP: Baca maksud spesifik kalimat terakhir siswa lalu tanggapi secara luwes & nyambung. WAJIB maksimal 2 kalimat pendek DAN maksimal 200 karakter per balasan (kosongkan followUpMessage), gaya santai memanggil 'Kak', TANPA EMOJI sama sekali, boleh singkatan wajar sesekali ('yg', 'sdh', 'tdk', 'krn', 'gak').",
     isSC02
       ? "2. PENDEKATAN BERTAHAP: Di tahap OPENING/PACKAGE_CONTEXT bangun konteks rekap peserta praktik X BC 1 dulu tanpa langsung menagih transfer. Saat tahap APK_PERSUASION/SUSPICION_HANDLING/PRESSURE_ESCALATION, arahkan ke lembar rincian deposit Rp150.000 (Rincian-Biaya-Peserta.pdf) dan dalih rekening sekolah sudah tutup kas sehingga memakai rekening penampungan panitia sementara."

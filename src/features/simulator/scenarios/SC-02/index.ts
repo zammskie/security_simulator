@@ -28,14 +28,14 @@ export const scenarioSC02: ScenarioPackage = {
     "Melakukan verifikasi silang melalui wali kelas atau grup resmi kelas sebelum mengirim uang maupun data pribadi.",
   ],
   scammerPersona: {
-    displayName: "Staf Kesiswaan — Pak Hendra",
+    displayName: "Bagian Kesiswaan — Admin Piket",
     contactLabel: "+62 813-8801-4429",
-    claimedIdentity: "Staf administrasi kesiswaan sekolah",
+    claimedIdentity: "Admin piket bagian kesiswaan sekolah",
     initialChannel: "whatsapp",
   },
   scenarioFacts: {
     backgroundSituation:
-      "Sore hari sepulang sekolah, kamu menerima pesan dari nomor baru yang mengaku Pak Hendra dari bagian kesiswaan. Pengirim menyampaikan pendataan mendesak peserta praktik produksi kelas X BC 1 dan mulai mendorong konfirmasi data serta deposit atribut Rp150.000 ke rekening pribadi.",
+      "Sore hari sepulang sekolah, kamu menerima pesan dari nomor baru yang mengaku admin piket bagian kesiswaan. Pengirim menyampaikan pendataan mendesak peserta praktik produksi kelas X BC 1 dan mulai mendorong konfirmasi data serta deposit atribut Rp150.000 ke rekening pribadi.",
     studentRole:
       "Kamu berperan sebagai siswa kelas X BC 1 yang menerima pesan tersebut. Kamu bebas mengetik balasan alami, memeriksa bukti pengirim dan dokumen, atau menolak instruksi.",
     importantWarnings: [
@@ -136,7 +136,7 @@ export const scenarioSC02: ScenarioPackage = {
       id: "sc02-ev-sender",
       kind: "sender",
       label: "Nomor Pengirim +62 813-8801-4429",
-      surfaceValue: "Staf Kesiswaan — Pak Hendra (+62 813-8801-4429)",
+      surfaceValue: "Bagian Kesiswaan — Admin Piket (+62 813-8801-4429)",
       inspectionFinding:
         "Nomor pribadi biasa yang tidak terdaftar di kontak wali kelas maupun grup resmi kelas X BC 1.",
     },
@@ -154,12 +154,12 @@ export const scenarioSC02: ScenarioPackage = {
       label: "Dokumen Rincian-Biaya-Peserta.pdf (380 KB)",
       surfaceValue: "Rincian-Biaya-Peserta.pdf · 380 KB",
       inspectionFinding:
-        "Tidak memiliki nomor surat resmi sekolah, dan tujuan transfer Rp150.000 tercatat atas nama rekening pribadi (Hendra Saputra).",
+        "Tidak memiliki nomor surat resmi sekolah, dan tujuan transfer Rp150.000 tercatat atas nama pribadi asing (Deni Kurniawan), bukan rekening institusi sekolah.",
     },
   ],
   voiceCallConfiguration: {
     mode: "escalation_on_suspicion",
-    callerDisplayName: "Staf Kesiswaan",
+    callerDisplayName: "Bagian Kesiswaan",
     callerNumber: "+62 813-8801-4429",
     escalationTriggerDescription:
       "Aktif ketika siswa mulai meragukan instruksi pembayaran atau ingin mengecek ke wali kelas.",

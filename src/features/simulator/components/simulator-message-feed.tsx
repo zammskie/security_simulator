@@ -439,11 +439,11 @@ export function SimulatorMessageFeed({
     if (_scenarioId === "SC-02") {
       if (activeCallDirection === "student_initiated") {
         if (hasApkSent) {
-          return "Halo Nak, ini Pak Hendra staf kesiswaan yang tadi chat soal daftar praktik X BC 1. Kebetulan kamu telepon, coba sambil dicek lembar rincian peserta di ruang chat ya.";
+          return "Halo, ini dari admin piket bagian kesiswaan yang tadi chat soal daftar praktik X BC 1. Kebetulan kamu telepon, coba sambil dicek lembar rincian peserta di ruang chat ya.";
         }
-        return "Halo Nak, ini Pak Hendra bagian kesiswaan yang tadi chat soal rekap peserta praktik X BC 1. Kebetulan kamu telepon langsung, datanya harus segera masuk sore ini.";
+        return "Halo, ini dari admin piket bagian kesiswaan yang tadi chat soal rekap peserta praktik X BC 1. Kebetulan kamu telepon langsung, datanya harus segera masuk sore ini.";
       }
-      return "Halo Nak, ini Pak Hendra dari kesiswaan yang barusan chat soal praktik X BC 1. Bapak telepon sebentar biar cepat jelas, coba dicek dulu lembar rinciannya di chat ya.";
+      return "Halo, ini dari bagian kesiswaan yang barusan chat soal praktik X BC 1. Kami telepon sebentar biar cepat jelas, coba dicek dulu lembar rinciannya di chat ya.";
     }
     if (activeCallDirection === "student_initiated") {
       if (hasApkSent) {
