@@ -18,6 +18,16 @@ export const MAX_VOICE_CALLS_PER_SESSION = 10;
 export const VOICE_TIMEOUT_MS = 5000;
 
 /**
+ * Pengaturan `VOICE_CLIP_FALLBACK` (default OFF/false):
+ * saat false, klip rekaman `call-clips.json` tidak boleh dipakai dan kegagalan TTS jatuh ke teks saja.
+ */
+export function readVoiceClipFallbackEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return (env.VOICE_CLIP_FALLBACK ?? "false").trim().toLowerCase() === "true";
+}
+
+/**
  * Dataset 15 klip rekaman cadangan di `public/audio/call/sc-01/andi/`
  * sesuai `docs/reference/call-clips.json` untuk fallback saat layanan TTS gagal / > 5 detik.
  */

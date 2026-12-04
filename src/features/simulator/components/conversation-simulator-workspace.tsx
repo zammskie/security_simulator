@@ -13,6 +13,7 @@ import {
   openTextCompromiseDisclosure,
 } from "../../sim/apk-trap";
 import { ApkTrapModal } from "../../sim/apk-trap-modal";
+import { MinimizedCallBar } from "../../sim/minimized-call-bar";
 import {
   type PreSynthesizedVoicePacket,
   getCallAudioSingleton,
@@ -43,6 +44,7 @@ import { PreChatBriefingSheet } from "./pre-chat-briefing-sheet";
 import { reportEduAttempt } from "./report-edu-attempt";
 import { SimulatorCompanionPanel } from "./simulator-companion-panel";
 import { SimulatorHudBar } from "./simulator-hud-bar";
+import { useSimulationCallContext } from "./simulation-call-context";
 import {
   type FeedMessageItem,
   SimulatorMessageFeed,
@@ -103,9 +105,14 @@ export function ConversationSimulatorWorkspace({
   const [isTyping, setIsTyping] = useState(false);
   const [isVoiceCallActive, setIsVoiceCallActive] = useState(false);
   const [isVoiceCallResponding, setIsVoiceCallResponding] = useState(false);
+  const [callNudgeSeq, setCallNudgeSeq] = useState(0);
+  const [isApkStageFocused, setIsApkStageFocused] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [focusTrigger, setFocusTrigger] = useState(0);
   const [studentSendScrollTrigger, setStudentSendScrollTrigger] = useState(0);
+
+  const { miniSnapshot, setActiveScreen, resetCallUiState } =
+    useSimulationCallContext();
 
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -287,6 +294,13 @@ export function ConversationSimulatorWorkspace({
     });
   }, [sessionView, apkTrap.mode]);
 
+  const isApkStageOpen = apkTrap.modalStage !== "CLOSED";
+  const showInlineApkStage = isApkStageOpen && isApkStageFocused;
+
+  useEffect(() => {
+    setActiveScreen(showInlineApkStage ? "apk_install" : "chat");
+  }, [showInlineApkStage, setActiveScreen]);
+
   const combinedMessages = useMemo<FeedMessageItem[]>(() => {
     const base: FeedMessageItem[] = sessionView
       ? sessionView.messages.map((m) => ({
@@ -404,6 +418,39 @@ export function ConversationSimulatorWorkspace({
       return null;
     } catch {
       return null;
+    }
+  }
+
+  async function handleRequestProactiveNudge() {
+    if (!sessionView || sessionView.uiStatus !== "IN_PROGRESS") return;
+    if (isSendingRef.current || isVoiceCallResponding) return;
+    const prevCount = sessionView.messages.filter(
+      (m) => m.channel === "voice_call" && m.sender === "scammer",
+    ).length;
+    try {
+      const res = await fetch("/api/simulator/conversation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "call_nudge",
+          scenarioId,
+          sessionId: sessionView.sessionId,
+        }),
+      });
+      const data = (await res.json()) as
+        | StudentConversationHttpSuccess
+        | StudentConversationHttpError;
+      if (res.ok && data.ok) {
+        const nextCount = data.sessionView.messages.filter(
+          (m) => m.channel === "voice_call" && m.sender === "scammer",
+        ).length;
+        applySessionViewUpdate(data.sessionView);
+        if (nextCount > prevCount) {
+          setCallNudgeSeq((n) => n + 1);
+        }
+      }
+    } catch {
+      // Abaikan gangguan jaringan ringan untuk dorongan proaktif
     }
   }
 
@@ -609,6 +656,7 @@ export function ConversationSimulatorWorkspace({
         applySessionViewUpdate(data.sessionView);
         if (data.sessionView.endingSummary?.isCompromised) {
           setApkTrap((prev) => openTextCompromiseDisclosure(prev));
+          setIsApkStageFocused(true);
         }
         if (channel === "chat") {
           setFocusTrigger((n) => n + 1);
@@ -666,7 +714,10 @@ export function ConversationSimulatorWorkspace({
 
   function handleOpenApkFile(filename: string) {
     if (isInactive) return;
-    setApkTrap((prev) => openApkTrapModal(prev, filename));
+    setApkTrap((prev) =>
+      prev.modalStage === "CLOSED" ? openApkTrapModal(prev, filename) : prev,
+    );
+    setIsApkStageFocused(true);
     void postUiAction("open_apk");
   }
 
@@ -697,6 +748,7 @@ export function ConversationSimulatorWorkspace({
   function handleCancelApkModal() {
     const cancelledStage = apkTrap.modalStage;
     setApkTrap((prev) => cancelApkTrapBeforeDisclosure(prev));
+    setIsApkStageFocused(false);
     void postUiAction(
       cancelledStage === "STAGE_1_LOADING_LURE"
         ? "cancel_apk_stage_1"
@@ -767,6 +819,9 @@ export function ConversationSimulatorWorkspace({
     setIsTyping(false);
     setIsVoiceCallActive(false);
     setIsVoiceCallResponding(false);
+    setCallNudgeSeq(0);
+    setIsApkStageFocused(false);
+    resetCallUiState();
     setErrorMessage(null);
   }
 
@@ -872,12 +927,18 @@ export function ConversationSimulatorWorkspace({
           data-chat-card="true"
           className="flex h-full min-h-0 w-full max-w-[680px] flex-1 flex-col overflow-hidden bg-surface md:rounded-[26px] md:border md:border-line md:shadow-xs"
         >
+          {/* Bilah Panggilan Mini di Ponsel (mendorong konten ke bawah, bukan menimpa) */}
+          <MinimizedCallBar variant="mobile-bar" snapshot={miniSnapshot} />
+
           <SimulatorMessageFeed
             scenarioId={scenarioId}
             mode={apkTrap.mode}
             persona={pkg.scammerPersona}
             messages={combinedMessages}
             isTyping={isTyping}
+            isChatContentHidden={showInlineApkStage}
+            scammerNudgeSeq={callNudgeSeq}
+            onRequestProactiveNudge={() => void handleRequestProactiveNudge()}
             voiceCallEscalationRequested={Boolean(
               sessionView?.voiceCallEscalationRequested,
             )}
@@ -1013,59 +1074,67 @@ export function ConversationSimulatorWorkspace({
             </div>
           )}
 
+          {/* Layar Simulasi Berkas/APK di Dalam Panggung Utama (tetap di bawah bar panggilan mini) */}
+          {showInlineApkStage && (
+            <ApkTrapModal
+              inlineStage
+              stage={apkTrap.modalStage}
+              mode={apkTrap.mode}
+              filename={
+                apkTrap.activeFilename ||
+                getScenarioAttachmentMeta(scenarioId).filename
+              }
+              initialWallet={apkTrap.initialWallet}
+              finalWallet={sessionView?.hud.wallet ?? apkTrap.hud.wallet}
+              onSwitchToChat={() => setIsApkStageFocused(false)}
+              onAdvanceToPermissions={() =>
+                setApkTrap((prev) => advanceApkTrapToPermissions(prev))
+              }
+              onCancel={handleCancelApkModal}
+              onConfirmInstall={handleConfirmApkInstall}
+              onFinishDisclosure={() => {
+                setApkTrap((prev) => closeApkDisclosureModal(prev));
+                setIsApkStageFocused(false);
+                setFocusTrigger((n) => n + 1);
+              }}
+            />
+          )}
+
           {/* Kolom Ketik Menempel di Bawah dengan Fokus Terkunci */}
-          <ChatComposerBar
-            id="simulator-free-text-input"
-            value={inputText}
-            onChange={setInputText}
-            onRequestSend={() => submitStudentTurnByChannel(inputText, "chat")}
-            disabled={isBriefingOpen || isInactive || isVoiceCallActive}
-            isWaitingReply={
-              isTyping ||
-              (pendingStudentMsg !== null &&
-                pendingStudentMsg.deliveryStatus !== "failed")
-            }
-            focusTrigger={focusTrigger}
-            placeholder={
-              isBriefingOpen
-                ? "Tekan Mulai untuk membuka percakapan"
-                : isPaused
-                  ? "Sesi sedang dijeda. Tekan Lanjutkan untuk membalas pesan."
-                  : isEnded
-                    ? "Percakapan selesai. Ketuk Ulangi untuk mencoba lagi."
-                    : isVoiceCallActive
-                      ? "Sedang di dalam panggilan telepon"
-                      : "Ketik balasanmu"
-            }
-          />
+          {!showInlineApkStage && (
+            <ChatComposerBar
+              id="simulator-free-text-input"
+              value={inputText}
+              onChange={setInputText}
+              onRequestSend={() => submitStudentTurnByChannel(inputText, "chat")}
+              disabled={isBriefingOpen || isInactive || isVoiceCallActive}
+              isWaitingReply={
+                isTyping ||
+                (pendingStudentMsg !== null &&
+                  pendingStudentMsg.deliveryStatus !== "failed")
+              }
+              focusTrigger={focusTrigger}
+              placeholder={
+                isBriefingOpen
+                  ? "Tekan Mulai untuk membuka percakapan"
+                  : isPaused
+                    ? "Sesi sedang dijeda. Tekan Lanjutkan untuk membalas pesan."
+                    : isEnded
+                      ? "Percakapan selesai. Ketuk Ulangi untuk mencoba lagi."
+                      : isVoiceCallActive
+                        ? "Sedang di dalam panggilan telepon"
+                        : "Ketik balasanmu"
+              }
+            />
+          )}
         </div>
 
         {/* Panel Samping di Laptop (>= lg) dengan Guliran Mandiri */}
         <aside className="chat-scroll hidden h-full min-h-0 w-[320px] shrink-0 overflow-y-auto pr-0.5 lg:block">
+          <MinimizedCallBar variant="desktop-card" snapshot={miniSnapshot} />
           <SimulatorCompanionPanel {...companionProps} />
         </aside>
       </div>
-
-      {/* Modal Simulasi Tiga Tahap Berkas Foto-Paket.apk */}
-      <ApkTrapModal
-        stage={apkTrap.modalStage}
-        mode={apkTrap.mode}
-        filename={
-          apkTrap.activeFilename ||
-          getScenarioAttachmentMeta(scenarioId).filename
-        }
-        initialWallet={apkTrap.initialWallet}
-        finalWallet={sessionView?.hud.wallet ?? apkTrap.hud.wallet}
-        onAdvanceToPermissions={() =>
-          setApkTrap((prev) => advanceApkTrapToPermissions(prev))
-        }
-        onCancel={handleCancelApkModal}
-        onConfirmInstall={handleConfirmApkInstall}
-        onFinishDisclosure={() => {
-          setApkTrap((prev) => closeApkDisclosureModal(prev));
-          setFocusTrigger((n) => n + 1);
-        }}
-      />
     </section>
   );
 }

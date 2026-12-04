@@ -708,6 +708,82 @@ class CallAudioSingletonCoordinator {
   private activeAbortController: AbortController | null = null;
   private activeTurnKey: string | null = null;
   private activeTurnPromise: Promise<CallPlaybackOutcome> | null = null;
+  private persistentBrowserAudio: HTMLAudioElement | null = null;
+  private persistentAudioInstanceCount = 0;
+  private bandpassConnected = false;
+  private bandpassCtx: AudioContext | null = null;
+
+  getPersistentAudioInstanceCount(): number {
+    return this.persistentAudioInstanceCount;
+  }
+
+  resetPersistentAudioForTests(): void {
+    this.stopAndReleaseActiveAudio();
+    this.persistentBrowserAudio = null;
+    this.persistentAudioInstanceCount = 0;
+    this.bandpassConnected = false;
+    if (this.bandpassCtx) {
+      try {
+        void this.bandpassCtx.close();
+      } catch {
+        // Abaikan
+      }
+      this.bandpassCtx = null;
+    }
+  }
+
+  acquirePersistentBrowserAudio(src: string): AudioElementLike {
+    if (!this.persistentBrowserAudio) {
+      const el = new Audio();
+      el.preload = "auto";
+      this.persistentBrowserAudio = el;
+      this.persistentAudioInstanceCount += 1;
+    }
+    const el = this.persistentBrowserAudio;
+
+    if (!this.bandpassConnected && typeof window !== "undefined") {
+      try {
+        const AudioCtxCtor =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (AudioCtxCtor && typeof AudioCtxCtor === "function") {
+          const ctx = new AudioCtxCtor();
+          const source = ctx.createMediaElementSource(el);
+          const hp = ctx.createBiquadFilter();
+          hp.type = "highpass";
+          hp.frequency.value = TELEPHONE_BANDPASS_LOW_HZ;
+          const lp = ctx.createBiquadFilter();
+          lp.type = "lowpass";
+          lp.frequency.value = TELEPHONE_BANDPASS_HIGH_HZ;
+          source.connect(hp);
+          hp.connect(lp);
+          lp.connect(ctx.destination);
+          this.bandpassCtx = ctx;
+          this.bandpassConnected = true;
+        }
+      } catch {
+        // Fallback aman ke keluaran audio elemen native bila WebAudio tidak tersedia
+      }
+    }
+
+    if (this.bandpassCtx && this.bandpassCtx.state === "suspended") {
+      try {
+        void this.bandpassCtx.resume();
+      } catch {
+        // Abaikan
+      }
+    }
+
+    try {
+      el.pause();
+      el.currentTime = 0;
+    } catch {
+      // Abaikan
+    }
+    el.src = src;
+    return el as unknown as AudioElementLike;
+  }
 
   getCurrentToken(): number {
     return this.currentToken;
@@ -1108,7 +1184,8 @@ export async function playClipWithCaptionFallback(params: {
   const factory =
     createAudio ??
     (typeof Audio !== "undefined"
-      ? (src: string) => new Audio(src) as unknown as AudioElementLike
+      ? (src: string) =>
+          callAudioSingletonCoordinator.acquirePersistentBrowserAudio(src)
       : undefined);
 
   if (!factory) {
@@ -2369,4 +2446,12 @@ export function getCallAudioSingleton(): TelephoneCallAudioPlayer {
     singletonCallAudioPlayer = new TelephoneCallAudioPlayer();
   }
   return singletonCallAudioPlayer;
+}
+
+export function getPersistentAudioInstanceCountForTests(): number {
+  return callAudioSingletonCoordinator.getPersistentAudioInstanceCount();
+}
+
+export function resetPersistentAudioForTests(): void {
+  callAudioSingletonCoordinator.resetPersistentAudioForTests();
 }

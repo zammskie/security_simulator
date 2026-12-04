@@ -1,7 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, Loader2, Lock, ShieldAlert, Smartphone } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronLeft,
+  Loader2,
+  Lock,
+  ShieldAlert,
+  Smartphone,
+} from "lucide-react";
 import { formatFinalWalletSummaryLine } from "../simulator/scenarios/pre-chat-briefing";
 import type { SimMode } from "./score";
 import {
@@ -20,6 +28,8 @@ export interface ApkTrapModalProps {
   initialWallet?: number;
   finalWallet?: number;
   autoAdvanceMs?: number;
+  inlineStage?: boolean;
+  onSwitchToChat?: () => void;
   onAdvanceToPermissions: () => void;
   onConfirmInstall: () => void;
   onCancel: () => void;
@@ -33,6 +43,8 @@ export function ApkTrapModal({
   initialWallet = INITIAL_SIM_HUD.wallet,
   finalWallet = 0,
   autoAdvanceMs = APK_LOADING_AUTO_ADVANCE_MS,
+  inlineStage = false,
+  onSwitchToChat,
   onAdvanceToPermissions,
   onConfirmInstall,
   onCancel,
@@ -87,24 +99,37 @@ export function ApkTrapModal({
     },
   ];
 
-  return (
+  const cardContent = (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Layar ponsel pemeriksaan berkas"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-4"
+      className={
+        inlineStage
+          ? "flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-surface text-fg"
+          : "flex max-h-[92dvh] w-full max-w-[370px] flex-col overflow-hidden rounded-[28px] border border-line bg-surface text-fg shadow-2xl"
+      }
     >
-      <div className="flex max-h-[92dvh] w-full max-w-[370px] flex-col overflow-hidden rounded-[28px] border border-line bg-surface text-fg shadow-2xl">
-        {/* Bilah Atas Ponsel */}
-        <div className="flex items-center justify-between border-b border-line bg-surface-2 px-4 py-2.5 text-xs text-fg-muted">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-fg">
-            <Smartphone className="h-3.5 w-3.5 text-brand" />
-            <span>{filename}</span>
+      {/* Bilah Atas Ponsel */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface-2 px-3 py-2 text-xs text-fg-muted sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          {inlineStage && onSwitchToChat && stage !== "STAGE_3_DISCLOSURE" && (
+            <button
+              type="button"
+              data-apk-back-to-chat-btn="true"
+              onClick={onSwitchToChat}
+              className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-line bg-canvas px-2.5 text-xs font-semibold text-fg transition-colors hover:border-brand hover:text-brand"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Chat</span>
+            </button>
+          )}
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-fg">
+            <Smartphone className="h-3.5 w-3.5 shrink-0 text-brand" />
+            <span className="truncate">{filename}</span>
           </span>
-          <span className="num-tabular">84%</span>
         </div>
+        <span className="num-tabular shrink-0">84%</span>
+      </div>
 
-        <div className="overflow-y-auto p-5">
+      <div className="chat-scroll min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
           {stage === "STAGE_1_LOADING_LURE" && (
             <div className="space-y-4">
               <div className="rounded-2xl bg-brand-soft p-4">
@@ -326,8 +351,31 @@ export function ApkTrapModal({
               </button>
             </div>
           )}
-        </div>
       </div>
+    </div>
+  );
+
+  if (inlineStage) {
+    return (
+      <div
+        role="region"
+        aria-label="Layar ponsel pemeriksaan berkas"
+        data-apk-inline-stage="true"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas"
+      >
+        {cardContent}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Layar ponsel pemeriksaan berkas"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-4"
+    >
+      {cardContent}
     </div>
   );
 }

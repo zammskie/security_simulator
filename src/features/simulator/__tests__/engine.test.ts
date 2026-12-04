@@ -8172,9 +8172,229 @@ describe("SC-02 AUTHORITY IMPERSONATION END-TO-END SUITE", () => {
     assert.equal(sc01Voice.ok, true);
     assert.equal(sc02Voice.ok, true);
     assert.equal(seenVoices[0], "Puck");
-    assert.notEqual(seenVoices[1], "Puck");
-    assert.equal(seenVoices[1], "Kore");
+    assert.equal(seenVoices[1], "Puck");
+    assert.notEqual(seenStyles[0], seenStyles[1]);
     assert.equal(/petugas gudang/i.test(seenStyles[1] ?? ""), false);
+  });
+
+  it("Tahap 1: VOICE_CLIP_FALLBACK default OFF dan komponen telepon bebas hex hardcoded", async () => {
+    const { readVoiceClipFallbackEnabled } = await import(
+      "../../sim/voice-service"
+    );
+    assert.equal(readVoiceClipFallbackEnabled({}), false);
+    assert.equal(
+      readVoiceClipFallbackEnabled({ VOICE_CLIP_FALLBACK: "false" }),
+      false,
+    );
+    assert.equal(
+      readVoiceClipFallbackEnabled({ VOICE_CLIP_FALLBACK: "true" }),
+      true,
+    );
+
+    const playerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/sim/incoming-call-player.tsx"),
+      "utf8",
+    );
+    const miniSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/sim/minimized-call-bar.tsx"),
+      "utf8",
+    );
+    const hexPattern = /#[0-9a-fA-F]{3,8}\b/;
+    assert.equal(
+      hexPattern.test(playerSrc),
+      false,
+      "incoming-call-player.tsx tidak boleh mengandung warna hex hardcoded",
+    );
+    assert.equal(
+      hexPattern.test(miniSrc),
+      false,
+      "minimized-call-bar.tsx tidak boleh mengandung warna hex hardcoded",
+    );
+    assert.equal(
+      playerSrc.includes('data-minimize-call-btn="true"'),
+      true,
+      "Tombol Minimalkan harus tersedia di layar telepon penuh",
+    );
+    assert.equal(
+      miniSrc.includes('data-expand-call-btn="true"'),
+      true,
+      "Tombol kembali penuh harus tersedia di mode panggilan mini",
+    );
+  });
+
+  it("Tahap 1: satu elemen Audio persisten dipakai ulang lintas giliran tanpa duplikasi", async () => {
+    const {
+      ANDI_CALL_CLIPS,
+      playClipWithCaptionFallback,
+      getPersistentAudioInstanceCountForTests,
+      resetPersistentAudioForTests,
+    } = await import("../../sim/call-audio");
+
+    resetPersistentAudioForTests();
+    const g = globalThis as unknown as {
+      window?: unknown;
+      Audio?: unknown;
+    };
+    const prevWindow = g.window;
+    const prevAudio = g.Audio;
+    let constructedCount = 0;
+
+    class MockBrowserAudio {
+      src = "";
+      preload = "auto";
+      crossOrigin: string | null = null;
+      volume = 1;
+      muted = false;
+      currentTime = 0;
+      duration = 0.2;
+      paused = true;
+      readyState = 4;
+      private listeners = new Map<string, Array<() => void>>();
+      onplaying: (() => void) | null = null;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(src?: string) {
+        constructedCount += 1;
+        this.src = src ?? "";
+      }
+      addEventListener(type: string, fn: () => void) {
+        const list = this.listeners.get(type) ?? [];
+        list.push(fn);
+        this.listeners.set(type, list);
+      }
+      removeEventListener(type: string, fn: () => void) {
+        const list = this.listeners.get(type) ?? [];
+        this.listeners.set(
+          type,
+          list.filter((item) => item !== fn),
+        );
+      }
+      private emit(type: string) {
+        for (const fn of this.listeners.get(type) ?? []) {
+          fn();
+        }
+      }
+      play() {
+        this.paused = false;
+        queueMicrotask(() => {
+          this.onplaying?.();
+          this.emit("playing");
+          this.onended?.();
+          this.emit("ended");
+        });
+        return Promise.resolve();
+      }
+      pause() {
+        this.paused = true;
+      }
+      load() {}
+    }
+
+    g.window = { Audio: MockBrowserAudio };
+    g.Audio = MockBrowserAudio;
+    try {
+      const clipA = {
+        ...ANDI_CALL_CLIPS[0]!,
+        id: "turn-a",
+        src: "blob:turn-1",
+        text: "Halo Kak, ini giliran pertama.",
+      };
+      const clipB = {
+        ...ANDI_CALL_CLIPS[1]!,
+        id: "turn-b",
+        src: "blob:turn-2",
+        text: "Halo Kak, ini giliran kedua.",
+      };
+      await playClipWithCaptionFallback({ clip: clipA, answered: true });
+      await playClipWithCaptionFallback({ clip: clipB, answered: true });
+      assert.equal(constructedCount, 1);
+      assert.equal(getPersistentAudioInstanceCountForTests(), 1);
+    } finally {
+      resetPersistentAudioForTests();
+      if (prevWindow === undefined) {
+        delete g.window;
+      } else {
+        g.window = prevWindow;
+      }
+      if (prevAudio === undefined) {
+        delete g.Audio;
+      } else {
+        g.Audio = prevAudio;
+      }
+    }
+  });
+
+  it("Tahap 1: jeda timer 20 detik selama 8 detik interaksi layar dan batasan nudge 25 detik / maks 4x", async () => {
+    const { isInteractionWithinPauseWindow } = await import(
+      "../components/simulation-call-context"
+    );
+    assert.equal(isInteractionWithinPauseWindow(0, 10_000), false);
+    assert.equal(isInteractionWithinPauseWindow(5_000, 12_999), true);
+    assert.equal(isInteractionWithinPauseWindow(5_000, 13_000), false);
+
+    const { executeUnifiedCallNudge } = await import(
+      "../runtime/unified-call-nudge"
+    );
+    const baseState = createInitialSessionState({
+      sessionId: "sess-nudge-test",
+      config: sc01RuntimeConfig,
+    });
+    const initialState = {
+      ...baseState,
+      activeCall: true,
+      voiceCallStarted: true,
+      callCount: 1,
+    };
+
+    // Panggilan dorongan pertama pada t=100_000 berhasil
+    const first = await executeUnifiedCallNudge({
+      sessionState: initialState,
+      scenarioId: "SC-01",
+      nowMs: 100_000,
+      env: { NUDGE_MIN_INTERVAL_SEC: "25", NUDGE_MAX_PER_CALL: "4" },
+    });
+    assert.equal(first.triggered, true);
+    assert.equal(first.nudgeCount, 1);
+    const firstText = first.nudgeMessage?.text ?? "";
+    assert.ok(firstText.length > 0);
+    assert.equal(
+      /saya lihat layar|kelihatan di layar|terlihat di layarmu/i.test(firstText),
+      false,
+      "Dorongan proaktif tidak boleh mengaku melihat layar siswa",
+    );
+
+    // Dalam jarak < 25 detik harus ditolak oleh guardrail interval
+    const tooSoon = await executeUnifiedCallNudge({
+      sessionState: first.nextSessionState,
+      scenarioId: "SC-01",
+      nowMs: 115_000,
+      env: { NUDGE_MIN_INTERVAL_SEC: "25", NUDGE_MAX_PER_CALL: "4" },
+    });
+    assert.equal(tooSoon.triggered, false);
+    assert.equal(tooSoon.reason, "MIN_INTERVAL_NOT_MET");
+
+    // Mencapai batas maks 4 dorongan per panggilan
+    let state = first.nextSessionState;
+    for (let i = 2; i <= 4; i += 1) {
+      const next = await executeUnifiedCallNudge({
+        sessionState: state,
+        scenarioId: "SC-01",
+        nowMs: 100_000 + i * 30_000,
+        env: { NUDGE_MIN_INTERVAL_SEC: "25", NUDGE_MAX_PER_CALL: "4" },
+      });
+      assert.equal(next.triggered, true);
+      assert.equal(next.nudgeCount, i);
+      state = next.nextSessionState;
+    }
+
+    const fifth = await executeUnifiedCallNudge({
+      sessionState: state,
+      scenarioId: "SC-01",
+      nowMs: 300_000,
+      env: { NUDGE_MIN_INTERVAL_SEC: "25", NUDGE_MAX_PER_CALL: "4" },
+    });
+    assert.equal(fifth.triggered, false);
+    assert.equal(fifth.reason, "MAX_NUDGES_REACHED");
   });
 });
 

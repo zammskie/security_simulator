@@ -10,6 +10,7 @@ import {
 import {
   Info,
   Mic,
+  Minimize2,
   Phone,
   PhoneOff,
   Send,
@@ -18,6 +19,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import type { LiveMiniCallSnapshot } from "../simulator/components/simulation-call-context";
 import {
   CALL_ANSWER_TIMEOUT_SECONDS,
   CALL_READY_TIMEOUT_MS,
@@ -133,7 +135,17 @@ export interface IncomingCallPlayerProps {
   liveScammerReplyText?: string;
   voicePacket?: PreSynthesizedVoicePacket | null;
   callTurnIndex?: number;
+  scammerNudgeSeq?: number;
   isScammerResponding?: boolean;
+  viewMode?: "full" | "mini";
+  isScreenInteractingRecently?: boolean;
+  nudgeMinIntervalSec?: number;
+  nudgeMaxPerCall?: number;
+  onMinimize?: () => void;
+  onExpand?: () => void;
+  onAnsweredChange?: (answered: boolean) => void;
+  onRequestProactiveNudge?: () => void;
+  onMiniSnapshotChange?: (snapshot: LiveMiniCallSnapshot | null) => void;
   onReject: () => void;
   onRingTimeout?: () => void;
   onHangup: () => void;
@@ -161,7 +173,17 @@ export function IncomingCallPlayer({
   liveScammerReplyText,
   voicePacket = null,
   callTurnIndex = 0,
+  scammerNudgeSeq = 0,
   isScammerResponding = false,
+  viewMode = "full",
+  isScreenInteractingRecently = false,
+  nudgeMinIntervalSec = 25,
+  nudgeMaxPerCall = 4,
+  onMinimize,
+  onExpand,
+  onAnsweredChange,
+  onRequestProactiveNudge,
+  onMiniSnapshotChange,
   onReject,
   onRingTimeout,
   onHangup,
@@ -192,6 +214,7 @@ export function IncomingCallPlayer({
   const answeredRef = useRef(initialAnsweredState);
   const elapsedCallSecondsRef = useRef(1);
   const callTurnIndexRef = useRef(callTurnIndex);
+  const nudgesRequestedCountRef = useRef(0);
   const anyAudioPlayedRef = useRef(false);
   const scammerTurnsCountRef = useRef(0);
 
@@ -273,7 +296,8 @@ export function IncomingCallPlayer({
 
   useEffect(() => {
     answeredRef.current = answered;
-  }, [answered]);
+    onAnsweredChange?.(answered);
+  }, [answered, onAnsweredChange]);
 
   useEffect(() => {
     elapsedCallSecondsRef.current = elapsedCallSeconds;
@@ -417,11 +441,11 @@ export function IncomingCallPlayer({
   }, [isPhoneMultiline, isClosing]);
 
   useEffect(() => {
-    if (answered && !isClosing && !isScammerResponding) {
+    if (answered && viewMode === "full" && !isClosing && !isScammerResponding) {
       focusPhoneInputWithoutScroll();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answered, isClosing, isScammerResponding, timerActive]);
+  }, [answered, viewMode, isClosing, isScammerResponding, timerActive]);
 
   function dispatchSpokenTurn(rawTranscript: string) {
     const trimmed = rawTranscript.trim().slice(0, 200);
@@ -575,8 +599,9 @@ export function IncomingCallPlayer({
     const abortController = new AbortController();
     let cancelled = false;
     let startedPlayback = false;
-    const turnKey = `${sessionId}:node-${node}:turn-${callTurnIndex}`;
-    const scammerEntryId = `${sessionId}-turn-${callTurnIndex}-scammer`;
+    const effectiveTurnIndex = callTurnIndex + scammerNudgeSeq;
+    const turnKey = `${sessionId}:node-${node}:turn-${effectiveTurnIndex}`;
+    const scammerEntryId = `${sessionId}-turn-${effectiveTurnIndex}-scammer`;
 
     const playTimer = setTimeout(() => {
       setIsAnswerPending(false);
@@ -602,16 +627,16 @@ export function IncomingCallPlayer({
           latestInitialGreetingRef.current?.trim() || INITIAL_PHONE_PICKUP_GREETING;
         const outcome = await player.answerAndPlayTurnClip({
           node,
-          intent: callTurnIndex === 0 ? "ENTRY" : latestIntentRef.current,
-          when: callTurnIndex === 0 ? "open" : undefined,
+          intent: effectiveTurnIndex === 0 ? "ENTRY" : latestIntentRef.current,
+          when: effectiveTurnIndex === 0 ? "open" : undefined,
           studentText: latestStudentTextRef.current,
           aiReplyText:
-            callTurnIndex === 0 ? resolvedGreeting : latestAiReplyRef.current,
+            effectiveTurnIndex === 0 ? resolvedGreeting : latestAiReplyRef.current,
           preSynthesizedPacket:
-            callTurnIndex > 0 ? latestVoicePacketRef.current : null,
+            effectiveTurnIndex > 0 ? latestVoicePacketRef.current : null,
           sessionId,
           attemptId: latestAttemptIdRef.current,
-          turnIndex: callTurnIndex,
+          turnIndex: effectiveTurnIndex,
           callDirection: latestCallDirectionRef.current,
           voiceConfigured: latestVoiceConfiguredRef.current,
           timeoutMs:
@@ -661,7 +686,7 @@ export function IncomingCallPlayer({
                 setSyncedVisibleText(finalSpoken);
                 recordTranscriptLineOnce(
                   scammerEntryId,
-                  callTurnIndex,
+                  effectiveTurnIndex,
                   "scammer",
                   finalSpoken,
                 );
@@ -692,7 +717,7 @@ export function IncomingCallPlayer({
         if (outcome.audioPlayed) {
           anyAudioPlayedRef.current = true;
         }
-        turnVoiceMetaRef.current.set(callTurnIndex, {
+        turnVoiceMetaRef.current.set(effectiveTurnIndex, {
           voiceSource: mappedVoiceSource,
           ...(mappedVoiceSource !== "tts" && outcome.errorReason
             ? { fallbackReason: outcome.errorReason }
@@ -714,7 +739,7 @@ export function IncomingCallPlayer({
         if (exactSpokenText) {
           onVoiceTurnResolvedRef.current?.({
             callId: sessionId,
-            turnIndex: callTurnIndex,
+            turnIndex: effectiveTurnIndex,
             text: exactSpokenText,
             voiceSource: mappedVoiceSource,
             ...(mappedVoiceSource !== "tts" && outcome.errorReason
@@ -727,7 +752,7 @@ export function IncomingCallPlayer({
         setFallbackNote(
           outcome.fallbackToCaptionOnly ? "Suara tidak tersedia" : null,
         );
-        if (callTurnIndex > 0 && exactSpokenText) {
+        if (effectiveTurnIndex > 0 && exactSpokenText) {
           onSpokenReplyResolved?.(exactSpokenText, outcome.clip.id);
         }
       })();
@@ -745,6 +770,7 @@ export function IncomingCallPlayer({
     isScammerResponding,
     isOpeningTextLoading,
     callTurnIndex,
+    scammerNudgeSeq,
     node,
     sessionId,
     onSpokenReplyResolved,
@@ -754,6 +780,7 @@ export function IncomingCallPlayer({
     if (
       !answered ||
       !timerActive ||
+      isScreenInteractingRecently ||
       isListeningMic ||
       isScammerResponding ||
       isClosing
@@ -771,7 +798,53 @@ export function IncomingCallPlayer({
       });
     }, 1000);
     return () => clearInterval(handle);
-  }, [answered, timerActive, isListeningMic, isScammerResponding, isClosing, onTimeout]);
+  }, [
+    answered,
+    timerActive,
+    isScreenInteractingRecently,
+    isListeningMic,
+    isScammerResponding,
+    isClosing,
+    onTimeout,
+  ]);
+
+  // Dorongan proaktif saat siswa diam di layar selama panggilan berlangsung
+  useEffect(() => {
+    if (
+      !answered ||
+      callTurnPhase !== "waiting_reply" ||
+      isScreenInteractingRecently ||
+      isListeningMic ||
+      isScammerResponding ||
+      isClosing ||
+      !onRequestProactiveNudge ||
+      nudgesRequestedCountRef.current >= nudgeMaxPerCall
+    ) {
+      return undefined;
+    }
+    const minMs = Math.max(5, nudgeMinIntervalSec) * 1000;
+    const jitterMs = Math.floor(Math.random() * 3500);
+    const timer = setTimeout(() => {
+      if (closeLockRef.current || nudgesRequestedCountRef.current >= nudgeMaxPerCall) {
+        return;
+      }
+      nudgesRequestedCountRef.current += 1;
+      onRequestProactiveNudge();
+    }, minMs + jitterMs);
+    return () => clearTimeout(timer);
+  }, [
+    answered,
+    callTurnPhase,
+    isScreenInteractingRecently,
+    isListeningMic,
+    isScammerResponding,
+    isClosing,
+    onRequestProactiveNudge,
+    nudgeMinIntervalSec,
+    nudgeMaxPerCall,
+    scammerNudgeSeq,
+    callTurnIndex,
+  ]);
 
   function handleAnswerClick() {
     if (answered || answerLockRef.current || closeLockRef.current) return;
@@ -938,7 +1011,7 @@ export function IncomingCallPlayer({
 
   const isWaitingAudioStart =
     isScammerResponding ||
-    (callTurnIndex === 0 && isOpeningTextLoading) ||
+    (callTurnIndex === 0 && scammerNudgeSeq === 0 && isOpeningTextLoading) ||
     (callTurnPhase === "connecting" && syncedVisibleText.length === 0);
 
   const isSendDisabled =
@@ -947,27 +1020,106 @@ export function IncomingCallPlayer({
     isClosing ||
     replyText.trim().length === 0;
 
+  const isMinimized = answered && viewMode === "mini";
+
+  const dispatchRef = useRef(dispatchSpokenTurn);
+  const hangupRef = useRef(handleHangupClick);
+  const expandRef = useRef(onExpand);
+  const replyTextRef = useRef(replyText);
+
+  useEffect(() => {
+    dispatchRef.current = dispatchSpokenTurn;
+    hangupRef.current = handleHangupClick;
+    expandRef.current = onExpand;
+    replyTextRef.current = replyText;
+  });
+
+  useEffect(() => {
+    if (!onMiniSnapshotChange) return undefined;
+    if (!isMinimized || isClosing) {
+      onMiniSnapshotChange(null);
+      return undefined;
+    }
+    onMiniSnapshotChange({
+      callerName,
+      elapsedCallSeconds,
+      syncedVisibleText,
+      isWaitingAudioStart,
+      isScammerResponding,
+      isSubmittingReply,
+      secondsLeft,
+      timerActive,
+      isTimerPausedByScreen: isScreenInteractingRecently,
+      replyText,
+      onReplyTextChange: (next) => setReplyText(next),
+      onSendReply: () => dispatchRef.current(replyTextRef.current),
+      onExpand: () => expandRef.current?.(),
+      onHangup: () => hangupRef.current(),
+    });
+    return undefined;
+  }, [
+    onMiniSnapshotChange,
+    isMinimized,
+    isClosing,
+    callerName,
+    elapsedCallSeconds,
+    syncedVisibleText,
+    isWaitingAudioStart,
+    isScammerResponding,
+    isSubmittingReply,
+    secondsLeft,
+    timerActive,
+    isScreenInteractingRecently,
+    replyText,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      onMiniSnapshotChange?.(null);
+    };
+  }, [onMiniSnapshotChange]);
+
   return (
     <div
       role="dialog"
-      aria-modal="true"
+      aria-modal={!isMinimized}
+      aria-hidden={isMinimized}
       aria-label="Panggilan telepon simulasi"
       data-call-phase={
         !answered ? "ringing" : isWaitingAudioStart ? "connecting" : callTurnPhase
       }
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-0 md:p-3"
+      data-call-view-mode={isMinimized ? "mini" : "full"}
+      className={
+        isMinimized
+          ? "hidden"
+          : "fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-0 md:p-3"
+      }
     >
       <div
         data-call-card="true"
-        className="call relative flex h-dvh max-h-dvh w-full flex-col justify-between overflow-hidden bg-[#0E1330] px-4 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom,0px))] text-center text-[#F4F6FB] md:h-auto md:max-h-[calc(100dvh-1.5rem)] md:max-w-[420px] md:rounded-[28px] md:border md:border-white/10 md:px-5 md:py-4 md:shadow-2xl"
+        className="call relative flex h-dvh max-h-dvh w-full flex-col justify-between overflow-hidden bg-call-bg px-4 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom,0px))] text-center text-call-fg md:h-auto md:max-h-[calc(100dvh-1.5rem)] md:max-w-[420px] md:rounded-[28px] md:border md:border-call-fg/15 md:px-5 md:py-4 md:shadow-2xl"
       >
-        {/* Bagian Atas: Status, Durasi, dan Ikon Info Privasi */}
+        {/* Bagian Atas: Tombol Minimalkan, Status, Durasi, dan Ikon Info Privasi */}
         <div className="relative flex shrink-0 items-center justify-between gap-2">
-          <span className="h-8 w-8 shrink-0" aria-hidden="true" />
+          {answered && onMinimize ? (
+            <button
+              type="button"
+              data-minimize-call-btn="true"
+              onClick={onMinimize}
+              aria-label="Minimalkan panggilan telepon"
+              title="Minimalkan panggilan"
+              className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-call-fg/15 bg-call-surface px-3 text-xs font-semibold text-call-fg transition-colors hover:bg-call-surface-hover focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Minimalkan</span>
+            </button>
+          ) : (
+            <span className="h-11 w-11 shrink-0" aria-hidden="true" />
+          )}
           <div className="min-w-0">
             <p
               data-call-top-status="true"
-              className="text-xs font-semibold text-[#CBD5F5]"
+              className="text-xs font-semibold text-call-muted"
             >
               {!answered
                 ? isOutgoingDialing
@@ -980,7 +1132,7 @@ export function IncomingCallPlayer({
                     : "Panggilan terhubung"}
             </p>
             {answered && (
-              <p className="num-tabular font-display text-lg font-bold leading-tight text-white">
+              <p className="num-tabular font-display text-lg font-bold leading-tight text-call-fg">
                 {formatCallDuration(elapsedCallSeconds)}
               </p>
             )}
@@ -992,7 +1144,7 @@ export function IncomingCallPlayer({
             aria-expanded={showPrivacyInfo}
             aria-label="Informasi privasi layanan suara"
             title="Informasi privasi layanan suara"
-            className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-[#19214A] text-[#CBD5F5] transition-colors hover:bg-[#242E5C] hover:text-white"
+            className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full border border-call-fg/15 bg-call-surface text-call-muted transition-colors hover:bg-call-surface-hover hover:text-call-fg"
           >
             <Info className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -1001,7 +1153,7 @@ export function IncomingCallPlayer({
             <div
               role="note"
               data-call-privacy-popover="true"
-              className="absolute top-10 right-0 left-0 z-30 flex items-start justify-between gap-2.5 rounded-2xl border border-white/15 bg-[#19214A] px-3.5 py-2.5 text-left text-xs leading-relaxed text-[#E2E8F0] shadow-xl"
+              className="absolute top-12 right-0 left-0 z-30 flex items-start justify-between gap-2.5 rounded-2xl border border-call-fg/15 bg-call-surface px-3.5 py-2.5 text-left text-xs leading-relaxed text-call-fg shadow-xl"
             >
               <p>
                 Teks balasan dikirim ke penyedia layanan suara dan suara penipu
@@ -1012,7 +1164,7 @@ export function IncomingCallPlayer({
                 type="button"
                 onClick={() => setShowPrivacyInfo(false)}
                 aria-label="Tutup informasi privasi"
-                className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#CBD5F5] hover:text-white"
+                className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-call-muted hover:text-call-fg"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -1024,66 +1176,66 @@ export function IncomingCallPlayer({
         <div className="my-1.5 flex min-h-0 flex-1 flex-col items-center justify-center">
           {!answered ? (
             <div className="flex flex-col items-center">
-              <div className="relative flex h-24 w-24 items-center justify-center rounded-full border border-white/15">
-                <div className="flex h-20 w-20 items-center justify-center rounded-full border border-white/20">
-                  <div className="flex h-16 w-16 animate-pulse items-center justify-center rounded-full bg-[#F7C02B] font-display text-xl font-bold text-[#141B2D] motion-reduce:animate-none">
+              <div className="relative flex h-24 w-24 items-center justify-center rounded-full border border-call-fg/15">
+                <div className="flex h-20 w-20 items-center justify-center rounded-full border border-call-fg/20">
+                  <div className="flex h-16 w-16 animate-pulse items-center justify-center rounded-full bg-accent font-display text-xl font-bold text-accent-ink motion-reduce:animate-none">
                     KK
                   </div>
                 </div>
               </div>
-              <h2 className="mt-3 font-display text-xl font-bold text-white">
+              <h2 className="mt-3 font-display text-xl font-bold text-call-fg">
                 {callerName}
               </h2>
-              <p className="num-tabular mt-0.5 text-sm text-[#CBD5F5]">
+              <p className="num-tabular mt-0.5 text-sm text-call-muted">
                 {callerNumber}
               </p>
-              <p className="mx-auto mt-4 max-w-[320px] rounded-2xl bg-[#19214A] px-3.5 py-2.5 text-xs leading-relaxed text-[#E2E8F0]">
+              <p className="mx-auto mt-4 max-w-[320px] rounded-2xl bg-call-surface px-3.5 py-2.5 text-xs leading-relaxed text-call-fg">
                 Teks balasan dikirim ke penyedia layanan suara dan suara penipu
                 dihasilkan komputer (bukan rekaman manusia).
               </p>
             </div>
           ) : (
             <div className="flex w-full flex-col gap-2 text-left">
-              {/* Identitas Penelpon Ramping agar Ruang Teks Andi & Kolom Ketik Muat Penuh Tanpa Gulir */}
+              {/* Identitas Penelpon Ramping agar Ruang Teks & Kolom Ketik Muat Penuh Tanpa Gulir */}
               <div className="flex items-center justify-center gap-3">
-                <div className="relative flex h-13 w-13 shrink-0 items-center justify-center rounded-full border border-white/15">
+                <div className="relative flex h-13 w-13 shrink-0 items-center justify-center rounded-full border border-call-fg/15">
                   {(isWaitingAudioStart || callTurnPhase === "speaking") && (
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 rounded-full border border-[#F7C02B]/45 animate-ping motion-reduce:animate-none"
+                      className="pointer-events-none absolute inset-0 rounded-full border border-accent/45 animate-ping motion-reduce:animate-none"
                     />
                   )}
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#F7C02B] font-display text-sm font-bold text-[#141B2D]">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-accent font-display text-sm font-bold text-accent-ink">
                     KK
                   </div>
                 </div>
                 <div className="min-w-0 text-left">
                   <div className="flex items-center gap-2">
-                    <h2 className="truncate font-display text-base font-bold leading-tight text-white sm:text-lg">
+                    <h2 className="truncate font-display text-base font-bold leading-tight text-call-fg sm:text-lg">
                       {callerName}
                     </h2>
                     {(isWaitingAudioStart || callTurnPhase === "speaking") && (
                       <div
                         aria-hidden="true"
                         data-avatar-wave="true"
-                        className="inline-flex h-4.5 shrink-0 items-end gap-0.5 rounded-full bg-[#19214A] px-2 py-0.5"
+                        className="inline-flex h-4.5 shrink-0 items-end gap-0.5 rounded-full bg-call-surface px-2 py-0.5"
                       >
-                        <span className="h-1.5 w-0.5 rounded-full bg-[#F7C02B] animate-pulse motion-reduce:animate-none" />
-                        <span className="h-2.5 w-0.5 rounded-full bg-[#F7C02B] animate-bounce motion-reduce:animate-none" />
-                        <span className="h-2 w-0.5 rounded-full bg-[#F7C02B] animate-pulse motion-reduce:animate-none" />
-                        <span className="h-1.5 w-0.5 rounded-full bg-[#F7C02B] animate-bounce motion-reduce:animate-none" />
+                        <span className="h-1.5 w-0.5 rounded-full bg-accent animate-pulse motion-reduce:animate-none" />
+                        <span className="h-2.5 w-0.5 rounded-full bg-accent animate-bounce motion-reduce:animate-none" />
+                        <span className="h-2 w-0.5 rounded-full bg-accent animate-pulse motion-reduce:animate-none" />
+                        <span className="h-1.5 w-0.5 rounded-full bg-accent animate-bounce motion-reduce:animate-none" />
                       </div>
                     )}
                   </div>
-                  <p className="num-tabular text-xs text-[#CBD5F5]">
+                  <p className="num-tabular text-xs text-call-muted">
                     {callerNumber}
                   </p>
                 </div>
               </div>
 
               {(isListeningMic || lastStudentSpoken) && (
-                <div className="truncate rounded-xl border border-[#4764FF]/50 bg-[#151F47] px-3 py-1.5 text-xs text-white">
-                  <span className="font-bold text-[#B8C7FF]">
+                <div className="truncate rounded-xl border border-brand/50 bg-call-surface px-3 py-1.5 text-xs text-call-fg">
+                  <span className="font-bold text-call-muted">
                     {isListeningMic ? "Suaramu: " : "Jawabanmu: "}
                   </span>
                   <span>
@@ -1096,39 +1248,39 @@ export function IncomingCallPlayer({
                 </div>
               )}
 
-              {/* Live Caption Utuh Tanpa Pemotongan Teks Andi */}
+              {/* Live Caption Utuh Tanpa Pemotongan */}
               <div
                 id="cap"
                 aria-live="polite"
                 data-clip-id={activeClip?.id ?? ""}
                 data-visible-words={visibleWordCount}
                 data-total-words={totalWordCount}
-                className="cap min-h-[82px] rounded-2xl bg-[#19214A] px-3.5 py-3"
+                className="cap min-h-[82px] rounded-2xl bg-call-surface px-3.5 py-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#F7C02B]">
+                  <span className="text-xs font-bold text-accent">
                     {isWaitingAudioStart
                       ? "Saluran telepon"
                       : callTurnPhase === "speaking"
-                        ? "Andi sedang berbicara"
-                        : "Andi berkata"}
+                        ? "Sedang berbicara"
+                        : "Ucapan terakhir"}
                   </span>
                   {fallbackNote && (
                     <span
                       role="status"
                       data-voice-unavailable="true"
-                      className="rounded-full border border-[#F7C02B]/45 bg-[#222B59] px-2.5 py-0.5 text-[11px] font-semibold text-[#FDE68A]"
+                      className="rounded-full border border-accent/45 bg-call-surface-hover px-2.5 py-0.5 text-[11px] font-semibold text-accent"
                     >
                       {fallbackNote}
                     </span>
                   )}
                 </div>
 
-                <div className="mt-1 text-[14px] leading-[1.45] text-white">
+                <div className="mt-1 text-[14px] leading-[1.45] text-call-fg">
                   {isWaitingAudioStart ? (
                     <p
                       data-caption-status="connecting"
-                      className="text-sm text-[#CBD5F5]"
+                      className="text-sm text-call-muted"
                     >
                       Menghubungkan suara...
                     </p>
@@ -1143,35 +1295,38 @@ export function IncomingCallPlayer({
               {/* Bar Hitung Mundur 20 Detik */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[#CBD5F5]">
+                  <span className="text-call-muted">
                     {isListeningMic
                       ? "Mikrofon aktif"
                       : timerActive
-                        ? "Jawab dalam"
+                        ? isScreenInteractingRecently
+                          ? "Dijeda saat memakai layar"
+                          : "Jawab dalam"
                         : "Giliran bicara"}
                   </span>
                   <small
                     id="tsec"
                     data-timer-active={timerActive ? "true" : "false"}
-                    className="num-tabular font-bold text-white"
+                    data-timer-paused={isScreenInteractingRecently ? "true" : "false"}
+                    className="num-tabular font-bold text-call-fg"
                   >
                     {timerActive
                       ? `${secondsLeft} detik`
                       : isWaitingAudioStart
                         ? "Menunggu suara..."
-                        : "Mendengarkan Andi..."}
+                        : "Mendengarkan..."}
                   </small>
                 </div>
                 <div
                   aria-hidden="true"
-                  className="tleft h-1.5 w-full overflow-hidden rounded-full bg-[#222B59]"
+                  className="tleft h-1.5 w-full overflow-hidden rounded-full bg-call-surface-hover"
                 >
                   <i
                     id="tbar"
                     style={{
                       width: `${(secondsLeft / CALL_ANSWER_TIMEOUT_SECONDS) * 100}%`,
                     }}
-                    className="block h-full rounded-full bg-[#F7C02B] transition-all motion-reduce:transition-none"
+                    className="block h-full rounded-full bg-accent transition-all motion-reduce:transition-none"
                   />
                 </div>
               </div>
@@ -1179,7 +1334,7 @@ export function IncomingCallPlayer({
               {micErrorNote && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-[#F7C02B]/40 bg-[#19214A] px-3 py-1.5 text-xs text-[#FDE68A]"
+                  className="rounded-xl border border-accent/40 bg-call-surface px-3 py-1.5 text-xs text-accent"
                 >
                   {micErrorNote}
                 </div>
@@ -1211,7 +1366,7 @@ export function IncomingCallPlayer({
                     disabled={isClosing}
                     placeholder="Ketik jawabanmu di telepon"
                     aria-label="Ketik jawabanmu di telepon"
-                    className="chat-scroll min-h-11 min-w-0 flex-1 resize-none rounded-[20px] bg-[#19214A] px-3.5 py-2.5 text-sm leading-snug text-white placeholder:text-[#CBD5F5] focus:outline-2 focus:outline-[#F7C02B]"
+                    className="chat-scroll min-h-11 min-w-0 flex-1 resize-none rounded-[20px] bg-call-surface px-3.5 py-2.5 text-sm leading-snug text-call-fg placeholder:text-call-muted focus:outline-2 focus:outline-accent"
                   />
                 ) : (
                   <input
@@ -1233,7 +1388,7 @@ export function IncomingCallPlayer({
                     disabled={isClosing}
                     placeholder="Ketik jawabanmu di telepon"
                     aria-label="Ketik jawabanmu di telepon"
-                    className="min-h-11 min-w-0 flex-1 rounded-[20px] bg-[#19214A] px-3.5 py-2.5 text-sm leading-snug text-white placeholder:text-[#CBD5F5] focus:outline-2 focus:outline-[#F7C02B]"
+                    className="min-h-11 min-w-0 flex-1 rounded-[20px] bg-call-surface px-3.5 py-2.5 text-sm leading-snug text-call-fg placeholder:text-call-muted focus:outline-2 focus:outline-accent"
                   />
                 )}
                 <button
@@ -1246,8 +1401,8 @@ export function IncomingCallPlayer({
                   aria-label="Kirim jawaban telepon"
                   className={
                     !isSendDisabled
-                      ? "btn primary inline-flex h-11 min-h-11 w-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#F7C02B] text-[#141B2D] transition-opacity hover:opacity-90"
-                      : "btn inline-flex h-11 min-h-11 w-11 min-w-11 shrink-0 cursor-default items-center justify-center rounded-full border border-white/15 bg-[#19214A] text-[#CBD5F5]"
+                      ? "btn primary inline-flex h-11 min-h-11 w-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-accent-ink transition-opacity hover:opacity-90"
+                      : "btn inline-flex h-11 min-h-11 w-11 min-w-11 shrink-0 cursor-default items-center justify-center rounded-full border border-call-fg/15 bg-call-surface text-call-muted"
                   }
                 >
                   <Send className="h-4 w-4" aria-hidden="true" />
@@ -1266,11 +1421,11 @@ export function IncomingCallPlayer({
                 onClick={handleRejectClick}
                 disabled={isClosing || (!isOutgoingDialing && isAnswerPending)}
                 aria-label={isOutgoingDialing ? "Batalkan panggilan" : "Tolak panggilan"}
-                className="cbtn red inline-flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-[#D9383A] text-white shadow-md transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="cbtn red inline-flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-danger-fg text-white shadow-md transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 <PhoneOff className="h-6 w-6" />
               </button>
-              <span className="text-xs font-semibold text-[#E2E8F0]">
+              <span className="text-xs font-semibold text-call-fg">
                 {isClosing
                   ? "Menutup..."
                   : isOutgoingDialing
@@ -1286,11 +1441,11 @@ export function IncomingCallPlayer({
                   onClick={handleAnswerClick}
                   disabled={answered || isAnswerPending || isClosing}
                   aria-label="Angkat panggilan"
-                  className="cbtn green inline-flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-[#16A34A] text-white shadow-md transition-opacity hover:opacity-90 disabled:opacity-50"
+                  className="cbtn green inline-flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-safe text-white shadow-md transition-opacity hover:opacity-90 disabled:opacity-50"
                 >
                   <Phone className="h-6 w-6" />
                 </button>
-                <span className="text-xs font-semibold text-[#E2E8F0]">
+                <span className="text-xs font-semibold text-call-fg">
                   {isAnswerPending ? "Menyambung..." : "Angkat"}
                 </span>
               </div>
@@ -1299,7 +1454,7 @@ export function IncomingCallPlayer({
         ) : (
           <div className="relative shrink-0 pt-1">
             {showVolumePopover && (
-              <div className="absolute right-2 bottom-17 left-2 z-20 flex items-center gap-3 rounded-2xl border border-white/15 bg-[#19214A] px-3.5 py-2 text-xs text-[#E2E8F0] shadow-xl">
+              <div className="absolute right-2 bottom-17 left-2 z-20 flex items-center gap-3 rounded-2xl border border-call-fg/15 bg-call-surface px-3.5 py-2 text-xs text-call-fg shadow-xl">
                 <span>Volume</span>
                 <input
                   type="range"
@@ -1310,7 +1465,7 @@ export function IncomingCallPlayer({
                     handleVolumeChange(Number(e.target.value) / 100)
                   }
                   aria-label="Volume panggilan"
-                  className="flex-1 accent-[#F7C02B]"
+                  className="flex-1 accent-accent"
                 />
               </div>
             )}
@@ -1322,15 +1477,15 @@ export function IncomingCallPlayer({
                   onClick={handleToggleMute}
                   aria-pressed={muted}
                   aria-label={muted ? "Bunyikan suara" : "Suara"}
-                  className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-[#242E5C] text-white transition-colors hover:bg-[#2F3B73]"
+                  className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-call-surface text-call-fg transition-colors hover:bg-call-surface-hover"
                 >
                   {muted ? (
-                    <VolumeX className="h-4.5 w-4.5 text-[#F7C02B]" />
+                    <VolumeX className="h-4.5 w-4.5 text-accent" />
                   ) : (
                     <Volume2 className="h-4.5 w-4.5" />
                   )}
                 </button>
-                <span className="text-[11px] text-[#E2E8F0]">
+                <span className="text-[11px] text-call-fg">
                   {muted ? "Dibisukan" : "Suara"}
                 </span>
               </div>
@@ -1341,11 +1496,11 @@ export function IncomingCallPlayer({
                   onClick={() => setShowVolumePopover((prev) => !prev)}
                   aria-pressed={showVolumePopover}
                   aria-label="Atur volume panggilan"
-                  className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-[#242E5C] text-white transition-colors hover:bg-[#2F3B73]"
+                  className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-call-surface text-call-fg transition-colors hover:bg-call-surface-hover"
                 >
                   <SlidersHorizontal className="h-4 w-4" />
                 </button>
-                <span className="text-[11px] text-[#E2E8F0]">Volume</span>
+                <span className="text-[11px] text-call-fg">Volume</span>
               </div>
 
               <div className="flex flex-col items-center gap-1">
@@ -1360,13 +1515,13 @@ export function IncomingCallPlayer({
                   title="Tekan untuk Bicara (Mikrofon)"
                   className={
                     isListeningMic
-                      ? "inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-[#F7C02B] text-[#141B2D] shadow-md"
-                      : "inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-[#242E5C] text-white transition-colors hover:bg-[#2F3B73] disabled:opacity-50"
+                      ? "inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-accent text-accent-ink shadow-md"
+                      : "inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-call-surface text-call-fg transition-colors hover:bg-call-surface-hover disabled:opacity-50"
                   }
                 >
                   <Mic className="h-4.5 w-4.5" />
                 </button>
-                <span className="text-[11px] text-[#E2E8F0]">
+                <span className="text-[11px] text-call-fg">
                   {isListeningMic ? "Kirim Suara" : "Bicara"}
                 </span>
               </div>
@@ -1378,11 +1533,11 @@ export function IncomingCallPlayer({
                   onClick={handleHangupClick}
                   disabled={isClosing}
                   aria-label="Tutup telepon"
-                  className="cbtn red wide inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-[#D9383A] text-white shadow-md transition-opacity hover:opacity-90 disabled:opacity-50"
+                  className="cbtn red wide inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-danger-fg text-white shadow-md transition-opacity hover:opacity-90 disabled:opacity-50"
                 >
                   <PhoneOff className="h-4.5 w-4.5" />
                 </button>
-                <span className="text-[11px] font-semibold text-[#E2E8F0]">
+                <span className="text-[11px] font-semibold text-call-fg">
                   {isClosing ? "Menutup..." : "Tutup"}
                 </span>
               </div>

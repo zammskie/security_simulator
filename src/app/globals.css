@@ -45,6 +45,11 @@
   --bubble-out-ink: #ffffff;
   --call-bg: #0e1330;
   --call-fg: #f4f6fb;
+  --call-surface: #19214a;
+  --call-surface-hover: #242e5c;
+  --call-muted: #cbd5f5;
+  --call-active-bg: #0f6e4f;
+  --call-active-fg: #ffffff;
 
   color-scheme: light;
 }
@@ -86,6 +91,11 @@
   --bubble-out-ink: #ffffff;
   --call-bg: #090d1f;
   --call-fg: #f4f6fb;
+  --call-surface: #151e3a;
+  --call-surface-hover: #1f2c52;
+  --call-muted: #cbd5f5;
+  --call-active-bg: #115e45;
+  --call-active-fg: #ffffff;
 
   color-scheme: dark;
 }
@@ -147,6 +157,12 @@
   --color-bubble-in: var(--bubble-in);
   --color-bubble-out: var(--bubble-out);
   --color-call-bg: var(--call-bg);
+  --color-call-fg: var(--call-fg);
+  --color-call-surface: var(--call-surface);
+  --color-call-surface-hover: var(--call-surface-hover);
+  --color-call-muted: var(--call-muted);
+  --color-call-active-bg: var(--call-active-bg);
+  --color-call-active-fg: var(--call-active-fg);
 
   /* Token kompatibilitas halaman lama yang akan dimigrasikan bertahap di Tahap 2-4 */
   --color-ink-950: #090d14;

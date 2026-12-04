@@ -276,6 +276,10 @@ export interface SimulatorSessionState {
   callSequence?: number;
   /** Menandai apakah panggilan telepon sedang berlangsung saat ini. */
   activeCall?: boolean;
+  /** Jumlah dorongan proaktif penipu pada panggilan aktif (dibatasi NUDGE_MAX_PER_CALL, default 4). */
+  activeCallNudgeCount?: number;
+  /** Waktu (epoch ms) dorongan proaktif terakhir pada panggilan aktif (jarak min NUDGE_MIN_INTERVAL_SEC, default 25 dtk). */
+  lastCallNudgeAtMs?: number;
   /** Menandai apakah sesi sedang dijeda sementara oleh siswa dan dapat dilanjutkan kembali. */
   isPaused?: boolean;
   /** Ringkasan panggilan terakhir yang telah selesai untuk konteks internal prompt AI di server. */

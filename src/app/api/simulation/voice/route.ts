@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import {
   defaultClonedVoiceService,
+  readVoiceClipFallbackEnabled,
   validateVoiceRequestBody,
 } from "@/features/sim/voice-service";
 import {
@@ -118,6 +119,7 @@ export async function POST(request: Request) {
     }
 
     const disableClipFallback =
+      !readVoiceClipFallbackEnabled() ||
       Boolean(
         body &&
           typeof body === "object" &&

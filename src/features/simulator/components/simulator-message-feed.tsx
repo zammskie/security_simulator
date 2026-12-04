@@ -45,6 +45,7 @@ import type {
 } from "../runtime/student-conversation-http";
 import { AttachmentTrapCard } from "./attachment-trap-card";
 import { CoachNotesList } from "./coach-notes-list";
+import { useSimulationCallContext } from "./simulation-call-context";
 
 export type MessageDeliveryStatus = "sending" | "delivered" | "failed";
 
@@ -233,6 +234,9 @@ export function SimulatorMessageFeed({
   onCallTimeout,
   onRetryFailedMessage,
   isVoiceCallResponding = false,
+  isChatContentHidden = false,
+  scammerNudgeSeq = 0,
+  onRequestProactiveNudge,
 }: {
   scenarioId?: ScenarioId;
   mode?: SimMode;
@@ -279,7 +283,18 @@ export function SimulatorMessageFeed({
   onSubmitCallReply?: (text: string) => void;
   onCallTimeout?: () => void;
   onRetryFailedMessage?: (messageId: string, text: string) => void;
+  isChatContentHidden?: boolean;
+  scammerNudgeSeq?: number;
+  onRequestProactiveNudge?: () => void;
 }) {
+  const {
+    callStatus,
+    setCallStatus,
+    setMiniSnapshot,
+    isUserRecentlyActive,
+    minimizeCall,
+    expandCall,
+  } = useSimulationCallContext();
   const feedRef = useRef<HTMLDivElement | null>(null);
   const prevSessionIdRef = useRef(sessionId);
   const lastHandledCallSeqRef = useRef<number>(
@@ -389,8 +404,24 @@ export function SimulatorMessageFeed({
   }, [sessionId, callSequence, lastCallAction, onCallActiveChange]);
 
   useEffect(() => {
-    onCallActiveChange?.(Boolean(isCallModalOpen && isSessionActive));
-  }, [isCallModalOpen, isSessionActive, onCallActiveChange]);
+    const isFullBlockingCall = Boolean(
+      isCallModalOpen && isSessionActive && callStatus !== "ACTIVE_MINI",
+    );
+    onCallActiveChange?.(isFullBlockingCall);
+  }, [isCallModalOpen, isSessionActive, callStatus, onCallActiveChange]);
+
+  useEffect(() => {
+    if (!isCallModalOpen || !isSessionActive) {
+      setMiniSnapshot(null);
+      if (
+        callStatus === "RINGING" ||
+        callStatus === "ACTIVE_FULL" ||
+        callStatus === "ACTIVE_MINI"
+      ) {
+        setCallStatus("ENDED");
+      }
+    }
+  }, [isCallModalOpen, isSessionActive, callStatus, setCallStatus, setMiniSnapshot]);
 
   useEffect(() => {
     if (studentSendScrollTrigger > 0) {
@@ -646,6 +677,8 @@ export function SimulatorMessageFeed({
     setIsCallModalOpen(false);
     setActiveCallStartedAt(null);
     setIsCallOfferDismissed(true);
+    setCallStatus("ENDED");
+    setMiniSnapshot(null);
     onClearCallAction?.();
     onRejectCall?.();
     onCallClosedFocusComposer?.();
@@ -687,6 +720,8 @@ export function SimulatorMessageFeed({
     setIsCallModalOpen(false);
     setActiveCallStartedAt(null);
     setIsCallOfferDismissed(true);
+    setCallStatus("ENDED");
+    setMiniSnapshot(null);
     onClearCallAction?.();
     onCallClosedFocusComposer?.();
   }
@@ -711,9 +746,19 @@ export function SimulatorMessageFeed({
     .find((m) => m.sender === "scammer");
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      className={cn(
+        "flex min-h-0 flex-1 flex-col overflow-hidden",
+        isChatContentHidden && "contents",
+      )}
+    >
       {/* Header Aplikasi Pesan */}
-      <div className="flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-2.5 py-2 sm:px-4">
+      <div
+        className={cn(
+          "flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-2.5 py-2 sm:px-4",
+          isChatContentHidden && "hidden",
+        )}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <Link
             href="/student/scenarios"
@@ -897,11 +942,15 @@ export function SimulatorMessageFeed({
       )}
 
       {/* Bilah HUD Satu Baris */}
-      {hudSlot && <div className="shrink-0">{hudSlot}</div>}
+      {hudSlot && (
+        <div className={cn("shrink-0", isChatContentHidden && "hidden")}>
+          {hudSlot}
+        </div>
+      )}
 
       {/* Banner Panggilan Suara Masuk */}
       {canShowIncomingCallOffer && (
-        <div className="shrink-0">
+        <div className={cn("shrink-0", isChatContentHidden && "hidden")}>
           <IncomingCallBanner
             mode={mode}
             callerName={shortPersonaName}
@@ -912,7 +961,7 @@ export function SimulatorMessageFeed({
         </div>
       )}
 
-      {/* Overlay Panggilan Telepon Layar Penuh */}
+      {/* Overlay Panggilan Telepon Layar Penuh (tetap terpasang saat mode mini / pindah layar) */}
       {isCallModalOpen && isSessionActive && (
         <IncomingCallPlayer
           key={`call-modal-${sessionId}-${callInstanceId}`}
@@ -928,6 +977,20 @@ export function SimulatorMessageFeed({
           callerName={mode === "exam" ? "Pengirim Pesan" : shortPersonaName}
           callerNumber={persona.contactLabel}
           autoAnswer={autoAnswerOutgoing}
+          viewMode={callStatus === "ACTIVE_MINI" ? "mini" : "full"}
+          isScreenInteractingRecently={isUserRecentlyActive}
+          scammerNudgeSeq={scammerNudgeSeq}
+          onMinimize={minimizeCall}
+          onExpand={expandCall}
+          onAnsweredChange={(isAns) => {
+            if (!isAns) {
+              setCallStatus("RINGING");
+            } else if (callStatus !== "ACTIVE_MINI") {
+              setCallStatus("ACTIVE_FULL");
+            }
+          }}
+          onRequestProactiveNudge={onRequestProactiveNudge}
+          onMiniSnapshotChange={setMiniSnapshot}
           initialGreetingText={
             resolvedOpeningText ??
             (activeCallDirection === "scammer_initiated"
@@ -943,6 +1006,8 @@ export function SimulatorMessageFeed({
           onRingTimeout={() => {
             setIsCallModalOpen(false);
             setIsCallOfferDismissed(true);
+            setCallStatus("ENDED");
+            setMiniSnapshot(null);
             onClearCallAction?.();
             onUnansweredCallTimeout?.();
             onCallClosedFocusComposer?.();
@@ -985,7 +1050,12 @@ export function SimulatorMessageFeed({
       )}
 
       {/* Pembungkus Daftar Pesan (Satu-Satunya Area yang Menggulir di Kolom Chat) */}
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div
+        className={cn(
+          "relative flex min-h-0 flex-1 flex-col overflow-hidden",
+          isChatContentHidden && "hidden",
+        )}
+      >
         <div className="sr-only" aria-live="polite" aria-atomic="true">
           {latestScammerMsg ? `${shortPersonaName}: ${latestScammerMsg.text}` : ""}
         </div>

@@ -33,6 +33,7 @@ import {
   sanitizeMessagesForStudentView,
 } from "../../features/simulator/runtime/student-conversation-http";
 import { createIsolatedRuntime } from "../../features/simulator/runtime/simulator-runtime";
+import { executeUnifiedCallNudge } from "../../features/simulator/runtime/unified-call-nudge";
 import {
   type VoiceSourceKind,
   defaultSimulatorDebugStore,
@@ -903,6 +904,8 @@ export class LocalAssessmentStore {
           ...attempt.engineSessionState,
           callCount: currentCallCount + 1,
           activeCall: true,
+          activeCallNudgeCount: 0,
+          lastCallNudgeAtMs: undefined,
           pendingCallOffer: false,
           voiceCallStarted: true,
         };
@@ -937,6 +940,22 @@ export class LocalAssessmentStore {
         runtimeView: toSanitizedRuntimeView(attempt, session),
         lastCallAction: "NONE",
         callOpeningText,
+      };
+    }
+
+    if (action === "call_nudge") {
+      const nudgeOut = await executeUnifiedCallNudge({
+        sessionState: attempt.engineSessionState,
+        scenarioId: attempt.scenarioId,
+      });
+      if (nudgeOut.triggered) {
+        attempt.engineSessionState = nudgeOut.nextSessionState;
+        this.persistToDisk();
+      }
+      return {
+        autoClosed: false,
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+        lastCallAction: "NONE",
       };
     }
 

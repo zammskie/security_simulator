@@ -42,6 +42,7 @@ import {
 } from "./call-turn-orchestrator";
 import { handleServerConversationTurn } from "./server-conversation-handler";
 import { createIsolatedRuntime } from "./simulator-runtime";
+import { executeUnifiedCallNudge } from "./unified-call-nudge";
 import {
   type CallInitiatorDirection,
   type LocalSimulatorDebugStore,
@@ -550,6 +551,8 @@ export async function handleStudentConversationHttpPost(params: {
           ...currentSession,
           callCount: currentCallCount + 1,
           activeCall: true,
+          activeCallNudgeCount: 0,
+          lastCallNudgeAtMs: undefined,
           pendingCallOffer: false,
           voiceCallStarted: true,
         }
@@ -594,6 +597,46 @@ export async function handleStudentConversationHttpPost(params: {
         callOpeningText,
         sessionView: buildStudentSessionView(
           updatedCallSession,
+          currentHud,
+          "NONE",
+          store,
+        ),
+      },
+    };
+  }
+
+  // 1C. Dorongan proaktif penipu saat siswa diam di panggilan aktif (Opsi A: mesin terpadu)
+  if (action === "call_nudge") {
+    const nudgeOut = await executeUnifiedCallNudge({
+      sessionState: currentSession,
+      scenarioId: rawScenarioId,
+    });
+    if (nudgeOut.triggered) {
+      store.upsertSessionSnapshot({
+        attemptId: requestedSessionId,
+        userId,
+        userDisplayName,
+        scenarioId: rawScenarioId,
+        mode: "edu",
+        engineSessionState: nudgeOut.nextSessionState,
+        eduHud: currentHud,
+      });
+    }
+    const sanitizedNudge = nudgeOut.nudgeMessage
+      ? sanitizeMessagesForStudentView([nudgeOut.nudgeMessage], {
+          includeCoachHint: true,
+          pendingCallOffer: false,
+          scenarioId: rawScenarioId,
+        })[0]
+      : undefined;
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        ...(sanitizedNudge ? { scammerMessage: sanitizedNudge } : {}),
+        callAction: "NONE",
+        sessionView: buildStudentSessionView(
+          nudgeOut.nextSessionState,
           currentHud,
           "NONE",
           store,
