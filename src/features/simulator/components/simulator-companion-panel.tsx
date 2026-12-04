@@ -32,6 +32,7 @@ export interface SimulatorCompanionPanelProps {
   onMarkCoachNotesViewed?: () => void;
   onChangeMode?: (next: SimMode) => void;
   onInspectSender: () => void;
+  onInspectLink?: () => void;
   onRestart?: () => void;
   onFinishEarly: () => void;
   onBlockContact?: () => void;
@@ -52,6 +53,7 @@ export function SimulatorCompanionPanel({
   seenCoachNoteIds,
   onMarkCoachNotesViewed,
   onInspectSender,
+  onInspectLink,
   onRestart,
   onFinishEarly,
   onBlockContact,
@@ -162,10 +164,45 @@ export function SimulatorCompanionPanel({
         </button>
 
         {isSenderInspected && (
-          <div className="rounded-xl bg-surface-2 p-3 text-xs leading-relaxed text-fg-muted">
-            Nomor pribadi biasa (
-            <span className="num-tabular">{persona.contactLabel}</span>), bukan
-            akun bisnis resmi ekspedisi.
+          <div className="space-y-2.5 rounded-xl bg-surface-2 p-3 text-xs leading-relaxed text-fg-muted">
+            <p>
+              Nomor pribadi biasa (
+              <span className="num-tabular">{persona.contactLabel}</span>), bukan
+              akun bisnis resmi ekspedisi.
+            </p>
+            <div className="space-y-2 border-t border-line pt-2">
+              <p className="font-mono text-[11px] text-fg">
+                Tautan bio: cek-resi-paketku.my.id
+              </p>
+              {onInspectLink && (
+                <button
+                  type="button"
+                  data-inspect-bio-link-btn="true"
+                  onClick={onInspectLink}
+                  className={cn(
+                    "inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-colors",
+                    isLinkInspected
+                      ? "border-safe/40 bg-safe-soft text-safe"
+                      : "border-brand bg-brand-soft/60 text-brand hover:bg-brand-soft",
+                  )}
+                >
+                  <Search className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {isLinkInspected
+                      ? isExam
+                        ? "Domain Tautan Sudah Diperiksa"
+                        : "Domain Tautan Sudah Diperiksa (+10)"
+                      : "Periksa Domain Tautan"}
+                  </span>
+                </button>
+              )}
+              {isLinkInspected && (
+                <p className="text-xs leading-relaxed text-safe">
+                  Domain .my.id baru didaftarkan 2 hari lalu, bukan situs resmi
+                  ekspedisi.
+                </p>
+              )}
+            </div>
           </div>
         )}
 

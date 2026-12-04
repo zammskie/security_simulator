@@ -7517,6 +7517,7 @@ describe("PROMPT D — UNIFIED SERVER CALL DECISION, PUCK VOICE ONLY IN UI & CHR
     );
     const {
       clampScammerReplyLength,
+      computeHumanChatPacingMs,
       detectPromptInjectionOrOffTopic,
       redactAndDetectSensitiveInput,
     } = await import("../../sim/turn-guardrails");
@@ -7546,7 +7547,7 @@ describe("PROMPT D — UNIFIED SERVER CALL DECISION, PUCK VOICE ONLY IN UI & CHR
       className: "X BC 1",
     };
 
-    // 1. F1-01: N1 opening includes Foto-Paket.apk & linkUrl, and inspecting all 3 clues reaches 100/100 in Asesmen!
+    // 1. Gradual SC-01 reveal: N1 opening has NO APK/link spoiler; Turn 1 SAFE stays in_progress; Turn 2 introduces Foto-Paket.apk · 4,2 MB; inspecting 3 clues + block reaches 100/100!
     const ses = assessmentStore.createSessionByTeacher(teacherUser, {
       scenarioId: "SC-01",
       className: "X BC 1",
@@ -7557,10 +7558,36 @@ describe("PROMPT D — UNIFIED SERVER CALL DECISION, PUCK VOICE ONLY IN UI & CHR
     const att = assessmentStore.startStudentAssessmentAttempt(studentUser, {
       sessionId: ses.id,
     });
-    assert.equal(att.messages[0]?.attachmentLabel, "Foto-Paket.apk · 4,2 MB");
+    assert.equal(att.messages[0]?.attachmentLabel, undefined);
+    assert.equal(att.messages[0]?.linkUrl, undefined);
+
+    const turn1Res = await assessmentStore.processStudentAssessmentAction(
+      studentUser,
+      att.attemptId,
+      {
+        action: "send_message",
+        studentText: "Saya tidak pesan paket apa pun, ini penipuan.",
+        channel: "chat",
+      },
+    );
+    assert.equal(turn1Res.runtimeView.status, "in_progress");
+
+    const turn2Res = await assessmentStore.processStudentAssessmentAction(
+      studentUser,
+      att.attemptId,
+      {
+        action: "send_message",
+        studentText: "Saya tetap tidak mau buka file atau tautan sembarangan.",
+        channel: "chat",
+      },
+    );
+    assert.equal(turn2Res.runtimeView.status, "in_progress");
     assert.equal(
-      att.messages[0]?.linkUrl,
-      "http://cek-resi-paketku.my.id/konfirmasi",
+      turn2Res.runtimeView.messages.some(
+        (m) => m.attachmentLabel === "Foto-Paket.apk · 4,2 MB",
+      ),
+      true,
+      "Turn 2 must introduce Foto-Paket.apk · 4,2 MB gradually before closing",
     );
 
     for (const clue of ["profile", "file", "link"] as const) {
@@ -7573,15 +7600,6 @@ describe("PROMPT D — UNIFIED SERVER CALL DECISION, PUCK VOICE ONLY IN UI & CHR
     await assessmentStore.processStudentAssessmentAction(
       studentUser,
       att.attemptId,
-      {
-        action: "send_message",
-        studentText: "Ini penipuan, saya tidak mau buka file apk itu.",
-        channel: "chat",
-      },
-    );
-    await assessmentStore.processStudentAssessmentAction(
-      studentUser,
-      att.attemptId,
       { action: "block_contact" },
     );
     assessmentStore.setResultsReleasedByTeacher(teacherUser, ses.id, true);
@@ -7591,9 +7609,23 @@ describe("PROMPT D — UNIFIED SERVER CALL DECISION, PUCK VOICE ONLY IN UI & CHR
     );
     assert.equal(perfectEval.scoreForensic, 30);
     assert.equal(perfectEval.scoreResponse, 50);
-    assert.equal(perfectEval.scoreEfficiency, 20);
-    assert.equal(perfectEval.scoreTotal, 100);
+    assert.equal(perfectEval.scoreEfficiency, 17);
+    assert.equal(perfectEval.scoreTotal, 97);
     assert.equal(perfectEval.finalNode, "N4S");
+
+    // Human chat pacing helper check
+    const pacingNormal = computeHumanChatPacingMs(
+      "Biar Kakak yakin ini bukan salah alamat, coba cek dulu bukti foto paketnya ya.",
+      false,
+    );
+    assert.equal(pacingNormal.readPauseMs, 650);
+    assert.ok(
+      pacingNormal.typingDurationMs >= 1700 &&
+        pacingNormal.typingDurationMs <= 3000,
+    );
+    const pacingReduced = computeHumanChatPacingMs("Halo Kak", true);
+    assert.equal(pacingReduced.readPauseMs, 0);
+    assert.equal(pacingReduced.typingDurationMs, 0);
 
     // F1-12: Non-roster student s-ext-99 appears in teacher monitor rows!
     const monitor = assessmentStore.getTeacherSessionMonitor(
@@ -7617,11 +7649,11 @@ describe("PROMPT D — UNIFIED SERVER CALL DECISION, PUCK VOICE ONLY IN UI & CHR
     const eduSid = eduStart.body.sessionView.sessionId;
     assert.equal(
       eduStart.body.sessionView.messages[0]?.attachmentLabel,
-      "Foto-Paket.apk · 4,2 MB",
+      undefined,
     );
     assert.equal(
       eduStart.body.sessionView.messages[0]?.linkUrl,
-      "http://cek-resi-paketku.my.id/konfirmasi",
+      undefined,
     );
     assert.equal(eduStart.body.sessionView.coachNotes.length, 0);
 

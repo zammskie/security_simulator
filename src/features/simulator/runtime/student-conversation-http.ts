@@ -3,10 +3,12 @@ import { LINE, NODES } from "../../sim/nodes";
 import { transition } from "../../sim/transition";
 import {
   MAX_STUDENT_CHAT_LENGTH,
+  SC01_CANONICAL_APK_LABEL,
   clampPanicDelta,
   clampScammerReplyLength,
   detectPromptInjectionOrOffTopic,
   enrichSc01OpeningForSimNodes,
+  normalizeSc01AttachmentFilename,
   redactAndDetectSensitiveInput,
   resolveTerminalScammerClosingReply,
 } from "../../sim/turn-guardrails";
@@ -1108,16 +1110,54 @@ export async function handleStudentConversationHttpPost(params: {
       ? "OUT_OF_BOUNDS"
       : mapEngineIntentToSimIntent(turnResult.classification.intent);
 
-  const trans = transition(
+  const prevNode = currentHud.currentNode ?? "N1";
+  const prevTurn = currentHud.turnCount ?? 0;
+  const apkAlreadyInChat = currentSession.allMessages.some((m) =>
+    Boolean(m.attachmentLabel),
+  );
+  const turnIntroducesApk = Boolean(turnResult.scammerMessage.attachmentLabel);
+
+  let trans = transition(
     {
-      code: currentHud.currentNode ?? "N1",
-      turn: currentHud.turnCount ?? 0,
+      code: prevNode,
+      turn: prevTurn,
       off: currentHud.offCount ?? 0,
       penalty: currentHud.penalty,
       hist: currentHud.turnHistory,
     },
     simIntent,
   );
+
+  let forceIntroduceApkBait = false;
+  if (rawScenarioId === "SC-01" && simIntent === "SAFE") {
+    if (prevNode === "N1" && !apkAlreadyInChat) {
+      trans = {
+        ...trans,
+        fromNode: prevNode,
+        nextNode: "N2A",
+        ended: false,
+        turn: prevTurn + 1,
+        off: 0,
+        hist: [...(currentHud.turnHistory ?? []), { code: prevNode, i: "SAFE" }],
+      };
+    } else if (
+      (prevNode === "N2A" || prevNode === "N2B") &&
+      !apkAlreadyInChat &&
+      !turnIntroducesApk &&
+      prevTurn < 3
+    ) {
+      forceIntroduceApkBait = true;
+      trans = {
+        ...trans,
+        fromNode: prevNode,
+        nextNode: "N2B",
+        ended: false,
+        turn: prevTurn + 1,
+        off: 0,
+        hist: [...(currentHud.turnHistory ?? []), { code: prevNode, i: "SAFE" }],
+      };
+    }
+  }
 
   currentHud.currentNode = trans.nextNode;
   currentHud.turnCount = trans.turn;
@@ -1141,19 +1181,33 @@ export async function handleStudentConversationHttpPost(params: {
     Math.min(100, currentHud.panic + panicDelta),
   );
 
-  const clampedPrimaryText = trans.ended
+  let clampedPrimaryText = trans.ended
     ? resolveTerminalScammerClosingReply(
         trans.nextNode,
         turnResult.scammerMessage.text,
       )
     : clampScammerReplyLength(turnResult.scammerMessage.text);
 
+  if (
+    forceIntroduceApkBait &&
+    !/\b(foto|berkas|file|apk)\b/i.test(clampedPrimaryText)
+  ) {
+    clampedPrimaryText =
+      "Biar Kakak yakin ini bukan salah alamat, coba cek dulu bukti foto fisik paket yg basah kena hujan dari alat scan gudang ini sebentar ya Kak.";
+  }
+
   const hasLinkAlready = turnResult.nextState.allMessages.some((m) =>
     Boolean(m.linkUrl),
   );
+  const normalizedAttachmentLabel = forceIntroduceApkBait
+    ? SC01_CANONICAL_APK_LABEL
+    : normalizeSc01AttachmentFilename(turnResult.scammerMessage.attachmentLabel);
   const patchedPrimaryMessage: ChatMessageRecord = {
     ...turnResult.scammerMessage,
     text: clampedPrimaryText,
+    ...(normalizedAttachmentLabel
+      ? { attachmentLabel: normalizedAttachmentLabel }
+      : {}),
     ...(trans.nextNode === "N2A" && !hasLinkAlready ? { linkUrl: LINE } : {}),
   };
 
@@ -1187,6 +1241,12 @@ export async function handleStudentConversationHttpPost(params: {
     ...turnResult.nextState,
     allMessages: patchedAllMessages,
     scammerMessages: patchedScammerMessages,
+    contextMemory: {
+      ...turnResult.nextState.contextMemory,
+      apkIntroduced:
+        Boolean(turnResult.nextState.contextMemory.apkIntroduced) ||
+        Boolean(normalizedAttachmentLabel),
+    },
     ...(trans.ended
       ? {
           status: "COMPLETED" as const,
@@ -1209,7 +1269,10 @@ export async function handleStudentConversationHttpPost(params: {
               completedAt: nowCompletedIso,
             },
         }
-      : {}),
+      : {
+          status: "IN_PROGRESS" as const,
+          endingStatus: undefined,
+        }),
   };
 
   if (turnResult.debugTrace) {

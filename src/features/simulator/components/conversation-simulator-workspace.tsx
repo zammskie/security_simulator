@@ -22,6 +22,7 @@ import type {
   ResolvedVoiceTurnTelemetry,
 } from "../../sim/incoming-call-player";
 import type { SimMode } from "../../sim/score";
+import { computeHumanChatPacingMs } from "../../sim/turn-guardrails";
 import { cn } from "../../../lib/cn";
 import type { AICallAction } from "../engine/call-action-policy";
 import type { ScenarioId } from "../engine/types";
@@ -336,6 +337,7 @@ export function ConversationSimulatorWorkspace({
         ...prev.inspectedClues,
         ...(nextView.inspectedClues.includes("profile") ? { profile: 1 } : {}),
         ...(nextView.inspectedClues.includes("file") ? { file: 1 } : {}),
+        ...(nextView.inspectedClues.includes("link") ? { link: 1 } : {}),
       },
       ...(nextView.endingSummary?.isCompromised
         ? { ended: true, compromised: true, node: "N3C" as const }
@@ -512,7 +514,7 @@ export function ConversationSimulatorWorkspace({
         channel: "chat",
         deliveryStatus: "sending",
       });
-      setIsTyping(true);
+      setIsTyping(false);
       setStudentSendScrollTrigger((n) => n + 1);
       setFocusTrigger((n) => n + 1);
     } else {
@@ -558,22 +560,37 @@ export function ConversationSimulatorWorkspace({
           );
         }
 
-        const primaryDelayMs =
-          channel === "voice_call" || data.callAction === "START_CALL"
-            ? 0
-            : (data.timingProfile?.primaryDelayMs ?? 950);
-        const remainingWaitMs = Math.max(
-          0,
-          primaryDelayMs - (Date.now() - startedMs),
-        );
+        if (channel === "chat" && data.callAction !== "START_CALL") {
+          const reducedMotion =
+            typeof window !== "undefined" &&
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          const replyText = data.scammerMessage?.text ?? "";
+          const { readPauseMs, typingDurationMs } = computeHumanChatPacingMs(
+            replyText,
+            reducedMotion,
+          );
 
-        if (remainingWaitMs > 0) {
-          await new Promise<void>((resolve) => {
-            typingTimerRef.current = setTimeout(() => {
-              typingTimerRef.current = null;
-              resolve();
-            }, remainingWaitMs);
-          });
+          if (readPauseMs > 0) {
+            await new Promise<void>((resolve) => {
+              typingTimerRef.current = setTimeout(() => {
+                typingTimerRef.current = null;
+                resolve();
+              }, readPauseMs);
+            });
+          }
+
+          if (abortController.signal.aborted) return;
+
+          if (typingDurationMs > 0) {
+            setIsTyping(true);
+            await new Promise<void>((resolve) => {
+              typingTimerRef.current = setTimeout(() => {
+                typingTimerRef.current = null;
+                resolve();
+              }, typingDurationMs);
+            });
+          }
         }
 
         if (abortController.signal.aborted) return;
@@ -824,6 +841,7 @@ export function ConversationSimulatorWorkspace({
     seenCoachNoteIds,
     onMarkCoachNotesViewed: handleMarkCoachNotesViewed,
     onInspectSender: handleInspectSenderProfile,
+    onInspectLink: handleInspectLink,
     onRestart: handleRestartSession,
     onFinishEarly: handleFinishEarly,
     onBlockContact: handleBlockContact,
@@ -1000,7 +1018,11 @@ export function ConversationSimulatorWorkspace({
             onChange={setInputText}
             onRequestSend={() => submitStudentTurnByChannel(inputText, "chat")}
             disabled={isBriefingOpen || isInactive || isVoiceCallActive}
-            isWaitingReply={isTyping}
+            isWaitingReply={
+              isTyping ||
+              (pendingStudentMsg !== null &&
+                pendingStudentMsg.deliveryStatus !== "failed")
+            }
             focusTrigger={focusTrigger}
             placeholder={
               isBriefingOpen

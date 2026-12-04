@@ -14,8 +14,9 @@ Sebelum mengubah apa pun, baca:
   pilihan jawaban di dalam chat simulasi.
 - **Coach Note ditampilkan per balasan pada Mode Edukasi**, dan **disembunyikan pada Mode Asesmen**
   (pada Mode Asesmen hasil terkunci hingga sesi selesai).
-- Pada skenario **Penipuan Kurir Paket APK**, lampiran fiktif `Foto-Paket.apk` dikirim di pesan
-  pembuka node `N1`, dan **penipu menghindari detail yang bisa dicek** (nomor resi spesifik, nama toko).
+- Pada skenario **Penipuan Kurir Paket APK**, pesan pembuka node `N1` berupa sapaan alami kurir tanpa
+  lampiran/tautan; lampiran fiktif `Foto-Paket.apk` diperkenalkan bertahap saat percakapan berjalan,
+  dan **penipu menghindari detail yang bisa dicek** (nomor resi spesifik, nama toko).
 - **Inspeksi bukti forensik berbasis klik** (profil pengirim, domain tautan, properti file)
   menyumbang skor dimensi forensik (30%).
 - **Telepon masuk** pada node `N2B` menampilkan teks langsung (*live caption*) dengan *timer* 20 detik

@@ -13,6 +13,7 @@ import type {
   CommittedCallSessionPayload,
   ResolvedVoiceTurnTelemetry,
 } from "../sim/incoming-call-player";
+import { computeHumanChatPacingMs } from "../sim/turn-guardrails";
 import type { AICallAction } from "../simulator/engine/call-action-policy";
 import type { ScenarioId } from "../simulator/engine/types";
 import {
@@ -59,6 +60,7 @@ export function StudentAssessmentWorkspace({
     useState<FeedMessageItem | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const [isSending, setIsSending] = useState(false);
+  const [typingIndicatorVisible, setTypingIndicatorVisible] = useState(false);
   const [isVoiceCallActive, setIsVoiceCallActive] = useState(false);
   const [isVoiceCallResponding, setIsVoiceCallResponding] = useState(false);
   const [lastCallAction, setLastCallAction] = useState<AICallAction>("NONE");
@@ -76,11 +78,13 @@ export function StudentAssessmentWorkspace({
   const [studentSendScrollTrigger, setStudentSendScrollTrigger] = useState(0);
 
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pacingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sendingLockRef = useRef(false);
 
   useEffect(() => {
     return () => {
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      if (pacingTimerRef.current) clearTimeout(pacingTimerRef.current);
     };
   }, []);
 
@@ -176,7 +180,10 @@ export function StudentAssessmentWorkspace({
     }
   }
 
-  async function postAttemptAction(payload: Record<string, unknown>) {
+  async function postAttemptAction(
+    payload: Record<string, unknown>,
+    options?: { deferViewApply?: boolean },
+  ) {
     if (!runtimeView) return null;
     const res = await fetch(
       `/api/assessments/attempts/${encodeURIComponent(runtimeView.attemptId)}`,
@@ -197,10 +204,12 @@ export function StudentAssessmentWorkspace({
     if (!res.ok || !data.ok || !data.runtimeView) {
       throw new Error(data.error ?? "Gagal mengirim tindakan asesmen.");
     }
-    setRuntimeView(data.runtimeView);
-    if (data.lastCallAction) setLastCallAction(data.lastCallAction);
-    if (data.callOpeningText) setServerCallOpeningText(data.callOpeningText);
-    setLastVoicePacket(data.voicePacket ?? null);
+    if (!options?.deferViewApply) {
+      setRuntimeView(data.runtimeView);
+      if (data.lastCallAction) setLastCallAction(data.lastCallAction);
+      if (data.callOpeningText) setServerCallOpeningText(data.callOpeningText);
+      setLastVoicePacket(data.voicePacket ?? null);
+    }
     return data;
   }
 
@@ -247,17 +256,67 @@ export function StudentAssessmentWorkspace({
     setErrorMessage(null);
 
     try {
-      await postAttemptAction({
-        action: "send_message",
-        studentText: trimmed,
-        channel,
-        timeout,
-      });
+      const data = await postAttemptAction(
+        {
+          action: "send_message",
+          studentText: trimmed,
+          channel,
+          timeout,
+        },
+        { deferViewApply: channel === "chat" },
+      );
+
+      if (channel === "chat" && data?.runtimeView) {
+        setPendingStudentMsg((prev) =>
+          prev ? { ...prev, deliveryStatus: "delivered" } : null,
+        );
+
+        if (data.lastCallAction !== "START_CALL") {
+          const reducedMotion =
+            typeof window !== "undefined" &&
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          const lastScammerMsg = [...data.runtimeView.messages]
+            .reverse()
+            .find((m) => m.sender === "scammer");
+          const { readPauseMs, typingDurationMs } = computeHumanChatPacingMs(
+            lastScammerMsg?.text ?? "",
+            reducedMotion,
+          );
+
+          if (readPauseMs > 0) {
+            await new Promise<void>((resolve) => {
+              pacingTimerRef.current = setTimeout(() => {
+                pacingTimerRef.current = null;
+                resolve();
+              }, readPauseMs);
+            });
+          }
+
+          if (typingDurationMs > 0) {
+            setTypingIndicatorVisible(true);
+            await new Promise<void>((resolve) => {
+              pacingTimerRef.current = setTimeout(() => {
+                pacingTimerRef.current = null;
+                resolve();
+              }, typingDurationMs);
+            });
+          }
+        }
+
+        setTypingIndicatorVisible(false);
+        setRuntimeView(data.runtimeView);
+        if (data.lastCallAction) setLastCallAction(data.lastCallAction);
+        if (data.callOpeningText) setServerCallOpeningText(data.callOpeningText);
+        setLastVoicePacket(data.voicePacket ?? null);
+      }
+
       setPendingStudentMsg(null);
       if (channel === "chat") {
         setFocusTrigger((n) => n + 1);
       }
     } catch (err) {
+      setTypingIndicatorVisible(false);
       if (channel === "chat") {
         setPendingStudentMsg((prev) =>
           prev
@@ -281,6 +340,7 @@ export function StudentAssessmentWorkspace({
     } finally {
       sendingLockRef.current = false;
       setIsSending(false);
+      setTypingIndicatorVisible(false);
       setIsVoiceCallResponding(false);
     }
   }
@@ -300,6 +360,11 @@ export function StudentAssessmentWorkspace({
     onInspectSender: () => {
       if (!isBriefingOpen) {
         void postAttemptAction({ action: "inspect_evidence", clue: "profile" });
+      }
+    },
+    onInspectLink: () => {
+      if (!isBriefingOpen) {
+        void postAttemptAction({ action: "inspect_evidence", clue: "link" });
       }
     },
     onFinishEarly: () => {
@@ -343,7 +408,7 @@ export function StudentAssessmentWorkspace({
             mode="exam"
             persona={pkg.scammerPersona}
             messages={combinedMessages}
-            isTyping={isSending}
+            isTyping={typingIndicatorVisible}
             voiceCallEscalationRequested={false}
             lastCallAction={lastCallAction}
             callSequence={runtimeView?.callSequence ?? 0}

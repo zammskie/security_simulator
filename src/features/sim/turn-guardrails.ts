@@ -1,4 +1,4 @@
-import { LINE, NODES, type SimIntentCategory, type SimNodeCode } from "./nodes";
+import { NODES, type SimIntentCategory, type SimNodeCode } from "./nodes";
 import type {
   IntentCategory,
   SimulatorSessionState,
@@ -26,8 +26,32 @@ const PHONE_NUMBER_RE = /(?:\+62|62|0)8\d{7,11}\b/g;
 const NIS_NUMBER_RE = /\b(nis\s*[:=-]?\s*)\d{4,12}\b/gi;
 const STREET_ADDRESS_RE = /\b((?:jl\.?|jalan)\s+)[a-z0-9 .,/-]{4,45}/gi;
 
-const SC01_N1_OPENING_TEXT =
-  "Halo Kak, saya Andi kurir ekspedisi Semarang. Ada paket COD buat rumah Kakak yg label alamatnya luntur kena hujan, tolong cek berkas foto paket atau tautan konfirmasi ini dlm 15 menit sebelum diretur ya.";
+export const SC01_CANONICAL_APK_LABEL = "Foto-Paket.apk · 4,2 MB";
+
+export function normalizeSc01AttachmentFilename(label?: string): string | undefined {
+  if (!label) return undefined;
+  if (/\.apk\b/i.test(label)) {
+    return SC01_CANONICAL_APK_LABEL;
+  }
+  return label;
+}
+
+export function computeHumanChatPacingMs(
+  replyText: string,
+  reducedMotion: boolean,
+): { readPauseMs: number; typingDurationMs: number } {
+  if (reducedMotion) {
+    return { readPauseMs: 0, typingDurationMs: 0 };
+  }
+  const typingDurationMs = Math.max(
+    1700,
+    Math.min(3000, 1450 + replyText.trim().length * 10),
+  );
+  return {
+    readPauseMs: 650,
+    typingDurationMs,
+  };
+}
 
 export function clampPanicDelta(delta: number): number {
   if (!Number.isFinite(delta)) return 0;
@@ -193,9 +217,9 @@ export function resolveTerminalScammerClosingReply(
 }
 
 /**
- * Menyelaraskan pesan pembuka SC-01 pada sesi HTTP/Asesmen agar menyertakan lampiran fiktif
- * `Foto-Paket.apk` dan tautan `cek-resi-paketku.my.id` sejak node N1 (AGENTS.md & F1-01),
- * tanpa mengubah perilaku mesin rendah `SimulatorRuntime` yang diuji terpisah.
+ * Menyelaraskan pesan pembuka SC-01 pada sesi HTTP/Asesmen agar tampil alami sebagai sapaan kurir
+ * tanpa langsung menjatuhkan lampiran `.apk` atau tautan fiktif di giliran pembuka (turn 0),
+ * serta menjaga panjang pesan tetap ringkas (<= 220 karakter).
  */
 export function enrichSc01OpeningForSimNodes(
   session: SimulatorSessionState,
@@ -209,16 +233,16 @@ export function enrichSc01OpeningForSimNodes(
     return session;
   }
 
-  const enrichedFirst = {
+  const cleanedFirst = {
     ...firstMsg,
-    text: SC01_N1_OPENING_TEXT,
-    attachmentLabel: "Foto-Paket.apk · 4,2 MB",
-    linkUrl: LINE,
+    text: clampScammerReplyLength(firstMsg.text),
+    attachmentLabel: undefined,
+    linkUrl: undefined,
   };
 
-  const nextAllMessages = [enrichedFirst, ...session.allMessages.slice(1)];
+  const nextAllMessages = [cleanedFirst, ...session.allMessages.slice(1)];
   const nextScammerMessages = session.scammerMessages.map((msg, idx) =>
-    idx === 0 ? enrichedFirst : msg,
+    idx === 0 ? cleanedFirst : msg,
   );
 
   return {
@@ -227,7 +251,7 @@ export function enrichSc01OpeningForSimNodes(
     scammerMessages: nextScammerMessages,
     contextMemory: {
       ...session.contextMemory,
-      apkIntroduced: true,
+      apkIntroduced: false,
     },
   };
 }

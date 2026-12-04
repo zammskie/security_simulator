@@ -5,10 +5,12 @@ import { LINE, NODES } from "../../features/sim/nodes";
 import { transition } from "../../features/sim/transition";
 import {
   MAX_STUDENT_CHAT_LENGTH,
+  SC01_CANONICAL_APK_LABEL,
   clampPanicDelta,
   clampScammerReplyLength,
   detectPromptInjectionOrOffTopic,
   enrichSc01OpeningForSimNodes,
+  normalizeSc01AttachmentFilename,
   redactAndDetectSensitiveInput,
   resolveTerminalScammerClosingReply,
 } from "../../features/sim/turn-guardrails";
@@ -1305,10 +1307,17 @@ export class LocalAssessmentStore {
           ? "OUT_OF_BOUNDS"
           : mapEngineIntentToSimIntent(turnResult.classification.intent);
 
-      const trans = transition(
+      const prevNode = attempt.currentNode;
+      const prevTurn = attempt.turnCount;
+      const apkAlreadyInChat = attempt.engineSessionState.allMessages.some((m) =>
+        Boolean(m.attachmentLabel),
+      );
+      const turnIntroducesApk = Boolean(turnResult.scammerMessage.attachmentLabel);
+
+      let trans = transition(
         {
-          code: attempt.currentNode,
-          turn: attempt.turnCount,
+          code: prevNode,
+          turn: prevTurn,
           off: attempt.offCount,
           penalty: attempt.penalty,
         },
@@ -1316,18 +1325,62 @@ export class LocalAssessmentStore {
         { timeout: false },
       );
 
-      const clampedReply = trans.ended
+      let forceIntroduceApkBait = false;
+      if (attempt.scenarioId === "SC-01" && simIntent === "SAFE") {
+        if (prevNode === "N1" && !apkAlreadyInChat) {
+          trans = {
+            ...trans,
+            fromNode: prevNode,
+            nextNode: "N2A",
+            ended: false,
+            turn: prevTurn + 1,
+            off: 0,
+          };
+        } else if (
+          (prevNode === "N2A" || prevNode === "N2B") &&
+          !apkAlreadyInChat &&
+          !turnIntroducesApk &&
+          prevTurn < 3
+        ) {
+          forceIntroduceApkBait = true;
+          trans = {
+            ...trans,
+            fromNode: prevNode,
+            nextNode: "N2B",
+            ended: false,
+            turn: prevTurn + 1,
+            off: 0,
+          };
+        }
+      }
+
+      let clampedReply = trans.ended
         ? resolveTerminalScammerClosingReply(
             trans.nextNode,
             turnResult.scammerMessage.text,
           )
         : clampScammerReplyLength(turnResult.scammerMessage.text);
+
+      if (
+        forceIntroduceApkBait &&
+        !/\b(foto|berkas|file|apk)\b/i.test(clampedReply)
+      ) {
+        clampedReply =
+          "Biar Kakak yakin ini bukan salah alamat, coba cek dulu bukti foto fisik paket yg basah kena hujan dari alat scan gudang ini sebentar ya Kak.";
+      }
+
       const hasLinkAlready = turnResult.nextState.allMessages.some((m) =>
         Boolean(m.linkUrl),
       );
+      const normalizedAttachmentLabel = forceIntroduceApkBait
+        ? SC01_CANONICAL_APK_LABEL
+        : normalizeSc01AttachmentFilename(turnResult.scammerMessage.attachmentLabel);
       const patchedPrimaryMessage: ChatMessageRecord = {
         ...turnResult.scammerMessage,
         text: clampedReply,
+        ...(normalizedAttachmentLabel
+          ? { attachmentLabel: normalizedAttachmentLabel }
+          : {}),
         ...(trans.nextNode === "N2A" && !hasLinkAlready ? { linkUrl: LINE } : {}),
       };
       const patchedNextState = {
@@ -1338,7 +1391,15 @@ export class LocalAssessmentStore {
         scammerMessages: turnResult.nextState.scammerMessages.map((m) =>
           m.id === patchedPrimaryMessage.id ? patchedPrimaryMessage : m,
         ),
-        ...(trans.ended ? { activeCall: false, pendingCallOffer: false } : {}),
+        contextMemory: {
+          ...turnResult.nextState.contextMemory,
+          apkIntroduced:
+            Boolean(turnResult.nextState.contextMemory.apkIntroduced) ||
+            Boolean(normalizedAttachmentLabel),
+        },
+        ...(trans.ended
+          ? { activeCall: false, pendingCallOffer: false }
+          : { status: "IN_PROGRESS" as const, endingStatus: undefined }),
       };
       attempt.engineSessionState = patchedNextState;
 
