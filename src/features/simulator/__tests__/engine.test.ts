@@ -8099,6 +8099,82 @@ describe("SC-02 AUTHORITY IMPERSONATION END-TO-END SUITE", () => {
     );
     assert.ok(modalExamHtml.includes("Konfirmasi terkirim"));
     assert.equal(modalExamHtml.includes("Catatan pelatih"), false);
+
+    // 5. Suara telepon SC-02 berbeda dari SC-01 (Puck) dan tidak memakai gaya "petugas gudang"
+    const { ClonedVoiceSynthesisService } = await import(
+      "../../sim/voice-service"
+    );
+    const voiceSvc = new ClonedVoiceSynthesisService();
+    const pcmB64 = Buffer.from(new Uint8Array([0, 1, 16, 2, 32, 3, 48, 4])).toString(
+      "base64",
+    );
+    const seenVoices: string[] = [];
+    const seenStyles: string[] = [];
+    const captureFetch = async (
+      _url: string | URL | Request,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const raw = String(init?.body ?? "{}");
+      const upBody = JSON.parse(raw) as {
+        generationConfig?: {
+          speechConfig?: {
+            voiceConfig?: { prebuiltVoiceConfig?: { voiceName?: string } };
+          };
+        };
+      };
+      seenVoices.push(
+        upBody.generationConfig?.speechConfig?.voiceConfig?.prebuiltVoiceConfig
+          ?.voiceName ?? "",
+      );
+      seenStyles.push(raw);
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: "audio/L16;codec=pcm;rate=24000",
+                      data: pcmB64,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+    const voiceCfg = {
+      provider: "gemini" as const,
+      apiKey: "test-gemini-key",
+      voiceModel: "gemini-2.5-flash-preview-tts",
+      voiceName: "Puck",
+      isConfigured: true,
+    };
+    const sc01Voice = await voiceSvc.synthesize({
+      body: { text: "Halo Kak, ini soal paket.", sessionId: "voice-sc01-call-1" },
+      config: voiceCfg,
+      fetchFn: captureFetch,
+      scenarioId: "SC-01",
+    });
+    const sc02Voice = await voiceSvc.synthesize({
+      body: {
+        text: "Halo, ini dari bagian kesiswaan soal rekap peserta.",
+        sessionId: "voice-sc02-call-1",
+      },
+      config: voiceCfg,
+      fetchFn: captureFetch,
+      scenarioId: "SC-02",
+    });
+    assert.equal(sc01Voice.ok, true);
+    assert.equal(sc02Voice.ok, true);
+    assert.equal(seenVoices[0], "Puck");
+    assert.notEqual(seenVoices[1], "Puck");
+    assert.equal(seenVoices[1], "Kore");
+    assert.equal(/petugas gudang/i.test(seenStyles[1] ?? ""), false);
   });
 });
 

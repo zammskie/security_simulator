@@ -583,6 +583,7 @@ export async function handleStudentConversationHttpPost(params: {
     prewarmServerVoiceCacheForTurn({
       text: callOpeningText,
       callSessionId,
+      scenarioId: rawScenarioId,
     });
 
     return {
@@ -1385,6 +1386,7 @@ export async function handleStudentConversationHttpPost(params: {
     prewarmServerVoiceCacheForTurn({
       text: callOpeningText,
       callSessionId: `${requestedSessionId}-call-${Math.max(1, nextSessionState.callSequence ?? 1)}`,
+      scenarioId: rawScenarioId,
     });
   }
 

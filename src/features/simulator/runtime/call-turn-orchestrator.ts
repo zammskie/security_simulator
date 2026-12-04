@@ -287,10 +287,12 @@ export async function generateContextualCallOpeningText(params: {
  * Memanaskan sintesis TTS server (`VOICE_PROVIDER`, suara `Puck`, `VOICE_STYLE`) segera
  * setelah teks balasan telepon diputuskan, sehingga permintaan `/api/simulation/voice`
  * dari klien langsung mendapatkan audio dari `inFlight` atau `cache` dalam satu pipa yang sama.
+ * `scenarioId` memastikan skenario dengan profil suara sendiri (SC-02) memanaskan suara yang tepat.
  */
 export function prewarmServerVoiceCacheForTurn(params: {
   text: string;
   callSessionId: string;
+  scenarioId?: string;
 }): void {
   const trimmed = params.text.trim().slice(0, CALL_MAX_VOICE_TEXT_LENGTH).trim();
   if (!trimmed) return;
@@ -304,6 +306,7 @@ export function prewarmServerVoiceCacheForTurn(params: {
         sessionId: params.callSessionId,
       },
       prewarmOnly: true,
+      scenarioId: params.scenarioId,
     })
     .catch(() => {
       // Kegagalan prewarm akan ditangani oleh panggilan utama /api/simulation/voice

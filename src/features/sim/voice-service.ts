@@ -6,6 +6,7 @@ import {
   DEFAULT_INDONESIAN_VOICE_STYLE,
   synthesizeGeminiSpeechToWav,
 } from "./gemini-tts";
+import { resolveScenarioVoiceProfile } from "./scenario-voice-profile";
 
 /** Batas panjang teks balasan penipu yang dikirim ke layanan suara (maks 220 karakter sesuai BRIEF). */
 export const MAX_VOICE_TEXT_LENGTH = 220;
@@ -409,6 +410,8 @@ export class ClonedVoiceSynthesisService {
     };
     fetchFn?: VoiceFetchLike;
     prewarmOnly?: boolean;
+    /** Bila skenario punya profil suara sendiri (mis. SC-02), suara/gaya SC-01 tidak dipakai. */
+    scenarioId?: string;
   }): Promise<VoiceSynthesizeOutcome> {
     const validation = validateVoiceRequestBody(params.body);
     if (!validation.valid) {
@@ -460,6 +463,13 @@ export class ClonedVoiceSynthesisService {
         timeoutMs: params.config.timeoutMs ?? VOICE_TIMEOUT_MS,
       }
       : baseCfg;
+
+    const scenarioVoice = resolveScenarioVoiceProfile(params.scenarioId);
+    if (scenarioVoice) {
+      config.voiceName = scenarioVoice.voiceName;
+      config.voiceStyle = scenarioVoice.voiceStyle;
+      config.voiceId = scenarioVoice.voiceId;
+    }
 
     const resolvedVoiceLabel =
       config.provider === "gemini"
@@ -578,12 +588,13 @@ export class ClonedVoiceSynthesisService {
           audioBytes = geminiRes.wavBytes;
           contentType = "audio/wav";
         } else {
-          const effectiveVoiceId =
-            await this.resolveOrAutoEnrollElevenLabsVoiceId({
-              config,
-              fetchFn,
-              signal: controller.signal,
-            });
+          const effectiveVoiceId = scenarioVoice
+            ? scenarioVoice.voiceId || null
+            : await this.resolveOrAutoEnrollElevenLabsVoiceId({
+                config,
+                fetchFn,
+                signal: controller.signal,
+              });
 
           if (!effectiveVoiceId) {
             return {

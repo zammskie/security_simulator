@@ -929,6 +929,7 @@ export class LocalAssessmentStore {
       prewarmServerVoiceCacheForTurn({
         text: callOpeningText,
         callSessionId,
+        scenarioId: attempt.scenarioId,
       });
 
       return {
@@ -1506,6 +1507,7 @@ export class LocalAssessmentStore {
         prewarmServerVoiceCacheForTurn({
           text: callOpeningText,
           callSessionId: `${attempt.id}-call-${Math.max(1, attempt.engineSessionState.callSequence ?? 1)}`,
+          scenarioId: attempt.scenarioId,
         });
       }
 
@@ -1610,13 +1612,19 @@ export class LocalAssessmentStore {
     });
   }
 
-  getAttemptRecordForServerCheck(
-    attemptId: string,
-  ): { studentId: string; status: AssessmentAttemptRecordStatus } | null {
+  getAttemptRecordForServerCheck(attemptId: string): {
+    studentId: string;
+    status: AssessmentAttemptRecordStatus;
+    scenarioId: ScenarioId;
+  } | null {
     this.ensureLoaded();
     const rec = this.data.attempts[attemptId];
     if (!rec) return null;
-    return { studentId: rec.studentId, status: rec.status };
+    return {
+      studentId: rec.studentId,
+      status: rec.status,
+      scenarioId: rec.scenarioId,
+    };
   }
 
   resetDemoAttemptForDevPreview(studentId: string, sessionId: string): void {

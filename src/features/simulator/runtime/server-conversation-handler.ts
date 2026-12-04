@@ -201,6 +201,7 @@ export async function handleServerConversationTurn(params: {
         prewarmServerVoiceCacheForTurn({
           text: spokenText,
           callSessionId: `${sessionState.sessionId}-voice`,
+          scenarioId,
         });
       }
     }

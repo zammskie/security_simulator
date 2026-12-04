@@ -62,13 +62,15 @@ export async function POST(request: Request) {
     const storedEduSession = resolvedAttemptId
       ? defaultSimulatorDebugStore.getServerSessionRecord(resolvedAttemptId)
       : null;
-    const hasKnownAssessment =
-      resolvedAttemptId.startsWith("att-exam-") &&
-      Boolean(
-        defaultAssessmentStore.getAttemptRecordForServerCheck?.(
-          resolvedAttemptId,
-        ),
-      );
+    const knownAssessmentRecord =
+      resolvedAttemptId.startsWith("att-exam-")
+        ? (defaultAssessmentStore.getAttemptRecordForServerCheck?.(
+            resolvedAttemptId,
+          ) ?? null)
+        : null;
+    const hasKnownAssessment = Boolean(knownAssessmentRecord);
+    const voiceScenarioId =
+      storedEduSession?.scenarioId ?? knownAssessmentRecord?.scenarioId;
 
     if (!hasSessionCookie && !storedEduSession && !hasKnownAssessment) {
       return NextResponse.json(
@@ -122,7 +124,10 @@ export async function POST(request: Request) {
           (body as Record<string, unknown>).disableClipFallback === true,
       );
 
-    const outcome = await defaultClonedVoiceService.synthesize({ body });
+    const outcome = await defaultClonedVoiceService.synthesize({
+      body,
+      scenarioId: voiceScenarioId,
+    });
 
     if (parsed.valid) {
       const { text, sessionId, turnIndex } = parsed.payload;
