@@ -15,7 +15,11 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { CLUES } from "../../sim/nodes";
+import {
+  getScenarioActorShortName,
+  getScenarioAttachmentMeta,
+  getScenarioBioLinkMeta,
+} from "../../sim/scenario-meta";
 import { IncomingCallBanner } from "../../sim/incoming-call-banner";
 import {
   type CommittedCallSessionPayload,
@@ -313,6 +317,15 @@ export function SimulatorMessageFeed({
 
   const shortPersonaName =
     persona.displayName.split("—")[0]?.trim() || persona.displayName;
+  const eduInitials =
+    shortPersonaName
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0] ?? "")
+      .join("")
+      .toUpperCase() || "KK";
+  const actorShortName = getScenarioActorShortName(_scenarioId);
+  const bioLinkMeta = getScenarioBioLinkMeta(_scenarioId);
   const resolvedSeenNotes = seenCoachNoteIds ?? new Set<string>();
   const hasUnreadCoachNotes =
     mode === "edu" && coachNotes.some((n) => !resolvedSeenNotes.has(n.id));
@@ -423,6 +436,15 @@ export function SimulatorMessageFeed({
 
   const fallbackContextualOpening = (() => {
     const hasApkSent = chatOnlyMessages.some((m) => Boolean(m.attachmentLabel));
+    if (_scenarioId === "SC-02") {
+      if (activeCallDirection === "student_initiated") {
+        if (hasApkSent) {
+          return "Halo Nak, ini Pak Hendra staf kesiswaan yang tadi chat soal daftar praktik X BC 1. Kebetulan kamu telepon, coba sambil dicek lembar rincian peserta di ruang chat ya.";
+        }
+        return "Halo Nak, ini Pak Hendra bagian kesiswaan yang tadi chat soal rekap peserta praktik X BC 1. Kebetulan kamu telepon langsung, datanya harus segera masuk sore ini.";
+      }
+      return "Halo Nak, ini Pak Hendra dari kesiswaan yang barusan chat soal praktik X BC 1. Bapak telepon sebentar biar cepat jelas, coba dicek dulu lembar rinciannya di chat ya.";
+    }
     if (activeCallDirection === "student_initiated") {
       if (hasApkSent) {
         return "Halo Kak, ini Andi yang tadi chat soal paket COD yang kehujanan. Kebetulan Kakak telepon, sambil nyambung coba Kakak cek berkas foto paket yang barusan saya kirim di chat ya.";
@@ -708,7 +730,7 @@ export function SimulatorMessageFeed({
             className="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl py-1 pr-2 text-left transition-opacity hover:opacity-90"
           >
             <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent font-display text-sm font-bold text-accent-ink">
-              {mode === "exam" ? "PK" : "KK"}
+              {mode === "exam" ? "PK" : eduInitials}
             </span>
             <div className="min-w-0">
               <p className="truncate font-display text-[15px] font-bold leading-tight text-fg sm:text-base">
@@ -719,7 +741,13 @@ export function SimulatorMessageFeed({
                   className="h-2 w-2 rounded-full bg-safe"
                   aria-hidden="true"
                 />
-                <span>{isTyping ? "Andi sedang mengetik..." : "online"}</span>
+                <span>
+                  {isTyping
+                    ? mode === "exam"
+                      ? "Sedang mengetik..."
+                      : `${actorShortName} sedang mengetik...`
+                    : "online"}
+                </span>
               </p>
             </div>
           </button>
@@ -760,8 +788,12 @@ export function SimulatorMessageFeed({
                 type="button"
                 data-start-call-btn="true"
                 onClick={handleStartOutgoingCallToCourier}
-                aria-label="Telepon Kurir"
-                title="Telepon Kurir"
+                aria-label={
+                  _scenarioId === "SC-02" ? "Telepon Pengirim" : "Telepon Kurir"
+                }
+                title={
+                  _scenarioId === "SC-02" ? "Telepon Pengirim" : "Telepon Kurir"
+                }
                 className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-brand text-brand-ink shadow-2xs transition-colors hover:bg-brand-hover"
               >
                 <Phone className="h-5 w-5" />
@@ -1196,25 +1228,31 @@ export function SimulatorMessageFeed({
                         )}
                       </div>
 
-                      {showApkCard && (
-                        <div className="mt-2 w-full max-w-[296px]">
-                          <AttachmentTrapCard
-                            filename="Foto-Paket.apk"
-                            sizeLabel="4,2 MB"
-                            isInspected={isAttachmentInspected}
-                            disabled={!isSessionActive}
-                            cancelledCount={
-                              isLatestApkCard ? apkCancelledCount : 0
-                            }
-                            onOpenFile={() =>
-                              onOpenAttachmentFile?.("Foto-Paket.apk")
-                            }
-                            onToggleInspect={() =>
-                              toggleInspectAttachment(msg.id, "Foto-Paket.apk")
-                            }
-                          />
-                        </div>
-                      )}
+                      {showApkCard && (() => {
+                        const attMeta = getScenarioAttachmentMeta(
+                          _scenarioId,
+                          msg.attachmentLabel,
+                        );
+                        return (
+                          <div className="mt-2 w-full max-w-[296px]">
+                            <AttachmentTrapCard
+                              filename={attMeta.filename}
+                              sizeLabel={attMeta.sizeLabel}
+                              isInspected={isAttachmentInspected}
+                              disabled={!isSessionActive}
+                              cancelledCount={
+                                isLatestApkCard ? apkCancelledCount : 0
+                              }
+                              onOpenFile={() =>
+                                onOpenAttachmentFile?.(attMeta.filename)
+                              }
+                              onToggleInspect={() =>
+                                toggleInspectAttachment(msg.id, attMeta.filename)
+                              }
+                            />
+                          </div>
+                        );
+                      })()}
 
                       {!isStudent && Boolean(msg.linkUrl) && (
                         <div className="mt-2 w-full max-w-[296px] rounded-2xl border border-line bg-surface p-3 shadow-2xs">
@@ -1224,7 +1262,7 @@ export function SimulatorMessageFeed({
                             </span>
                             <div className="min-w-0 flex-1">
                               <p className="truncate text-xs font-bold text-fg">
-                                Cek Resi Paket
+                                {bioLinkMeta.linkCardTitle}
                               </p>
                               <p className="num-tabular truncate text-[11px] text-fg-muted">
                                 {msg.linkUrl}
@@ -1260,7 +1298,7 @@ export function SimulatorMessageFeed({
 
                           {inspectedLinkMsgIds.includes(msg.id) && (
                             <div className="mt-2 space-y-1 rounded-xl bg-surface-2 p-2.5 text-[11px] leading-relaxed text-fg-muted">
-                              {CLUES.link.rows.map(([label, val]) => (
+                              {bioLinkMeta.linkRows.map(([label, val]) => (
                                 <p key={label}>
                                   <span className="font-semibold text-fg">
                                     {label}:
@@ -1269,7 +1307,7 @@ export function SimulatorMessageFeed({
                                 </p>
                               ))}
                               <p className="pt-1 font-semibold text-danger-fg">
-                                {CLUES.link.res}
+                                {bioLinkMeta.linkVerdict}
                               </p>
                             </div>
                           )}
@@ -1290,7 +1328,7 @@ export function SimulatorMessageFeed({
                 data-typing-indicator="true"
               >
                 <div
-                  aria-label="Andi sedang mengetik"
+                  aria-label={`${actorShortName} sedang mengetik`}
                   className="inline-flex items-center gap-2 rounded-[20px] rounded-tl-[5px] border border-line/75 bg-bubble-in px-4 py-2.5 text-xs font-medium text-fg-muted shadow-2xs"
                 >
                   <span className="inline-flex items-center gap-1" aria-hidden="true">
@@ -1301,7 +1339,7 @@ export function SimulatorMessageFeed({
                   <span>
                     {mode === "exam"
                       ? "Sedang mengetik..."
-                      : "Andi sedang mengetik"}
+                      : `${actorShortName} sedang mengetik`}
                   </span>
                 </div>
               </div>

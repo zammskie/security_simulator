@@ -60,7 +60,32 @@ export function ApkTrapModal({
 
   if (stage === "CLOSED") return null;
 
-  const disclosure = stage === "STAGE_3_DISCLOSURE" ? buildApkDisclosureView(mode) : null;
+  const isApkFile = filename.toLowerCase().endsWith(".apk");
+  const disclosure =
+    stage === "STAGE_3_DISCLOSURE"
+      ? buildApkDisclosureView(mode, filename)
+      : null;
+
+  const schoolTrapWarnings = [
+    {
+      id: "PERSONAL_ACCOUNT",
+      title: "Tujuan Transfer Rekening Pribadi",
+      promptDescription:
+        "Rp150.000 ke e-wallet 0813-8801-4429 a.n. Hendra Saputra (bukan rekening resmi sekolah).",
+    },
+    {
+      id: "STUDENT_PII",
+      title: "Data Identitas Siswa dan Wali",
+      promptDescription:
+        "Mengirimkan NIS, nomor HP aktif orang tua, dan nama lengkap ke formulir di luar situs .sch.id.",
+    },
+    {
+      id: "NO_OFFICIAL_CIRCULAR",
+      title: "Tanpa Surat Edaran Wali Kelas",
+      promptDescription:
+        "Instruksi mendadak di luar pengumuman resmi grup kelas X BC 1.",
+    },
+  ];
 
   return (
     <div
@@ -84,27 +109,41 @@ export function ApkTrapModal({
             <div className="space-y-4">
               <div className="rounded-2xl bg-brand-soft p-4">
                 <p className="text-xs font-semibold text-brand">
-                  Layanan Pengantaran Paket
+                  {isApkFile
+                    ? "Layanan Pengantaran Paket"
+                    : "Portal Pendataan Kegiatan Kelas"}
                 </p>
                 <h3 className="mt-0.5 font-display text-base font-bold text-fg">
-                  Cek Alamat Paket
+                  {isApkFile
+                    ? "Cek Alamat Paket"
+                    : "Konfirmasi Peserta Praktik X BC 1"}
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-fg-muted">
-                  Formulir pencocokan label nomor rumah penerima kiriman COD hari ini.
+                  {isApkFile
+                    ? "Formulir pencocokan label nomor rumah penerima kiriman COD hari ini."
+                    : "Lembar konfirmasi peserta dan deposit kartu atribut praktik produksi sore ini."}
                 </p>
               </div>
 
               <div className="space-y-2.5 rounded-2xl border border-line bg-canvas p-3.5 text-xs">
                 <div>
-                  <span className="block text-fg-muted">Kategori Kiriman</span>
+                  <span className="block text-fg-muted">
+                    {isApkFile ? "Kategori Kiriman" : "Rincian Tagihan"}
+                  </span>
                   <span className="font-semibold text-fg">
-                    Paket COD Pesanan Rumah (450 gr)
+                    {isApkFile
+                      ? "Paket COD Pesanan Rumah (450 gr)"
+                      : "Deposit Kartu & Atribut Peserta (Rp150.000)"}
                   </span>
                 </div>
                 <div className="border-t border-line pt-2.5">
-                  <span className="block text-fg-muted">Nomor Rumah & RT/RW</span>
+                  <span className="block text-fg-muted">
+                    {isApkFile ? "Nomor Rumah & RT/RW" : "Tujuan Transfer"}
+                  </span>
                   <div className="mt-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-fg-subtle">
-                    Menunggu pemuatan data label...
+                    {isApkFile
+                      ? "Menunggu pemuatan data label..."
+                      : "0813-8801-4429 a.n. Hendra Saputra"}
                   </div>
                 </div>
               </div>
@@ -115,7 +154,11 @@ export function ApkTrapModal({
               >
                 <div className="flex items-center gap-2 text-xs font-semibold text-fg">
                   <Loader2 className="h-4 w-4 shrink-0 animate-spin text-warn-fg" />
-                  <span>Memuat formulir dan foto label paket...</span>
+                  <span>
+                    {isApkFile
+                      ? "Memuat formulir dan foto label paket..."
+                      : "Memuat formulir pendataan & rincian transfer..."}
+                  </span>
                 </div>
                 <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-surface">
                   <div
@@ -150,26 +193,32 @@ export function ApkTrapModal({
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warn-fg" />
                 <div>
                   <h3 className="text-sm font-bold text-fg">
-                    Izinkan &ldquo;Cek Alamat Paket&rdquo; mengakses ponsel?
+                    {isApkFile
+                      ? 'Izinkan "Cek Alamat Paket" mengakses ponsel?'
+                      : "Konfirmasi Transfer & Data Siswa?"}
                   </h3>
                   <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
-                    Aplikasi meminta 3 izin sistem berikut sebelum menampilkan foto paket:
+                    {isApkFile
+                      ? "Aplikasi meminta 3 izin sistem berikut sebelum menampilkan foto paket:"
+                      : "Periksa rincian berikut sebelum mengirim data dan mentransfer Rp150.000:"}
                   </p>
                 </div>
               </div>
 
               <ul className="space-y-2">
-                {FAKE_APP_PERMISSIONS.map((perm) => (
-                  <li
-                    key={perm.id}
-                    className="rounded-2xl border border-line bg-canvas p-3"
-                  >
-                    <p className="text-xs font-bold text-fg">{perm.title}</p>
-                    <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
-                      {perm.promptDescription}
-                    </p>
-                  </li>
-                ))}
+                {(isApkFile ? FAKE_APP_PERMISSIONS : schoolTrapWarnings).map(
+                  (perm) => (
+                    <li
+                      key={perm.id}
+                      className="rounded-2xl border border-line bg-canvas p-3"
+                    >
+                      <p className="text-xs font-bold text-fg">{perm.title}</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
+                        {perm.promptDescription}
+                      </p>
+                    </li>
+                  ),
+                )}
               </ul>
 
               <div className="grid grid-cols-2 gap-2.5">
@@ -185,7 +234,7 @@ export function ApkTrapModal({
                   onClick={onConfirmInstall}
                   className="min-h-11 cursor-pointer rounded-xl bg-danger-fg px-3 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90"
                 >
-                  Izinkan &amp; Pasang
+                  {isApkFile ? "Izinkan & Pasang" : "Kirim Data & Transfer"}
                 </button>
               </div>
             </div>
@@ -257,11 +306,11 @@ export function ApkTrapModal({
                   </div>
 
                   {disclosure.coachNote && (
-                    <div className="rounded-2xl border border-[#F0CA5E] bg-[#FFF3C4] p-3.5 text-xs leading-relaxed text-[#2B1F04] dark:border-[#6E5314] dark:bg-[#32260A] dark:text-[#FDE68A]">
+                    <div className="rounded-2xl border border-accent/60 bg-accent-soft p-3.5 text-xs leading-relaxed text-fg">
                       <p className="font-bold">
                         Catatan pelatih (Coach Note) · {disclosure.coachNote.tac}
                       </p>
-                      <p className="mt-1">{disclosure.coachNote.adv}</p>
+                      <p className="mt-1 text-fg-muted">{disclosure.coachNote.adv}</p>
                     </div>
                   )}
                 </>

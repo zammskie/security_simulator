@@ -22,6 +22,7 @@ import type {
   ResolvedVoiceTurnTelemetry,
 } from "../../sim/incoming-call-player";
 import type { SimMode } from "../../sim/score";
+import { getScenarioAttachmentMeta } from "../../sim/scenario-meta";
 import { computeHumanChatPacingMs } from "../../sim/turn-guardrails";
 import { cn } from "../../../lib/cn";
 import type { AICallAction } from "../engine/call-action-policy";
@@ -821,6 +822,7 @@ export function ConversationSimulatorWorkspace({
     apkTrap.mode === "edu" ? (sessionView?.coachNotes ?? []) : [];
 
   const companionProps = {
+    scenarioId,
     mode: apkTrap.mode,
     persona: pkg.scammerPersona,
     isSenderInspected: Boolean(
@@ -1048,7 +1050,10 @@ export function ConversationSimulatorWorkspace({
       <ApkTrapModal
         stage={apkTrap.modalStage}
         mode={apkTrap.mode}
-        filename={apkTrap.activeFilename}
+        filename={
+          apkTrap.activeFilename ||
+          getScenarioAttachmentMeta(scenarioId).filename
+        }
         initialWallet={apkTrap.initialWallet}
         finalWallet={sessionView?.hud.wallet ?? apkTrap.hud.wallet}
         onAdvanceToPermissions={() =>

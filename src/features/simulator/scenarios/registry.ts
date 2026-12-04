@@ -1,7 +1,7 @@
 import type { RuntimeScenarioConfig } from "../contracts/engine-contracts";
 import type { ScenarioId, ScenarioPackage } from "../engine/types";
 import { sc01RuntimeConfig, scenarioSC01 } from "./SC-01";
-import { scenarioSC02 } from "./SC-02";
+import { sc02RuntimeConfig, scenarioSC02 } from "./SC-02";
 import { scenarioSC03 } from "./SC-03";
 import { scenarioSC04 } from "./SC-04";
 import { scenarioSC05 } from "./SC-05";
@@ -36,10 +36,11 @@ const BY_ID: Record<ScenarioId, ScenarioPackage> = {
 
 /**
  * Registri konfigurasi runtime untuk skenario yang sudah diimplementasikan.
- * SC-02 s.d. SC-08 tetap PLANNED hingga paket percakapannya disetujui dan diuji.
+ * SC-03 s.d. SC-08 tetap PLANNED hingga paket percakapannya disetujui dan diuji.
  */
 const RUNTIME_CONFIG_BY_ID: Partial<Record<ScenarioId, RuntimeScenarioConfig>> = {
   "SC-01": sc01RuntimeConfig,
+  "SC-02": sc02RuntimeConfig,
 };
 
 export function listRegisteredScenarios(): readonly ScenarioPackage[] {

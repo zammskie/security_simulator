@@ -13,6 +13,7 @@ import type {
   CommittedCallSessionPayload,
   ResolvedVoiceTurnTelemetry,
 } from "../sim/incoming-call-player";
+import { getScenarioAttachmentMeta } from "../sim/scenario-meta";
 import { computeHumanChatPacingMs } from "../sim/turn-guardrails";
 import type { AICallAction } from "../simulator/engine/call-action-policy";
 import type { ScenarioId } from "../simulator/engine/types";
@@ -70,7 +71,9 @@ export function StudentAssessmentWorkspace({
     string | undefined
   >(undefined);
   const [apkModalStage, setApkModalStage] = useState<ApkTrapStage>("CLOSED");
-  const [apkFilename, setApkFilename] = useState("Foto-Paket.apk");
+  const [apkFilename, setApkFilename] = useState(
+    () => getScenarioAttachmentMeta(scenarioId).filename,
+  );
   const [highlightWalletOnce, setHighlightWalletOnce] = useState(false);
   const [inputText, setInputText] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -351,6 +354,7 @@ export function StudentAssessmentWorkspace({
   const inspectedSet = new Set(runtimeView?.inspectedClues ?? []);
 
   const companionProps = {
+    scenarioId,
     mode: "exam" as const,
     persona: pkg.scammerPersona,
     isSenderInspected: inspectedSet.has("profile"),

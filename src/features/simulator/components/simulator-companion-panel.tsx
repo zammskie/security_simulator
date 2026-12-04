@@ -13,13 +13,15 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { SurfaceCard } from "../../../components/ui/card";
+import { getScenarioBioLinkMeta } from "../../sim/scenario-meta";
 import type { SimMode } from "../../sim/score";
 import { cn } from "../../../lib/cn";
-import type { ScammerPersonaConfig } from "../engine/types";
+import type { ScenarioId, ScammerPersonaConfig } from "../engine/types";
 import type { StudentCoachNoteItem } from "../runtime/student-conversation-http";
 import { CoachNotesList } from "./coach-notes-list";
 
 export interface SimulatorCompanionPanelProps {
+  scenarioId?: ScenarioId;
   mode: SimMode;
   persona: ScammerPersonaConfig;
   isSenderInspected: boolean;
@@ -42,6 +44,7 @@ export interface SimulatorCompanionPanelProps {
 }
 
 export function SimulatorCompanionPanel({
+  scenarioId = "SC-01",
   mode,
   persona,
   isSenderInspected,
@@ -63,6 +66,14 @@ export function SimulatorCompanionPanel({
 }: SimulatorCompanionPanelProps) {
   const shortName =
     persona.displayName.split("—")[0]?.trim() || persona.displayName;
+  const eduInitials =
+    shortName
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0] ?? "")
+      .join("")
+      .toUpperCase() || "KK";
+  const bioLinkMeta = getScenarioBioLinkMeta(scenarioId);
   const isExam = mode === "exam";
   const isEnded = isInactive && !isPaused;
   const resolvedSeenSet = seenCoachNoteIds ?? new Set<string>();
@@ -131,7 +142,7 @@ export function SimulatorCompanionPanel({
       <SurfaceCard className="space-y-3 p-3.5">
         <div className="flex items-center gap-3">
           <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent font-display text-sm font-bold text-accent-ink">
-            {isExam ? "PK" : "KK"}
+            {isExam ? "PK" : eduInitials}
           </span>
           <div className="min-w-0">
             <p className="truncate text-sm font-bold text-fg">
@@ -167,12 +178,12 @@ export function SimulatorCompanionPanel({
           <div className="space-y-2.5 rounded-xl bg-surface-2 p-3 text-xs leading-relaxed text-fg-muted">
             <p>
               Nomor pribadi biasa (
-              <span className="num-tabular">{persona.contactLabel}</span>), bukan
-              akun bisnis resmi ekspedisi.
+              <span className="num-tabular">{persona.contactLabel}</span>),{" "}
+              {bioLinkMeta.senderRoleTail}
             </p>
             <div className="space-y-2 border-t border-line pt-2">
               <p className="font-mono text-[11px] text-fg">
-                Tautan bio: cek-resi-paketku.my.id
+                Tautan bio: {bioLinkMeta.bioDomain}
               </p>
               {onInspectLink && (
                 <button
@@ -198,8 +209,7 @@ export function SimulatorCompanionPanel({
               )}
               {isLinkInspected && (
                 <p className="text-xs leading-relaxed text-safe">
-                  Domain .my.id baru didaftarkan 2 hari lalu, bukan situs resmi
-                  ekspedisi.
+                  {bioLinkMeta.domainFinding}
                 </p>
               )}
             </div>

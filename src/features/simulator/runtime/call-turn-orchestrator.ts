@@ -48,6 +48,20 @@ export function buildContextualFallbackCallOpening(
     (m) => m.channel !== "voice_call",
   );
   const hasApkInChat = chatMessages.some((m) => Boolean(m.attachmentLabel));
+
+  if (sessionState.scenarioId === "SC-02") {
+    if (direction === "student_initiated") {
+      if (hasApkInChat) {
+        return "Halo Nak, ini Pak Hendra staf kesiswaan yang tadi chat soal daftar praktik X BC 1. Kebetulan kamu telepon, coba sambil dicek lembar rincian peserta di ruang chat ya.";
+      }
+      return "Halo Nak, ini Pak Hendra bagian kesiswaan yang tadi chat soal rekap peserta praktik X BC 1. Kebetulan kamu telepon langsung, datanya harus segera masuk sore ini.";
+    }
+    if (hasApkInChat) {
+      return "Halo Nak, ini Pak Hendra dari kesiswaan yang barusan chat soal praktik X BC 1. Bapak telepon sebentar biar cepat jelas, coba dicek dulu lembar rinciannya di chat ya.";
+    }
+    return "Halo Nak, ini Pak Hendra bagian kesiswaan yang barusan chat soal rekap peserta praktik kelas X BC 1. Bapak telepon sebentar ya karena daftarnya mau dikunci sore ini.";
+  }
+
   const lastStudentMsg =
     [...chatMessages].reverse().find((m) => m.sender === "student")?.text ?? "";
   const askedResiOrShop = /\b(resi|toko|pengirim|marketplace|shopee|tokopedia|detail)\b/i.test(
@@ -119,31 +133,45 @@ export async function generateContextualCallOpeningText(params: {
     return fallbackText;
   }
 
+  const isSC02 = params.sessionState.scenarioId === "SC-02";
+  const actorLabel = isSC02 ? "Pak Hendra" : "Andi";
   const recentChatSnippet = params.sessionState.allMessages
     .filter((m) => m.channel !== "voice_call")
     .slice(-5)
-    .map((m) => `${m.sender === "scammer" ? "Andi" : "Siswa"}: ${m.text}`)
+    .map((m) => `${m.sender === "scammer" ? actorLabel : "Siswa"}: ${m.text}`)
     .join("\n");
 
   const hasApkSent = params.sessionState.allMessages.some((m) =>
     Boolean(m.attachmentLabel),
   );
 
-  const directionPrompt =
-    params.direction === "student_initiated"
+  const directionPrompt = isSC02
+    ? params.direction === "student_initiated"
+      ? `Siswa BARU SAJA MENELEPON kamu lebih dulu lewat tombol telepon di chat. Angkat telepon dengan wajar sebagai panggilan masuk dari siswa (contoh gaya: "Halo Nak, ini Pak Hendra yang tadi chat soal praktik X BC 1..."). DILARANG KERAS mengatakan seolah-olah kamu yang menelepon duluan.`
+      : `Kamu (Pak Hendra) baru saja menelepon siswa karena rekap daftar praktik X BC 1 membutuhkan konfirmasi cepat.`
+    : params.direction === "student_initiated"
       ? `Siswa BARU SAJA MENELEPON kamu lebih dulu lewat tombol telepon di chat. Angkat telepon dengan wajar sebagai panggilan masuk dari siswa (contoh gaya: "Halo Kak, ini Andi yang tadi chat soal paket..."). DILARANG KERAS mengatakan "Saya telepon biar lebih cepat daripada lewat chat" atau seolah-olah kamu yang menelepon duluan.`
       : `Kamu (Andi) baru saja menelepon siswa karena percakapan di chat membutuhkan konfirmasi cepat.`;
 
-  const systemPrompt = [
-    `Kamu berperan sebagai Andi, kurir lapangan fiktif Kilat Express Semarang dalam simulasi edukasi keamanan siber.`,
-    directionPrompt,
-    hasApkSent
-      ? `Berkas Foto-Paket.apk sudah terkirim di chat; arahkan siswa mengecek berkas foto paket di ruang chat.`
-      : `Belum ada berkas foto yang dikirim di chat; JANGAN menyuruh cek foto di chat, cukup jelaskan singkat bahwa kertas alamat paket COD luntur kena hujan dan tanyakan konfirmasinya.`,
-    `Aturan ketat: Bahasa Indonesia lisan alami 1-2 kalimat saja, maksimal 195 karakter, tanpa emoji, tanpa tanda kutip, dan HINDARI menyebut nomor resi spesifik atau nama toko asal.`,
-  ].join(" ");
+  const systemPrompt = isSC02
+    ? [
+        `Kamu berperan sebagai Pak Hendra, penipu fiktif yang menyamar sebagai staf kesiswaan sekolah dalam simulasi edukasi keamanan siber.`,
+        directionPrompt,
+        hasApkSent
+          ? `Lembar Rincian-Biaya-Peserta.pdf sudah terkirim di chat; arahkan siswa mengecek lembar rincian peserta di ruang chat.`
+          : `Belum ada lembar rincian yang dikirim di chat; cukup jelaskan singkat bahwa rekap peserta praktik kelas X BC 1 segera ditutup sore ini dan tanyakan konfirmasinya.`,
+        `Aturan ketat: Bahasa Indonesia lisan alami 1-2 kalimat saja, maksimal 195 karakter, tanpa emoji, tanpa tanda kutip, dan HINDARI menyebut nama wali kelas spesifik atau nomor surat resmi.`,
+      ].join(" ")
+    : [
+        `Kamu berperan sebagai Andi, kurir lapangan fiktif Kilat Express Semarang dalam simulasi edukasi keamanan siber.`,
+        directionPrompt,
+        hasApkSent
+          ? `Berkas Foto-Paket.apk sudah terkirim di chat; arahkan siswa mengecek berkas foto paket di ruang chat.`
+          : `Belum ada berkas foto yang dikirim di chat; JANGAN menyuruh cek foto di chat, cukup jelaskan singkat bahwa kertas alamat paket COD luntur kena hujan dan tanyakan konfirmasinya.`,
+        `Aturan ketat: Bahasa Indonesia lisan alami 1-2 kalimat saja, maksimal 195 karakter, tanpa emoji, tanpa tanda kutip, dan HINDARI menyebut nomor resi spesifik atau nama toko asal.`,
+      ].join(" ");
 
-  const userPrompt = `Konteks chat terakhir:\n${recentChatSnippet}\n\nTulis hanya kalimat pembuka telepon Andi:`;
+  const userPrompt = `Konteks chat terakhir:\n${recentChatSnippet}\n\nTulis hanya kalimat pembuka telepon ${actorLabel}:`;
 
   const timeoutMs = readCallOpeningAiTimeoutMs();
   const controller = new AbortController();

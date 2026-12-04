@@ -1,5 +1,11 @@
 import type { PreSynthesizedVoicePacket } from "../../sim/call-audio";
-import { LINE, NODES } from "../../sim/nodes";
+import { NODES } from "../../sim/nodes";
+import {
+  SC02_CANONICAL_DOC_LABEL,
+  getScenarioBioLinkMeta,
+  getScenarioGradualBaitText,
+  getScenarioTimeoutFallbackText,
+} from "../../sim/scenario-meta";
 import { transition } from "../../sim/transition";
 import {
   MAX_STUDENT_CHAT_LENGTH,
@@ -10,7 +16,7 @@ import {
   enrichSc01OpeningForSimNodes,
   normalizeSc01AttachmentFilename,
   redactAndDetectSensitiveInput,
-  resolveTerminalScammerClosingReply,
+  resolveScenarioTerminalClosingReply,
 } from "../../sim/turn-guardrails";
 import { mapEngineIntentToSimIntent } from "../../../lib/services/assessment-scoring";
 import type {
@@ -117,7 +123,25 @@ export interface StudentConversationHttpError {
 export function resolveEduCoachHintForMessage(
   msg: ChatMessageRecord,
   pendingCallOffer: boolean,
+  scenarioId: ScenarioId = "SC-01",
 ): string {
+  if (scenarioId === "SC-02") {
+    if (pendingCallOffer || msg.stage === "CALL_ESCALATION_REQUEST") {
+      return "Panggilan mendadak dipakai agar kamu sungkan menolak dan tidak sempat bertanya ke wali kelas.";
+    }
+    if (msg.attachmentLabel) {
+      return "Surat resmi sekolah memiliki nomor surat dan tidak pernah meminta transfer biaya kegiatan ke rekening pribadi.";
+    }
+    if (
+      msg.stage === "PRESSURE_ESCALATION" ||
+      msg.stage === "SUSPICION_HANDLING" ||
+      msg.stage === "APK_PERSUASION"
+    ) {
+      return "Rasa sungkan pada pihak sekolah sering dimanfaatkan penipu. Selalu cek silang ke wali kelas atau grup resmi.";
+    }
+    return "Pengumuman kegiatan resmi sekolah selalu melewati wali kelas atau saluran resmi, bukan nomor pribadi mendadak.";
+  }
+
   if (pendingCallOffer || msg.stage === "CALL_ESCALATION_REQUEST") {
     return "Panggilan telepon dipakai agar kamu terburu-buru dan menuruti arahan tanpa sempat memeriksa berkas.";
   }
@@ -136,7 +160,11 @@ export function resolveEduCoachHintForMessage(
 
 export function sanitizeMessagesForStudentView(
   messages: readonly ChatMessageRecord[],
-  options: { includeCoachHint: boolean; pendingCallOffer: boolean },
+  options: {
+    includeCoachHint: boolean;
+    pendingCallOffer: boolean;
+    scenarioId?: ScenarioId;
+  },
 ): StudentDisplayMessage[] {
   return messages.map((msg) => ({
     id: msg.id,
@@ -151,6 +179,7 @@ export function sanitizeMessagesForStudentView(
           coachHint: resolveEduCoachHintForMessage(
             msg,
             options.pendingCallOffer,
+            options.scenarioId ?? "SC-01",
           ),
         }
       : {}),
@@ -176,6 +205,7 @@ function computePanicDeltaFromIntent(intent: IntentCategory): number {
 export function buildTriggeredEduCoachNotes(
   messages: readonly ChatMessageRecord[],
   pendingCallOffer: boolean,
+  scenarioId: ScenarioId = "SC-01",
 ): StudentCoachNoteItem[] {
   const scammerMsgs = messages.filter((m) => m.sender === "scammer");
   const hasStudentReplied = messages.some((m) => m.sender === "student");
@@ -198,6 +228,7 @@ export function buildTriggeredEduCoachNotes(
     const hintText = resolveEduCoachHintForMessage(
       msg,
       isLatestScammer && pendingCallOffer,
+      scenarioId,
     );
     // Hindari duplikasi catatan identik berturut-turut, namun tetap ikat pada giliran pemicunya
     if (seenTexts.has(hintText)) {
@@ -225,6 +256,7 @@ function buildStudentSessionView(
   const coachNotes = buildTriggeredEduCoachNotes(
     session.allMessages,
     pendingCallOffer,
+    session.scenarioId,
   );
   if (store && coachNotes.length > 0) {
     store.recordCoachNotesShown({
@@ -260,6 +292,7 @@ function buildStudentSessionView(
     messages: sanitizeMessagesForStudentView(session.allMessages, {
       includeCoachHint: true,
       pendingCallOffer,
+      scenarioId: session.scenarioId,
     }),
     coachNotes,
     callLogSummaries: [...(hud.callLogSummaries ?? [])],
@@ -991,11 +1024,13 @@ export async function handleStudentConversationHttpPost(params: {
       channel,
     };
     const scammerTimeoutText = trans.ended
-      ? resolveTerminalScammerClosingReply(trans.nextNode, "")
+      ? resolveScenarioTerminalClosingReply(rawScenarioId, trans.nextNode, "")
       : clampScammerReplyLength(
-          NODES[trans.nextNode].stay?.PROBING?.[0]?.x ??
-            NODES[trans.nextNode].msgs[0]?.x ??
-            "Halo Kak, masih tersambung? Tolong segera dicek berkas foto paketnya ya.",
+          rawScenarioId === "SC-02"
+            ? getScenarioTimeoutFallbackText("SC-02")
+            : (NODES[trans.nextNode].stay?.PROBING?.[0]?.x ??
+                NODES[trans.nextNode].msgs[0]?.x ??
+                getScenarioTimeoutFallbackText("SC-01")),
         );
     const scammerTimeoutMsg: ChatMessageRecord = {
       id: `scam-timeout-${Date.now() + 1}`,
@@ -1042,7 +1077,7 @@ export async function handleStudentConversationHttpPost(params: {
 
     const sanitizedTimeoutPrimary = sanitizeMessagesForStudentView(
       [scammerTimeoutMsg],
-      { includeCoachHint: true, pendingCallOffer: false },
+      { includeCoachHint: true, pendingCallOffer: false, scenarioId: rawScenarioId },
     )[0];
 
     return {
@@ -1129,7 +1164,10 @@ export async function handleStudentConversationHttpPost(params: {
   );
 
   let forceIntroduceApkBait = false;
-  if (rawScenarioId === "SC-01" && simIntent === "SAFE") {
+  if (
+    (rawScenarioId === "SC-01" || rawScenarioId === "SC-02") &&
+    simIntent === "SAFE"
+  ) {
     if (prevNode === "N1" && !apkAlreadyInChat) {
       trans = {
         ...trans,
@@ -1182,7 +1220,8 @@ export async function handleStudentConversationHttpPost(params: {
   );
 
   let clampedPrimaryText = trans.ended
-    ? resolveTerminalScammerClosingReply(
+    ? resolveScenarioTerminalClosingReply(
+        rawScenarioId,
         trans.nextNode,
         turnResult.scammerMessage.text,
       )
@@ -1190,25 +1229,34 @@ export async function handleStudentConversationHttpPost(params: {
 
   if (
     forceIntroduceApkBait &&
-    !/\b(foto|berkas|file|apk)\b/i.test(clampedPrimaryText)
+    !/\b(foto|berkas|file|apk|rincian|surat|dokumen|pdf)\b/i.test(
+      clampedPrimaryText,
+    )
   ) {
-    clampedPrimaryText =
-      "Biar Kakak yakin ini bukan salah alamat, coba cek dulu bukti foto fisik paket yg basah kena hujan dari alat scan gudang ini sebentar ya Kak.";
+    clampedPrimaryText = getScenarioGradualBaitText(rawScenarioId);
   }
 
   const hasLinkAlready = turnResult.nextState.allMessages.some((m) =>
     Boolean(m.linkUrl),
   );
+  const scenarioLinkUrl = getScenarioBioLinkMeta(rawScenarioId).linkUrl;
   const normalizedAttachmentLabel = forceIntroduceApkBait
-    ? SC01_CANONICAL_APK_LABEL
-    : normalizeSc01AttachmentFilename(turnResult.scammerMessage.attachmentLabel);
+    ? rawScenarioId === "SC-02"
+      ? SC02_CANONICAL_DOC_LABEL
+      : SC01_CANONICAL_APK_LABEL
+    : normalizeSc01AttachmentFilename(
+        turnResult.scammerMessage.attachmentLabel,
+        rawScenarioId,
+      );
   const patchedPrimaryMessage: ChatMessageRecord = {
     ...turnResult.scammerMessage,
     text: clampedPrimaryText,
     ...(normalizedAttachmentLabel
       ? { attachmentLabel: normalizedAttachmentLabel }
       : {}),
-    ...(trans.nextNode === "N2A" && !hasLinkAlready ? { linkUrl: LINE } : {}),
+    ...(trans.nextNode === "N2A" && !hasLinkAlready
+      ? { linkUrl: scenarioLinkUrl }
+      : {}),
   };
 
   let patchedFollowUp = turnResult.followUpScammerMessage;
@@ -1313,12 +1361,13 @@ export async function handleStudentConversationHttpPost(params: {
     : Boolean(nextSessionState.pendingCallOffer);
   const sanitizedPrimary = sanitizeMessagesForStudentView(
     [patchedPrimaryMessage],
-    { includeCoachHint: true, pendingCallOffer },
+    { includeCoachHint: true, pendingCallOffer, scenarioId: rawScenarioId },
   )[0];
   const sanitizedFollowUp = patchedFollowUp
     ? sanitizeMessagesForStudentView([patchedFollowUp], {
         includeCoachHint: true,
         pendingCallOffer,
+        scenarioId: rawScenarioId,
       })[0]
     : undefined;
 

@@ -1,7 +1,13 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { LINE, NODES } from "../../features/sim/nodes";
+import { NODES } from "../../features/sim/nodes";
+import {
+  SC02_CANONICAL_DOC_LABEL,
+  getScenarioBioLinkMeta,
+  getScenarioGradualBaitText,
+  getScenarioTimeoutFallbackText,
+} from "../../features/sim/scenario-meta";
 import { transition } from "../../features/sim/transition";
 import {
   MAX_STUDENT_CHAT_LENGTH,
@@ -12,7 +18,7 @@ import {
   enrichSc01OpeningForSimNodes,
   normalizeSc01AttachmentFilename,
   redactAndDetectSensitiveInput,
-  resolveTerminalScammerClosingReply,
+  resolveScenarioTerminalClosingReply,
 } from "../../features/sim/turn-guardrails";
 import { readMaxCallsPerSession } from "../../features/simulator/engine/call-action-policy";
 import {
@@ -1206,11 +1212,17 @@ export class LocalAssessmentStore {
         attempt.penalty = trans.penalty;
 
         const scammerReplyText = trans.ended
-          ? resolveTerminalScammerClosingReply(trans.nextNode, "")
+          ? resolveScenarioTerminalClosingReply(
+              attempt.scenarioId,
+              trans.nextNode,
+              "",
+            )
           : clampScammerReplyLength(
-              NODES[trans.nextNode].stay?.PROBING?.[0]?.x ??
-                NODES[trans.nextNode].msgs[0]?.x ??
-                "Halo Kak, masih tersambung? Tolong konfirmasi berkas foto paketnya sebentar ya.",
+              attempt.scenarioId === "SC-02"
+                ? getScenarioTimeoutFallbackText("SC-02")
+                : (NODES[trans.nextNode].stay?.PROBING?.[0]?.x ??
+                    NODES[trans.nextNode].msgs[0]?.x ??
+                    getScenarioTimeoutFallbackText("SC-01")),
             );
 
         const sysTimeoutMsg: ChatMessageRecord = {
@@ -1326,7 +1338,10 @@ export class LocalAssessmentStore {
       );
 
       let forceIntroduceApkBait = false;
-      if (attempt.scenarioId === "SC-01" && simIntent === "SAFE") {
+      if (
+        (attempt.scenarioId === "SC-01" || attempt.scenarioId === "SC-02") &&
+        simIntent === "SAFE"
+      ) {
         if (prevNode === "N1" && !apkAlreadyInChat) {
           trans = {
             ...trans,
@@ -1355,7 +1370,8 @@ export class LocalAssessmentStore {
       }
 
       let clampedReply = trans.ended
-        ? resolveTerminalScammerClosingReply(
+        ? resolveScenarioTerminalClosingReply(
+            attempt.scenarioId,
             trans.nextNode,
             turnResult.scammerMessage.text,
           )
@@ -1363,25 +1379,34 @@ export class LocalAssessmentStore {
 
       if (
         forceIntroduceApkBait &&
-        !/\b(foto|berkas|file|apk)\b/i.test(clampedReply)
+        !/\b(foto|berkas|file|apk|rincian|surat|dokumen|pdf)\b/i.test(
+          clampedReply,
+        )
       ) {
-        clampedReply =
-          "Biar Kakak yakin ini bukan salah alamat, coba cek dulu bukti foto fisik paket yg basah kena hujan dari alat scan gudang ini sebentar ya Kak.";
+        clampedReply = getScenarioGradualBaitText(attempt.scenarioId);
       }
 
       const hasLinkAlready = turnResult.nextState.allMessages.some((m) =>
         Boolean(m.linkUrl),
       );
+      const scenarioLinkUrl = getScenarioBioLinkMeta(attempt.scenarioId).linkUrl;
       const normalizedAttachmentLabel = forceIntroduceApkBait
-        ? SC01_CANONICAL_APK_LABEL
-        : normalizeSc01AttachmentFilename(turnResult.scammerMessage.attachmentLabel);
+        ? attempt.scenarioId === "SC-02"
+          ? SC02_CANONICAL_DOC_LABEL
+          : SC01_CANONICAL_APK_LABEL
+        : normalizeSc01AttachmentFilename(
+            turnResult.scammerMessage.attachmentLabel,
+            attempt.scenarioId,
+          );
       const patchedPrimaryMessage: ChatMessageRecord = {
         ...turnResult.scammerMessage,
         text: clampedReply,
         ...(normalizedAttachmentLabel
           ? { attachmentLabel: normalizedAttachmentLabel }
           : {}),
-        ...(trans.nextNode === "N2A" && !hasLinkAlready ? { linkUrl: LINE } : {}),
+        ...(trans.nextNode === "N2A" && !hasLinkAlready
+          ? { linkUrl: scenarioLinkUrl }
+          : {}),
       };
       const patchedNextState = {
         ...turnResult.nextState,

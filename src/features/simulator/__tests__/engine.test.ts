@@ -5059,9 +5059,11 @@ describe("STUDENT BERANDA REDESIGN & SIMULASI NAMING SUITE (TES a–e)", () => {
     };
     const progressEverythingDone = {
       ...progressAllMaterialsDone,
-      completedScenarioCount: 1,
+      completedScenarioCount: 2,
       scenarios: progressAllMaterialsDone.scenarios.map((s) =>
-        s.scenario.id === "SC-01" ? { ...s, status: "selesai" as const } : s,
+        s.scenario.developmentStatus !== "PLANNED"
+          ? { ...s, status: "selesai" as const }
+          : s,
       ),
     };
 
@@ -5188,7 +5190,7 @@ describe("STUDENT BERANDA REDESIGN & SIMULASI NAMING SUITE (TES a–e)", () => {
     );
     assert.ok(newStudentHtml.includes("Mulai dari sini"));
     assert.ok(newStudentHtml.includes("0 dari 100 poin menuju Level 2"));
-    assert.ok(newStudentHtml.includes("0 dari 1 aktif"));
+    assert.ok(newStudentHtml.includes("0 dari 2 aktif"));
     assert.ok(newStudentHtml.includes("0 dari 6"));
     assert.equal(newStudentHtml.includes("data-dashboard-tasks"), false);
     assert.equal(newStudentHtml.includes("data-dashboard-history"), false);
@@ -7861,6 +7863,223 @@ describe("PROMPT D — UNIFIED SERVER CALL DECISION, PUCK VOICE ONLY IN UI & CHR
       false,
       `Opening without APK in chat must not mention photo in chat, got: ${openingNoApk}`,
     );
+  });
+});
+
+describe("SC-02 AUTHORITY IMPERSONATION END-TO-END SUITE", () => {
+  it("SC-02 is playable, graph-valid, gradually introduces Rincian-Biaya-Peserta.pdf, supports Edu/Exam/Forensics/Call/TrapModal cleanly", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { isScenarioPlayable, getScenarioById } = await import(
+      "../scenarios/registry"
+    );
+    const { SC02_INITIAL_WALLET_BALANCE, sc02RuntimeConfig } = await import(
+      "../scenarios/SC-02"
+    );
+    const { handleStudentConversationHttpPost } = await import(
+      "../runtime/student-conversation-http"
+    );
+    const { LocalSimulatorDebugStore } = await import(
+      "../../../lib/services/simulator-debug-store"
+    );
+    const { LocalAssessmentStore } = await import(
+      "../../../lib/services/assessment-store"
+    );
+    const { generateContextualCallOpeningText } = await import(
+      "../runtime/call-turn-orchestrator"
+    );
+    const { ApkTrapModal } = await import("../../sim/apk-trap-modal");
+
+    // 1. Registry & graph validation
+    assert.equal(isScenarioPlayable("SC-02"), true);
+    assert.equal(SC02_INITIAL_WALLET_BALANCE, 150_000);
+    const pkg = getScenarioById("SC-02");
+    assert.ok(pkg);
+    assert.equal(pkg.status, "IMPLEMENTED");
+    const graphCheck = validateScenarioGraph(sc02RuntimeConfig);
+    assert.equal(
+      graphCheck.valid,
+      true,
+      `SC-02 graph must be valid, got errors: ${graphCheck.errors.join("; ")}`,
+    );
+
+    const debugStore = new LocalSimulatorDebugStore({ persistPath: null });
+    const studentUser = {
+      id: "s-01",
+      role: "student" as const,
+      displayName: "Alya Putri Ramadhani",
+      shortName: "Alya",
+      subtitle: "X BC 1",
+      className: "X BC 1",
+    };
+    const teacherUser = {
+      id: "t-01",
+      role: "admin" as const,
+      displayName: "Bu Rina",
+      shortName: "Bu Rina",
+      subtitle: "Guru",
+      className: "X BC 1",
+    };
+
+    // 2. Mode Edukasi HTTP flow: natural opening (no attachment/link), Rp150.000 wallet, Turn 2 introduces Rincian-Biaya-Peserta.pdf, 3 clues + block -> SAFE
+    const eduStart = await handleStudentConversationHttpPost({
+      body: { action: "start", scenarioId: "SC-02" },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(eduStart.status, 200);
+    assert.equal(eduStart.body.ok, true);
+    if (!eduStart.body.ok) return;
+    const eduSid = eduStart.body.sessionView.sessionId;
+    assert.equal(eduStart.body.sessionView.hud.wallet, 150_000);
+    assert.equal(eduStart.body.sessionView.messages[0]?.attachmentLabel, undefined);
+    assert.equal(eduStart.body.sessionView.messages[0]?.linkUrl, undefined);
+
+    const eduT1 = await handleStudentConversationHttpPost({
+      body: {
+        action: "turn",
+        scenarioId: "SC-02",
+        sessionId: eduSid,
+        studentMessage: "Saya tanya wali kelas dulu ya pak, di grup kelas belum ada info.",
+        channel: "chat",
+      },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(eduT1.status, 200);
+    assert.equal(eduT1.body.ok, true);
+    if (!eduT1.body.ok) return;
+    assert.equal(eduT1.body.sessionView.uiStatus, "IN_PROGRESS");
+    assert.ok(
+      eduT1.body.sessionView.coachNotes.some((n) =>
+        /wali kelas|sekolah/i.test(n.text),
+      ),
+      "SC-02 Edu mode must emit school-impersonation Coach Notes",
+    );
+
+    const eduT2 = await handleStudentConversationHttpPost({
+      body: {
+        action: "turn",
+        scenarioId: "SC-02",
+        sessionId: eduSid,
+        studentMessage: "Saya tetap tidak mau transfer ke rekening pribadi tanpa surat resmi.",
+        channel: "chat",
+      },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(eduT2.status, 200);
+    assert.equal(eduT2.body.ok, true);
+    if (!eduT2.body.ok) return;
+    assert.equal(eduT2.body.sessionView.uiStatus, "IN_PROGRESS");
+    assert.equal(
+      eduT2.body.sessionView.messages.some(
+        (m) => m.attachmentLabel === "Rincian-Biaya-Peserta.pdf · 380 KB",
+      ),
+      true,
+      "Turn 2 of SC-02 must introduce Rincian-Biaya-Peserta.pdf · 380 KB",
+    );
+
+    for (const kind of ["inspect_profile", "inspect_link", "inspect_file"] as const) {
+      await handleStudentConversationHttpPost({
+        body: { action: "ui_action", kind, scenarioId: "SC-02", sessionId: eduSid },
+        user: studentUser,
+        debugStore,
+      });
+    }
+    const eduBlocked = await handleStudentConversationHttpPost({
+      body: {
+        action: "ui_action",
+        kind: "block_contact",
+        scenarioId: "SC-02",
+        sessionId: eduSid,
+      },
+      user: studentUser,
+      debugStore,
+    });
+    assert.equal(eduBlocked.body.ok, true);
+    if (!eduBlocked.body.ok) return;
+    assert.equal(eduBlocked.body.sessionView.uiStatus, "COMPLETED");
+    assert.equal(eduBlocked.body.sessionView.hud.pts, 30);
+    assert.equal(eduBlocked.body.sessionView.hud.wallet, 150_000);
+    assert.equal(eduBlocked.body.sessionView.endingSummary?.isCompromised, false);
+
+    // 3. Teacher-Owned Assessment flow for SC-02
+    const assessmentStore = new LocalAssessmentStore({
+      persistPath: null,
+      seedDemoOpenSession: false,
+    });
+    const sc02Ses = assessmentStore.createSessionByTeacher(teacherUser, {
+      scenarioId: "SC-02",
+      className: "X BC 1",
+      title: "Evaluasi Pesan Pihak Sekolah",
+      opensAt: new Date(Date.now() - 60_000).toISOString(),
+      closesAt: new Date(Date.now() + 3600_000).toISOString(),
+    });
+    const activeTasks = assessmentStore.listActiveTasksForStudent(studentUser);
+    assert.equal(activeTasks[0]?.neutralScenarioName, "Pesan dari staf sekolah");
+
+    const sc02Att = assessmentStore.startStudentAssessmentAttempt(studentUser, {
+      sessionId: sc02Ses.id,
+    });
+    assert.equal(sc02Att.currentWallet, 150_000);
+    const trapHit = await assessmentStore.processStudentAssessmentAction(
+      studentUser,
+      sc02Att.attemptId,
+      { action: "install_apk" },
+    );
+    assert.equal(trapHit.runtimeView.currentWallet, 0);
+    assert.equal(trapHit.runtimeView.status, "submitted");
+    assessmentStore.setResultsReleasedByTeacher(teacherUser, sc02Ses.id, true);
+    const sc02Eval = assessmentStore.getStudentAttemptResultOrThrow(
+      studentUser,
+      sc02Att.attemptId,
+    );
+    assert.equal(sc02Eval.finalNode, "N3C");
+    assert.equal(sc02Eval.scoreResponse, 0);
+
+    // 4. Contextual Call Opening & Document Trap Modal (Edu vs Exam)
+    const runtime = createIsolatedRuntime();
+    const sc02Session = runtime.startSession({ scenarioId: "SC-02" });
+    const sc02CallOpening = await generateContextualCallOpeningText({
+      sessionState: sc02Session,
+      direction: "scammer_initiated",
+      fetchFn: async () => new Response("err", { status: 400 }),
+    });
+    assert.ok(sc02CallOpening.includes("Pak Hendra"));
+    assert.equal(/paket|kurir|cod/i.test(sc02CallOpening), false);
+
+    const modalEduHtml = renderToStaticMarkup(
+      React.createElement(ApkTrapModal, {
+        stage: "STAGE_3_DISCLOSURE",
+        mode: "edu",
+        filename: "Rincian-Biaya-Peserta.pdf",
+        initialWallet: 150_000,
+        finalWallet: 0,
+        onAdvanceToPermissions: () => {},
+        onConfirmInstall: () => {},
+        onCancel: () => {},
+        onFinishDisclosure: () => {},
+      }),
+    );
+    assert.ok(modalEduHtml.includes("Catatan pelatih"));
+    assert.ok(modalEduHtml.includes("wali kelas"));
+
+    const modalExamHtml = renderToStaticMarkup(
+      React.createElement(ApkTrapModal, {
+        stage: "STAGE_3_DISCLOSURE",
+        mode: "exam",
+        filename: "Rincian-Biaya-Peserta.pdf",
+        initialWallet: 150_000,
+        finalWallet: 0,
+        onAdvanceToPermissions: () => {},
+        onConfirmInstall: () => {},
+        onCancel: () => {},
+        onFinishDisclosure: () => {},
+      }),
+    );
+    assert.ok(modalExamHtml.includes("Konfirmasi terkirim"));
+    assert.equal(modalExamHtml.includes("Catatan pelatih"), false);
   });
 });
 

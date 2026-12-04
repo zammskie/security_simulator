@@ -63,13 +63,30 @@ export function AttachmentTrapCard({
 
       {isInspected && (
         <div className="mt-2.5 rounded-xl border border-accent/50 bg-accent-soft px-3 py-2.5 text-xs leading-relaxed text-fg">
-          <p className="font-semibold">
-            Jenis berkas: Paket Aplikasi Android (.apk) · <span className="num-tabular">{sizeLabel}</span>
-          </p>
-          <p className="mt-1 text-fg-muted">
-            Foto paket asli berformat gambar (.jpg atau .png), sedangkan berkas .apk memasang
-            aplikasi baru yang dapat meminta izin SMS di ponsel.
-          </p>
+          {filename.toLowerCase().endsWith(".apk") ? (
+            <>
+              <p className="font-semibold">
+                Jenis berkas: Paket Aplikasi Android (.apk) ·{" "}
+                <span className="num-tabular">{sizeLabel}</span>
+              </p>
+              <p className="mt-1 text-fg-muted">
+                Foto paket asli berformat gambar (.jpg atau .png), sedangkan berkas .apk memasang
+                aplikasi baru yang dapat meminta izin SMS di ponsel.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="font-semibold">
+                Dokumen: Lembar Rincian Tanpa Kop Resmi ·{" "}
+                <span className="num-tabular">{sizeLabel}</span>
+              </p>
+              <p className="mt-1 text-fg-muted">
+                Tidak memiliki nomor surat resmi sekolah, dan tujuan transfer Rp150.000
+                tercatat atas nama rekening pribadi (Hendra Saputra), bukan rekening
+                institusi sekolah.
+              </p>
+            </>
+          )}
         </div>
       )}
     </div>

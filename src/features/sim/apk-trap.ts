@@ -252,7 +252,53 @@ export function closeApkDisclosureModal(
   };
 }
 
-export function buildApkDisclosureView(mode: SimMode): ApkDisclosureView {
+export function buildApkDisclosureView(
+  mode: SimMode,
+  filename = "Foto-Paket.apk",
+): ApkDisclosureView {
+  const isApk = filename.toLowerCase().endsWith(".apk");
+
+  if (!isApk) {
+    if (mode === "exam") {
+      return {
+        badge: "SIMULASI",
+        mode: "exam",
+        headline: "Konfirmasi terkirim",
+        subtitle:
+          "Tindakanmu telah dicatat dan sesi simulasi diakhiri. Rincian evaluasi hanya ditampilkan pada rapor yang terkunci.",
+        realWorldEffects: [],
+        hudEffectsSummary: [],
+        coachNote: null,
+        reportLockedNote:
+          "Mode Asesmen aktif: rincian dampak dan umpan balik dikunci di rapor.",
+      };
+    }
+
+    return {
+      badge: "SIMULASI",
+      mode: "edu",
+      headline: "Uang saku terkuras & data siswa bocor ke penipu",
+      subtitle:
+        "Lembar tagihan dan formulir tadi dibuat oleh pihak yang menyamar sebagai staf sekolah.",
+      realWorldEffects: [
+        "Uang Rp150.000 berpindah ke dompet digital pribadi penipu dan sulit ditarik kembali.",
+        "Data NIS serta nomor orang tua dapat disalahgunakan untuk penipuan lanjutan ke keluarga.",
+        "Sekolah resmi tidak pernah memungut biaya kegiatan mendadak ke rekening pribadi tanpa surat edaran.",
+      ],
+      hudEffectsSummary: [
+        "Integritas Data turun drastis (100% -> 20%)",
+        "Saldo Virtual berkurang hingga terkuras (Rp150.000 -> Rp0)",
+        "Panic Meter naik (+30%)",
+      ],
+      coachNote: {
+        v: "bad",
+        tac: "Pencatutan otoritas staf sekolah dan tenggat waktu sempit",
+        adv: "Pengumuman biaya resmi sekolah selalu melalui wali kelas dan surat edaran bernomor. Selalu cek silang ke grup kelas sebelum mentransfer atau mengisi data.",
+      },
+      reportLockedNote: null,
+    };
+  }
+
   if (mode === "exam") {
     return {
       badge: "SIMULASI",
