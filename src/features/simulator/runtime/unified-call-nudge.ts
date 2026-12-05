@@ -20,6 +20,11 @@ import {
   getRuntimeScenarioConfig,
   getScenarioById,
 } from "../scenarios/registry";
+import {
+  buildConditionalApkStepFallback,
+  hasOutOfContextScreenMention,
+} from "../screen-context/apk-guided-steps";
+import { buildConditionalFormStepFallback } from "../screen-context/form-submission-evaluator";
 import { hasScreenOmniscienceClaim } from "../screen-context/screen-context-engine";
 import { prewarmServerVoiceCacheForTurn } from "./call-turn-orchestrator";
 
@@ -151,10 +156,23 @@ export async function executeUnifiedCallNudge(params: {
   }
 
   const nextCount = currentCount + 1;
-  const fallbackText = buildSafeConditionalNudgeFallback(
-    params.scenarioId,
-    nextCount,
-  );
+  const activeApkStep =
+    params.sessionState.screenContext?.layar === "apk_install"
+      ? params.sessionState.screenContext.langkah
+      : null;
+  const fallbackText =
+    params.scenarioId === "SC-01" && activeApkStep
+      ? clampScammerReplyLength(
+          buildConditionalApkStepFallback(activeApkStep),
+          180,
+        )
+      : params.scenarioId === "SC-02" &&
+          params.sessionState.screenContext?.layar === "form"
+        ? clampScammerReplyLength(
+            buildConditionalFormStepFallback(params.sessionState.screenContext),
+            180,
+          )
+        : buildSafeConditionalNudgeFallback(params.scenarioId, nextCount);
   let finalText = fallbackText;
 
   const pkg = getScenarioById(params.scenarioId);
@@ -233,7 +251,11 @@ export async function executeUnifiedCallNudge(params: {
       const passesGuardrails =
         candidate.length >= 16 &&
         !hasUnbackedCallPromiseInText(candidate, "NONE") &&
-        !hasScreenOmniscienceClaim(candidate);
+        !hasScreenOmniscienceClaim(candidate) &&
+        !hasOutOfContextScreenMention(
+          candidate,
+          params.sessionState.screenContext,
+        );
       if (aiRes.metadata.isLiveAI && passesGuardrails) {
         finalText = candidate;
       }

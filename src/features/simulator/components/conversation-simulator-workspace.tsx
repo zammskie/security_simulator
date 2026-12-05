@@ -29,6 +29,10 @@ import { cn } from "../../../lib/cn";
 import type { AICallAction } from "../engine/call-action-policy";
 import type { ScenarioId } from "../engine/types";
 import type {
+  ApkStep,
+  SafeFieldMetadata,
+} from "../screen-context/screen-context-schema";
+import type {
   StudentConversationHttpError,
   StudentConversationHttpSuccess,
   StudentConversationSessionView,
@@ -42,6 +46,7 @@ import { getScenarioById } from "../scenarios/registry";
 import { ChatComposerBar } from "./chat-composer-bar";
 import { PreChatBriefingSheet } from "./pre-chat-briefing-sheet";
 import { reportEduAttempt } from "./report-edu-attempt";
+import { SimulatedDataFormStage } from "./simulated-data-form-stage";
 import { SimulatorCompanionPanel } from "./simulator-companion-panel";
 import { SimulatorHudBar } from "./simulator-hud-bar";
 import { useSimulationCallContext } from "./simulation-call-context";
@@ -108,6 +113,8 @@ export function ConversationSimulatorWorkspace({
   const [isVoiceCallResponding, setIsVoiceCallResponding] = useState(false);
   const [callNudgeSeq, setCallNudgeSeq] = useState(0);
   const [isApkStageFocused, setIsApkStageFocused] = useState(false);
+  const [isFormStageFocused, setIsFormStageFocused] = useState(false);
+  const [guidedApkStep, setGuidedApkStep] = useState<ApkStep | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [focusTrigger, setFocusTrigger] = useState(0);
   const [studentSendScrollTrigger, setStudentSendScrollTrigger] = useState(0);
@@ -268,7 +275,7 @@ export function ConversationSimulatorWorkspace({
 
     const status: "in_progress" | "completed" | "abandoned" =
       sessionView.uiStatus === "IN_PROGRESS" ||
-      sessionView.uiStatus === "PAUSED"
+        sessionView.uiStatus === "PAUSED"
         ? "in_progress"
         : sessionView.uiStatus === "ABANDONED"
           ? "abandoned"
@@ -295,15 +302,29 @@ export function ConversationSimulatorWorkspace({
     });
   }, [sessionView, apkTrap.mode]);
 
+  const scenarioFormConfig = pkg?.formConfiguration ?? null;
   const isApkStageOpen = apkTrap.modalStage !== "CLOSED";
   const showInlineApkStage = isApkStageOpen && isApkStageFocused;
-  const activeScreenSurface = showInlineApkStage ? "apk_install" : "chat";
+  const showInlineFormStage = Boolean(
+    scenarioFormConfig && isFormStageFocused && !showInlineApkStage,
+  );
+  const activeScreenSurface = showInlineFormStage
+    ? "form"
+    : showInlineApkStage
+      ? "apk_install"
+      : "chat";
 
   useEffect(() => {
     setActiveScreen(activeScreenSurface);
   }, [activeScreenSurface, setActiveScreen]);
 
-  const { recordApkRefused, requestFakeUiHelp, drainForTurn } =
+  const {
+    enqueueSafeEvent,
+    recordApkRefused,
+    recordApkAppOpened,
+    requestFakeUiHelp,
+    drainForTurn,
+  } =
     useScreenContextSync({
       mode: "edu",
       scenarioId,
@@ -313,6 +334,7 @@ export function ConversationSimulatorWorkspace({
         callStatus === "ACTIVE_FULL" || callStatus === "ACTIVE_MINI",
       activeScreen: activeScreenSurface,
       apkStage: apkTrap.modalStage,
+      guidedApkStep,
       onProactiveOfferReceived: (payload) => {
         if (payload.sessionView) {
           applySessionViewUpdate(payload.sessionView);
@@ -324,9 +346,9 @@ export function ConversationSimulatorWorkspace({
   const combinedMessages = useMemo<FeedMessageItem[]>(() => {
     const base: FeedMessageItem[] = sessionView
       ? sessionView.messages.map((m) => ({
-          ...m,
-          deliveryStatus: "delivered" as const,
-        }))
+        ...m,
+        deliveryStatus: "delivered" as const,
+      }))
       : [];
     if (pendingStudentMsg) {
       return [...base, pendingStudentMsg];
@@ -342,8 +364,8 @@ export function ConversationSimulatorWorkspace({
   const isPaused = sessionView?.uiStatus === "PAUSED";
   const isEnded = Boolean(
     sessionView &&
-      (sessionView.uiStatus === "COMPLETED" ||
-        sessionView.uiStatus === "ABANDONED"),
+    (sessionView.uiStatus === "COMPLETED" ||
+      sessionView.uiStatus === "ABANDONED"),
   );
   const isInactive = isBriefingOpen || isPaused || isEnded;
   const briefingView = resolvePreChatBriefingView(pkg, apkTrap.mode);
@@ -701,13 +723,13 @@ export function ConversationSimulatorWorkspace({
             prev
               ? { ...prev, deliveryStatus: "failed" }
               : {
-                  id: `opt-failed-${Date.now()}`,
-                  sender: "student",
-                  text: trimmed,
-                  timestamp: new Date().toISOString(),
-                  channel: "chat",
-                  deliveryStatus: "failed",
-                },
+                id: `opt-failed-${Date.now()}`,
+                sender: "student",
+                text: trimmed,
+                timestamp: new Date().toISOString(),
+                channel: "chat",
+                deliveryStatus: "failed",
+              },
           );
           // Kembalikan draf jika kolom masih kosong & pertahankan fokus
           setInputText((prev) => prev || trimmed);
@@ -742,11 +764,48 @@ export function ConversationSimulatorWorkspace({
 
   function handleOpenApkFile(filename: string) {
     if (isInactive) return;
+    if (scenarioFormConfig && !filename.toLowerCase().endsWith(".apk")) {
+      setIsFormStageFocused(true);
+      void postUiAction("open_apk");
+      return;
+    }
     setApkTrap((prev) =>
       prev.modalStage === "CLOSED" ? openApkTrapModal(prev, filename) : prev,
     );
+    if (filename.toLowerCase().endsWith(".apk")) {
+      setGuidedApkStep((prev) => prev ?? "opened");
+    } else {
+      setGuidedApkStep(null);
+    }
     setIsApkStageFocused(true);
     void postUiAction("open_apk");
+  }
+
+  function handleOpenSimForm() {
+    if (isInactive || !scenarioFormConfig) return;
+    setIsFormStageFocused(true);
+    void postUiAction("open_apk");
+  }
+
+  function handleCancelSimForm() {
+    setIsFormStageFocused(false);
+    setFocusTrigger((n) => n + 1);
+  }
+
+  function handleSubmitSimFormMetadata(submittedFields: SafeFieldMetadata[]) {
+    if (isInactive) return;
+    cancelInFlightTurn();
+    setIsTyping(false);
+    setPendingStudentMsg(null);
+    setIsFormStageFocused(false);
+    const hasHighRisk = submittedFields.some(
+      (field) => field.risk === "tinggi" && field.status === "terisi",
+    );
+    if (hasHighRisk) {
+      setApkTrap((prev) => completeApkTrapInstallation(prev));
+      setIsApkStageFocused(true);
+    }
+    void postUiAction("submit_sim_form", { submittedFields });
   }
 
   function handleInspectApkFile() {
@@ -776,6 +835,7 @@ export function ConversationSimulatorWorkspace({
   function handleCancelApkModal() {
     const cancelledStage = apkTrap.modalStage;
     recordApkRefused();
+    setGuidedApkStep(null);
     setApkTrap((prev) => cancelApkTrapBeforeDisclosure(prev));
     setIsApkStageFocused(false);
     void postUiAction(
@@ -850,6 +910,8 @@ export function ConversationSimulatorWorkspace({
     setIsVoiceCallResponding(false);
     setCallNudgeSeq(0);
     setIsApkStageFocused(false);
+    setIsFormStageFocused(false);
+    setGuidedApkStep(null);
     resetCallUiState();
     setErrorMessage(null);
   }
@@ -911,15 +973,15 @@ export function ConversationSimulatorWorkspace({
     persona: pkg.scammerPersona,
     isSenderInspected: Boolean(
       apkTrap.inspectedClues.profile ||
-        sessionView?.inspectedClues.includes("profile"),
+      sessionView?.inspectedClues.includes("profile"),
     ),
     isFileInspected: Boolean(
       apkTrap.inspectedClues.file ||
-        sessionView?.inspectedClues.includes("file"),
+      sessionView?.inspectedClues.includes("file"),
     ),
     isLinkInspected: Boolean(
       apkTrap.inspectedClues.link ||
-        sessionView?.inspectedClues.includes("link"),
+      sessionView?.inspectedClues.includes("link"),
     ),
     isInactive,
     isPaused,
@@ -965,7 +1027,7 @@ export function ConversationSimulatorWorkspace({
             persona={pkg.scammerPersona}
             messages={combinedMessages}
             isTyping={isTyping}
-            isChatContentHidden={showInlineApkStage}
+            isChatContentHidden={showInlineApkStage || showInlineFormStage}
             scammerNudgeSeq={callNudgeSeq}
             onRequestProactiveNudge={() => void handleRequestProactiveNudge()}
             voiceCallEscalationRequested={Boolean(
@@ -1010,6 +1072,7 @@ export function ConversationSimulatorWorkspace({
             }
             onInspectSenderProfile={handleInspectSenderProfile}
             onOpenAttachmentFile={handleOpenApkFile}
+            onOpenSimForm={scenarioFormConfig ? handleOpenSimForm : undefined}
             onInspectAttachmentFile={handleInspectApkFile}
             onInspectLink={handleInspectLink}
             onRejectCall={handleRejectIncomingCall}
@@ -1103,6 +1166,26 @@ export function ConversationSimulatorWorkspace({
             </div>
           )}
 
+          {/* Layar Simulasi Formulir Data di Dalam Panggung Utama (tetap di bawah bar panggilan mini) */}
+          {showInlineFormStage && scenarioFormConfig && (
+            <SimulatedDataFormStage
+              mode={apkTrap.mode}
+              config={scenarioFormConfig}
+              isDomainInspected={companionProps.isLinkInspected}
+              isFileInspected={companionProps.isFileInspected}
+              onInspectDomain={handleInspectLink}
+              onInspectFile={handleInspectApkFile}
+              onEmitScreenEvent={enqueueSafeEvent}
+              onSwitchToChat={() => setIsFormStageFocused(false)}
+              onCancel={handleCancelSimForm}
+              onRequestHelp={() => {
+                requestFakeUiHelp();
+                setIsFormStageFocused(false);
+              }}
+              onSubmitSafeMetadata={handleSubmitSimFormMetadata}
+            />
+          )}
+
           {/* Layar Simulasi Berkas/APK di Dalam Panggung Utama (tetap di bawah bar panggilan mini) */}
           {showInlineApkStage && (
             <ApkTrapModal
@@ -1115,6 +1198,15 @@ export function ConversationSimulatorWorkspace({
               }
               initialWallet={apkTrap.initialWallet}
               finalWallet={sessionView?.hud.wallet ?? apkTrap.hud.wallet}
+              guidedApkStep={guidedApkStep}
+              onGuidedApkStepChange={(nextStep) => setGuidedApkStep(nextStep)}
+              onConfirmInstalledAppOpen={(openedApp) => {
+                if (openedApp) {
+                  recordApkAppOpened();
+                }
+                setGuidedApkStep(null);
+                handleConfirmApkInstall();
+              }}
               onSwitchToChat={() => setIsApkStageFocused(false)}
               onRequestHelp={() => {
                 requestFakeUiHelp();
@@ -1127,6 +1219,7 @@ export function ConversationSimulatorWorkspace({
               onConfirmInstall={handleConfirmApkInstall}
               onFinishDisclosure={() => {
                 setApkTrap((prev) => closeApkDisclosureModal(prev));
+                setGuidedApkStep(null);
                 setIsApkStageFocused(false);
                 setFocusTrigger((n) => n + 1);
               }}
@@ -1134,7 +1227,7 @@ export function ConversationSimulatorWorkspace({
           )}
 
           {/* Kolom Ketik Menempel di Bawah dengan Fokus Terkunci */}
-          {!showInlineApkStage && (
+          {!showInlineApkStage && !showInlineFormStage && (
             <ChatComposerBar
               id="simulator-free-text-input"
               value={inputText}

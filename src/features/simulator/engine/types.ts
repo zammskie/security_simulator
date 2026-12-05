@@ -168,6 +168,8 @@ export interface ScenarioPackage {
   estimatedMinutes: number;
   iconKey: ScenarioIconKey;
   preChatBriefing?: PreChatBriefingConfig;
+  /** Konfigurasi formulir data dalam-aplikasi berbasis data (opsional; dipakai SC-02 dan skenario formulir berikutnya). */
+  formConfiguration?: import("../scenarios/form-config-types").ScenarioFormConfig;
   learningObjectives: string[];
   scammerPersona: ScammerPersonaConfig;
   scenarioFacts: ScenarioFactsConfig;

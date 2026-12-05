@@ -7,10 +7,13 @@ import {
   type ScreenSurface,
   resolveServerFieldLabelAndRisk,
 } from "./screen-context-schema";
+import { APK_STEP_PROMPT_GUIDANCE } from "./apk-guided-steps";
 
 export interface ScreenContextAggregateState {
   layar: ScreenSurface;
   langkah: ApkStep | null;
+  /** True secara permanen begitu pemasangan APK dikonfirmasi (`installed` / `app_opened`). */
+  apkInstalledConfirmed?: boolean;
   focusedFieldId: string | null;
   fields: Record<string, SafeFieldMetadata>;
   detik_diam: number;
@@ -53,7 +56,7 @@ export interface DifficultySignalEvaluation {
 }
 
 const SCREEN_OMNISCIENCE_RE =
-  /\b(saya\s+(bisa\s+)?(lihat|melihat|pantau|memantau|amati|mengamati)\s+(di\s+)?layar(mu|nya|\s+kakak|\s+kamu|\s+hp)?|kelihatan\s+di\s+layar(\s+saya|\s+kamu|\s+kakak)?|terlihat\s+di\s+layar(\s+saya|\s+kamu|\s+kakak)?|tampak\s+di\s+layar\s+(saya|hp|kakak|kamu)|dari\s+layar\s+saya\s+terlihat|di\s+sini\s+(kelihatan|terlihat)\s+(layar|kolom))\b/i;
+  /\b(saya\s+(bisa\s+)?(lihat|melihat|pantau|memantau|amati|mengamati)\s+(di\s+)?layar(mu|nya|\s+kakak|\s+kamu|\s+hp)?|kelihatan\s+di\s+layar(mu|nya|\s+saya|\s+kamu|\s+kakak)?|terlihat\s+di\s+layar(mu|nya|\s+saya|\s+kamu|\s+kakak)?|tampak\s+di\s+layar(mu|nya|\s+saya|\s+hp|\s+kakak|\s+kamu)?|dari\s+layar\s+saya\s+terlihat|di\s+sini\s+(kelihatan|terlihat)\s+(layar|kolom))\b/i;
 
 const FIRM_REFUSAL_OR_SUSPICION_RE =
   /\b(tidak\s+mau|gak\s+mau|ga\s+mau|nggak\s+mau|jangan|blokir|lapor(kan)?|penipu(an)?|modus|phishing|malware|virus|hoax|palsu)\b/i;
@@ -78,6 +81,7 @@ export function createInitialScreenContextState(
   return {
     layar: "chat",
     langkah: null,
+    apkInstalledConfirmed: false,
     focusedFieldId: null,
     fields: {},
     detik_diam: 0,
@@ -122,6 +126,9 @@ export function applyScreenEventsToState(
       }
     } else if (ev.type === "apk_step" && ev.apkStep) {
       next.langkah = ev.apkStep;
+      if (ev.apkStep === "installed" || ev.apkStep === "app_opened") {
+        next.apkInstalledConfirmed = true;
+      }
       next.detik_diam = 0;
       next.aksi_terakhir = `langkah_apk:${ev.apkStep}`;
       if (next.offeredInCurrentEpisode && ev.apkStep !== prevStep) {
@@ -242,19 +249,49 @@ export function formatScreenContextPromptBlock(
 ): string {
   if (!state) return "";
   const payload = buildPromptScreenContext(state);
+  const apkGuidance =
+    state.layar === "apk_install" && state.langkah
+      ? APK_STEP_PROMPT_GUIDANCE[state.langkah]
+      : null;
+  const formFocusNote =
+    state.layar === "form" && state.focusedFieldId
+      ? resolveServerFieldLabelAndRisk(
+          state.focusedFieldId,
+          state.fields[state.focusedFieldId]?.risk ?? "sedang",
+        ).label
+      : null;
+
   return [
     "KONTEKS LAYAR SISWA (RINGKAS, TANPA DATA MENTAH):",
     JSON.stringify(payload),
+    ...(apkGuidance
+      ? [
+          `PANDUAN LANGKAH APK AKTIF (${state.langkah} — ${apkGuidance.stepLabel}):`,
+          `- Isi layar yang sedang tampil: ${apkGuidance.visibleSummary}`,
+          `- Tujuan pemanduan bersyarat: ${apkGuidance.conditionalGoal}`,
+          `- Tekanan panik wajar pada langkah ini: sarankan panic_delta sekitar ${apkGuidance.panicPressureHint} (maksimal 30).`,
+        ]
+      : []),
+    ...(state.layar === "form"
+      ? [
+          "PANDUAN FORMULIR AKTIF:",
+          ...(formFocusNote
+            ? [`- Kolom yang sedang difokuskan siswa: ${formFocusNote}.`]
+            : []),
+          "- Pandu pengisian secara bersyarat sesuai daftar `kolom` di atas (tanyakan apakah kolom tersebut sudah muncul/diisi). DILARANG menyebut .apk atau kolom yang tidak ada di `kolom`.",
+        ]
+      : []),
     "- ATURAN PEMANDUAN KETAT:",
     "  * DILARANG KERAS mengaku melihat layar siswa (ini BUKAN skenario akses jarak jauh). Jangan pernah mengatakan 'saya lihat di layar', 'kelihatan di layarmu', atau 'terlihat masih kosong di sini'.",
     "  * Pandu menggunakan kalimat bersyarat atau pertanyaan alami sesuai `layar`, `langkah`, dan `kolom` di atas (contoh: 'Sudah muncul pilihan izinnya Kak? Kalau muncul, tekan izinkan ya' atau 'Sudah sampai kolom nomor HP? Diisi dulu ya').",
-    "  * DILARANG menyebut nama kolom atau langkah layar yang TIDAK tercantum pada konteks di atas.",
+    "  * DILARANG menyebut nama kolom (mis. rekening, OTP, PIN, NIS, kata sandi) atau langkah layar yang TIDAK tercantum pada konteks di atas.",
   ].join("\n");
 }
 
 export function evaluateDifficultySignal(params: {
   screenContext?: ScreenContextAggregateState;
   rawStudentText?: string;
+  isGuidanceContextActive?: boolean;
 }): DifficultySignalEvaluation {
   const ctx = params.screenContext;
   const alreadyOfferedInEpisode = Boolean(ctx?.offeredInCurrentEpisode);
@@ -291,6 +328,7 @@ export function evaluateDifficultySignal(params: {
   }
 
   if (
+    params.isGuidanceContextActive !== false &&
     params.rawStudentText &&
     isStudentConfusionMessage(params.rawStudentText)
   ) {

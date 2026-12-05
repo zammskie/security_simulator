@@ -8474,6 +8474,7 @@ describe("TAHAP 2 — KONTEKS LAYAR, PEMICU KESULITAN (OFFER_CALL), & AUDIT CANA
       displayName: "Alya Putri Ramadhani",
       shortName: "Alya",
       subtitle: "X BC 1",
+      className: "X BC 1",
       role: "student" as const,
       email: "alya@simulasi.id",
     };
@@ -9028,6 +9029,668 @@ describe("TAHAP 2 — KONTEKS LAYAR, PEMICU KESULITAN (OFFER_CALL), & AUDIT CANA
     assert.equal(declineDecision.nextPendingCallOffer, false);
   });
 });
+
+describe("TAHAP 3 — SC-01 INSTAL APK DIPANDU PER APK_STEP (BAGIAN D)", () => {
+  it("TEST 3A: UI ApkTrapModal merender 5 langkah bertahap tanpa hex/emoji, Asesmen tanpa Coach Note, dan pagar anti-keluar-konteks bekerja", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { ApkTrapModal } = await import("../../sim/apk-trap-modal");
+    const { hasOutOfContextScreenMention, buildConditionalApkStepFallback } =
+      await import("../screen-context/apk-guided-steps");
+    const { applyScreenEventsToState, hasScreenOmniscienceClaim } =
+      await import("../screen-context/screen-context-engine");
+
+    const guidedViewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/features/sim/apk-guided-step-view.tsx"),
+      "utf8",
+    );
+    assert.equal(
+      /#[0-9a-fA-F]{3,8}\b/.test(guidedViewSrc),
+      false,
+      "apk-guided-step-view.tsx tidak boleh mengandung hex hardcoded",
+    );
+
+    const stepsToRender = [
+      { step: "opened" as const, expectedText: "Lanjutkan" },
+      { step: "unknown_source_prompt" as const, expectedText: "Izinkan dari sumber ini" },
+      { step: "permission_prompt" as const, expectedText: "Setujui Izin" },
+      { step: "install_started" as const, expectedText: "Pasang Sekarang" },
+      { step: "installed" as const, expectedText: "Buka Aplikasi" },
+    ];
+
+    for (const item of stepsToRender) {
+      const htmlEdu = renderToStaticMarkup(
+        React.createElement(ApkTrapModal, {
+          stage: "STAGE_1_LOADING_LURE",
+          mode: "edu",
+          filename: "Foto-Paket.apk",
+          inlineStage: true,
+          guidedApkStep: item.step,
+          onRequestHelp: () => {},
+          onAdvanceToPermissions: () => {},
+          onConfirmInstall: () => {},
+          onCancel: () => {},
+          onFinishDisclosure: () => {},
+        }),
+      );
+      assert.ok(
+        htmlEdu.includes(`data-apk-guided-step="${item.step}"`),
+        `Harus merender langkah ${item.step}`,
+      );
+      assert.ok(
+        htmlEdu.includes(item.expectedText),
+        `Langkah ${item.step} harus menampilkan '${item.expectedText}'`,
+      );
+      assert.equal(
+        htmlEdu.includes("Catatan pelatih"),
+        false,
+        `Langkah ${item.step} belum boleh membocorkan Coach Note`,
+      );
+
+      // Pastikan kalimat cadangan bersyarat per langkah bebas klaim lihat layar & bebas keluar konteks
+      const ctx = applyScreenEventsToState(undefined, [
+        { type: "apk_step", screen: "apk_install", apkStep: item.step, clientTsMs: 1000 },
+      ]);
+      const fb = buildConditionalApkStepFallback(item.step);
+      assert.equal(hasScreenOmniscienceClaim(fb), false);
+      assert.equal(hasOutOfContextScreenMention(fb, ctx), false);
+    }
+
+    // Validator anti-keluar-konteks menolak penyebutan kolom formulir / langkah yang belum muncul
+    const openedCtx = applyScreenEventsToState(undefined, [
+      { type: "apk_step", screen: "apk_install", apkStep: "opened", clientTsMs: 1000 },
+    ]);
+    assert.equal(
+      hasOutOfContextScreenMention(
+        "Sekarang isi kolom nomor rekening dan masukkan kode OTP di situ ya Kak.",
+        openedCtx,
+      ),
+      true,
+    );
+    assert.equal(
+      hasOutOfContextScreenMention(
+        "Kalau muncul izin aksesibilitas dan izin SMS langsung tekan setuju ya.",
+        openedCtx,
+      ),
+      true,
+    );
+    assert.equal(
+      hasOutOfContextScreenMention(
+        "Sudah muncul tampilan awal Cek Alamat Paket Kak? Kalau sudah, tekan Lanjutkan ya.",
+        openedCtx,
+      ),
+      false,
+    );
+  });
+
+  it("TEST 3B: Menolak sebelum instal = SAFE (N4S); konfirmasi pasang (installed) mengunci COMPROMISED (N3C) walau mencoba blokir/tutup, panic_delta dijepit <= 30", async () => {
+    const { handleStudentConversationHttpPost } = await import(
+      "../runtime/student-conversation-http"
+    );
+    const { handleUnifiedScreenEventPost, resetScreenEventRateLimitForTests } =
+      await import("../runtime/unified-screen-event-http");
+    const { LocalSimulatorDebugStore } = await import(
+      "../../../lib/services/simulator-debug-store"
+    );
+
+    resetScreenEventRateLimitForTests();
+    const store = new LocalSimulatorDebugStore({ persistPath: null });
+    const student = {
+      id: "student-tahap3-apk",
+      displayName: "Budi Santoso",
+      shortName: "Budi",
+      subtitle: "X BC 1",
+      className: "X BC 1",
+      role: "student" as const,
+      email: "budi@simulasi.id",
+    };
+
+    // Skenario 1: Siswa buka APK -> sampai install_started -> tekan Batal (refused) -> Blokir => SAFE (N4S)
+    const startSafe = await handleStudentConversationHttpPost({
+      user: student,
+      debugStore: store,
+      body: { action: "start", scenarioId: "SC-01" },
+    });
+    assert.equal(startSafe.status, 200);
+    assert.equal(startSafe.body.ok, true);
+    if (!startSafe.body.ok) return;
+    const safeSessionId = startSafe.body.sessionView.sessionId;
+
+    await handleUnifiedScreenEventPost({
+      user: student,
+      debugStore: store,
+      body: {
+        mode: "edu",
+        scenarioId: "SC-01",
+        sessionId: safeSessionId,
+        events: [
+          { type: "apk_step", screen: "apk_install", apkStep: "opened", clientTsMs: 1000 },
+          { type: "apk_step", screen: "apk_install", apkStep: "unknown_source_prompt", clientTsMs: 1100 },
+          { type: "apk_step", screen: "apk_install", apkStep: "permission_prompt", clientTsMs: 1200 },
+          { type: "apk_step", screen: "apk_install", apkStep: "install_started", clientTsMs: 1300 },
+          { type: "apk_step", screen: "apk_install", apkStep: "refused", clientTsMs: 1400 },
+        ],
+      },
+    });
+
+    const blockAfterRefuse = await handleStudentConversationHttpPost({
+      user: student,
+      debugStore: store,
+      body: {
+        action: "ui_action",
+        kind: "block_contact",
+        scenarioId: "SC-01",
+        sessionId: safeSessionId,
+      },
+    });
+    assert.equal(blockAfterRefuse.status, 200);
+    assert.equal(blockAfterRefuse.body.ok, true);
+    if (blockAfterRefuse.body.ok) {
+      assert.equal(blockAfterRefuse.body.sessionView.endingSummary?.isCompromised, false);
+      assert.equal(blockAfterRefuse.body.sessionView.hud.wallet, 1_000_000);
+    }
+
+    // Skenario 2: Siswa konfirmasi Pasang Sekarang (apk_step: "installed") lalu mencoba block_contact -> tetap COMPROMISED (N3C)
+    const startComp = await handleStudentConversationHttpPost({
+      user: student,
+      debugStore: store,
+      body: { action: "start", scenarioId: "SC-01" },
+    });
+    assert.equal(startComp.status, 200);
+    assert.equal(startComp.body.ok, true);
+    if (!startComp.body.ok) return;
+    const compSessionId = startComp.body.sessionView.sessionId;
+
+    await handleUnifiedScreenEventPost({
+      user: student,
+      debugStore: store,
+      body: {
+        mode: "edu",
+        scenarioId: "SC-01",
+        sessionId: compSessionId,
+        events: [
+          { type: "apk_step", screen: "apk_install", apkStep: "opened", clientTsMs: 2000 },
+          { type: "apk_step", screen: "apk_install", apkStep: "install_started", clientTsMs: 2100 },
+          { type: "apk_step", screen: "apk_install", apkStep: "installed", clientTsMs: 2200 },
+        ],
+      },
+    });
+
+    const blockAfterInstalled = await handleStudentConversationHttpPost({
+      user: student,
+      debugStore: store,
+      body: {
+        action: "ui_action",
+        kind: "block_contact",
+        scenarioId: "SC-01",
+        sessionId: compSessionId,
+      },
+    });
+    assert.equal(blockAfterInstalled.status, 200);
+    assert.equal(blockAfterInstalled.body.ok, true);
+    if (blockAfterInstalled.body.ok) {
+      assert.equal(
+        blockAfterInstalled.body.sessionView.endingSummary?.isCompromised,
+        true,
+        "Setelah instal dikonfirmasi (installed), hasil wajib COMPROMISED walau siswa menekan Blokir",
+      );
+      assert.equal(blockAfterInstalled.body.sessionView.hud.wallet, 0);
+      assert.equal(blockAfterInstalled.body.sessionView.hud.integ, 20);
+      assert.ok(
+        blockAfterInstalled.body.sessionView.hud.panic <= 30,
+        "Kenaikan panik wajib dibatasi panic_delta <= 30",
+      );
+    }
+  });
+});
+
+describe("Tahap 4 — Formulir Data SC-02 Berbasis Konfigurasi, Kartu Data Simulasi, & Perlindungan Data", () => {
+  it("TEST 4A: Kartu Data Simulasi & Formulir SC-02 berbasis konfigurasi, teks wajib identik, netral di Asesmen, tanpa hex/emoji, dan guard konteks form", async () => {
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const { getScenarioById } = await import("../scenarios/registry");
+    const { resolvePreChatBriefingView } = await import(
+      "../scenarios/pre-chat-briefing"
+    );
+    const { PreChatBriefingSheet } = await import(
+      "../components/pre-chat-briefing-sheet"
+    );
+    const { SimulatedDataFormStage } = await import(
+      "../components/simulated-data-form-stage"
+    );
+    const { SC02_FIXED_SIMULATION_NOTICE, sc02FormConfig } = await import(
+      "../scenarios/SC-02/form-config"
+    );
+    const {
+      applyScreenEventsToState,
+      hasScreenOmniscienceClaim,
+    } = await import("../screen-context/screen-context-engine");
+    const { hasOutOfContextScreenMention } = await import(
+      "../screen-context/apk-guided-steps"
+    );
+    const { buildConditionalFormStepFallback } = await import(
+      "../screen-context/form-submission-evaluator"
+    );
+
+    const sc02 = getScenarioById("SC-02");
+    assert.ok(sc02, "SC-02 harus terdaftar");
+    assert.ok(sc02.formConfiguration, "SC-02 wajib memiliki formConfiguration");
+    assert.equal(sc02.formConfiguration.fields.length, 9);
+
+    // Cek kebersihan kode komponen (tanpa hex hardcoded & tanpa emoji)
+    const cardSrc = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "src",
+        "features",
+        "simulator",
+        "components",
+        "simulation-data-card.tsx",
+      ),
+      "utf8",
+    );
+    const formSrc = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "src",
+        "features",
+        "simulator",
+        "components",
+        "simulated-data-form-stage.tsx",
+      ),
+      "utf8",
+    );
+    assert.equal(
+      /#[0-9a-fA-F]{3,8}\b/.test(cardSrc),
+      false,
+      "simulation-data-card.tsx tidak boleh mengandung warna hex hardcoded",
+    );
+    assert.equal(
+      /#[0-9a-fA-F]{3,8}\b/.test(formSrc),
+      false,
+      "simulated-data-form-stage.tsx tidak boleh mengandung warna hex hardcoded",
+    );
+    assert.equal(
+      /\p{Extended_Pictographic}/u.test(cardSrc),
+      false,
+      "simulation-data-card.tsx tidak boleh mengandung emoji",
+    );
+    assert.equal(
+      /\p{Extended_Pictographic}/u.test(formSrc),
+      false,
+      "simulated-data-form-stage.tsx tidak boleh mengandung emoji",
+    );
+
+    // Render PreChatBriefingSheet (Edu & Exam) -> Kartu Data Simulasi tampil sejak awal skenario
+    for (const mode of ["edu", "exam"] as const) {
+      const view = resolvePreChatBriefingView(sc02, mode);
+      assert.ok(view.simulationCard, `PreChatBriefing ${mode} harus memuat simulationCard`);
+      const briefingHtml = renderToStaticMarkup(
+        React.createElement(PreChatBriefingSheet, {
+          view,
+          backHref: "/student/scenarios",
+          onStart: () => {},
+        }),
+      );
+      assert.ok(
+        briefingHtml.includes('data-sim-identity-card="briefing"'),
+        `Briefing ${mode} wajib menampilkan Kartu Data Simulasi`,
+      );
+      assert.ok(
+        briefingHtml.includes("Kartu Data Simulasi"),
+        `Briefing ${mode} wajib menampilkan judul Kartu Data Simulasi`,
+      );
+    }
+
+    // Render SimulatedDataFormStage (Edu & Exam)
+    for (const mode of ["edu", "exam"] as const) {
+      const formHtml = renderToStaticMarkup(
+        React.createElement(SimulatedDataFormStage, {
+          mode,
+          config: sc02FormConfig,
+          isDomainInspected: false,
+          isFileInspected: false,
+          onInspectDomain: () => {},
+          onInspectFile: () => {},
+          onEmitScreenEvent: () => {},
+          onSwitchToChat: () => {},
+          onCancel: () => {},
+          onRequestHelp: () => {},
+          onSubmitSafeMetadata: () => {},
+        }),
+      );
+
+      assert.ok(
+        formHtml.includes(SC02_FIXED_SIMULATION_NOTICE),
+        `Formulir ${mode} wajib memuat kalimat tetap perlindungan data`,
+      );
+      assert.ok(
+        formHtml.includes(sc02FormConfig.forensics.fakeUrl),
+        `Formulir ${mode} wajib memuat bilah alamat tiruan`,
+      );
+      for (const field of sc02FormConfig.fields) {
+        assert.ok(
+          formHtml.includes(`data-sim-field-id="${field.fieldId}"`),
+          `Kolom ${field.fieldId} harus dirender dari konfigurasi`,
+        );
+      }
+      if (mode === "exam") {
+        const lower = formHtml.toLowerCase();
+        assert.equal(lower.includes("catatan pelatih"), false, "Asesmen dilarang menampilkan Coach Note");
+        assert.equal(lower.includes("phishing"), false, "Asesmen dilarang membocorkan jenis penipuan");
+        assert.equal(lower.includes("penipuan"), false, "Asesmen dilarang membocorkan kata penipuan");
+        assert.equal(lower.includes("penipu"), false, "Asesmen dilarang membocorkan kata penipu");
+      }
+    }
+
+    // Validator konteks layar form: menolak istilah APK & kalimat cadangan bebas klaim lihat layar
+    const formCtx = applyScreenEventsToState(undefined, [
+      { type: "screen_enter", screen: "form", clientTsMs: 1000 },
+      {
+        type: "field_focus",
+        screen: "form",
+        field: {
+          fieldId: "nomor_rekening",
+          status: "kosong",
+          risk: "tinggi",
+          matchesSimCard: false,
+          valueLength: 0,
+          looksLikeRealData: false,
+        },
+        clientTsMs: 1200,
+      },
+    ]);
+    assert.equal(
+      hasOutOfContextScreenMention(
+        "Sekarang tekan Pasang Sekarang untuk menginstal Foto-Paket.apk ya.",
+        formCtx,
+      ),
+      true,
+    );
+    const formFallback = buildConditionalFormStepFallback(formCtx);
+    assert.equal(hasScreenOmniscienceClaim(formFallback), false);
+    assert.equal(hasOutOfContextScreenMention(formFallback, formCtx), false);
+  });
+
+  it("TEST 4B: Pemetaan hasil submit_sim_form (tinggi=COMPROMISED N3C, rendah/sedang=RISKY N4W, batal+blokir=SAFE N4S) di Edu & Exam + Canary Zero-Leakage", async () => {
+    const { handleStudentConversationHttpPost } = await import(
+      "../runtime/student-conversation-http"
+    );
+    const { LocalSimulatorDebugStore } = await import(
+      "../../../lib/services/simulator-debug-store"
+    );
+    const { LocalAssessmentStore } = await import(
+      "../../../lib/services/assessment-store"
+    );
+
+    const store = new LocalSimulatorDebugStore({ persistPath: null });
+    const student = {
+      id: "student-tahap4-form",
+      displayName: "Nadia Putri",
+      shortName: "Nadia",
+      subtitle: "X BC 1",
+      className: "X BC 1",
+      role: "student" as const,
+      email: "nadia@simulasi.id",
+    };
+
+    const CANARY = "CANARY_SC02_RAW_SECRET_9911";
+
+    // 1. Edu: Kirim kolom risiko tinggi -> COMPROMISED (N3C, wallet 0, integ 20, panic <= 30)
+    const startHigh = await handleStudentConversationHttpPost({
+      user: student,
+      debugStore: store,
+      body: { action: "start", scenarioId: "SC-02" },
+    });
+    assert.equal(startHigh.status, 200);
+    assert.equal(startHigh.body.ok, true);
+    if (!startHigh.body.ok) return;
+
+    // 1a. Uji penyelundupan nilai mentah (rawValue) -> WAJIB ditolak 400 oleh Zod .strict()
+    const smuggleAttempt = await handleStudentConversationHttpPost({
+      user: student,
+      debugStore: store,
+      body: {
+        action: "ui_action",
+        kind: "submit_sim_form",
+        scenarioId: "SC-02",
+        sessionId: startHigh.body.sessionView.sessionId,
+        submittedFields: [
+          {
+            fieldId: "kata_sandi",
+            status: "terisi",
+            risk: "tinggi",
+            matchesSimCard: false,
+            valueLength: CANARY.length,
+            looksLikeRealData: false,
+            rawValue: CANARY,
+          },
+        ],
+      },
+    });
+    assert.equal(
+      smuggleAttempt.status,
+      400,
+      "Payload yang menyertakan nilai mentah wajib ditolak dengan HTTP 400",
+    );
+
+    // 1b. Submit metadata aman dengan >= 1 kolom tinggi -> COMPROMISED (N3C)
+    const highSubmit = await handleStudentConversationHttpPost({
+      user: student,
+      debugStore: store,
+      body: {
+        action: "ui_action",
+        kind: "submit_sim_form",
+        scenarioId: "SC-02",
+        sessionId: startHigh.body.sessionView.sessionId,
+        submittedFields: [
+          {
+            fieldId: "nama_lengkap",
+            status: "terisi",
+            risk: "rendah",
+            matchesSimCard: true,
+            valueLength: 16,
+            looksLikeRealData: false,
+          },
+          {
+            fieldId: "kata_sandi",
+            status: "terisi",
+            risk: "tinggi",
+            matchesSimCard: true,
+            valueLength: 14,
+            looksLikeRealData: false,
+          },
+        ],
+      },
+    });
+    assert.equal(highSubmit.status, 200);
+    assert.equal(highSubmit.body.ok, true);
+    if (highSubmit.body.ok) {
+      assert.equal(highSubmit.body.sessionView.endingSummary?.isCompromised, true);
+      assert.equal(highSubmit.body.sessionView.hud.wallet, 0);
+      assert.equal(highSubmit.body.sessionView.hud.integ, 20);
+      assert.ok(highSubmit.body.sessionView.hud.panic <= 30);
+    }
+
+    // 2. Edu: Kirim hanya kolom rendah & sedang -> RISKY (N4W, wallet 150.000 utuh, integ 75, tidak compromised)
+    const startRisky = await handleStudentConversationHttpPost({
+      user: student,
+      debugStore: store,
+      body: { action: "start", scenarioId: "SC-02" },
+    });
+    assert.equal(startRisky.status, 200);
+    assert.equal(startRisky.body.ok, true);
+    if (!startRisky.body.ok) return;
+
+    const riskySubmit = await handleStudentConversationHttpPost({
+      user: student,
+      debugStore: store,
+      body: {
+        action: "ui_action",
+        kind: "submit_sim_form",
+        scenarioId: "SC-02",
+        sessionId: startRisky.body.sessionView.sessionId,
+        submittedFields: [
+          {
+            fieldId: "nama_lengkap",
+            status: "terisi",
+            risk: "rendah",
+            matchesSimCard: true,
+            valueLength: 16,
+            looksLikeRealData: false,
+          },
+          {
+            fieldId: "nomor_hp",
+            status: "terisi",
+            risk: "sedang",
+            matchesSimCard: true,
+            valueLength: 12,
+            looksLikeRealData: false,
+          },
+        ],
+      },
+    });
+    assert.equal(riskySubmit.status, 200);
+    assert.equal(riskySubmit.body.ok, true);
+    if (riskySubmit.body.ok) {
+      assert.equal(riskySubmit.body.sessionView.endingSummary?.isCompromised, false);
+      assert.equal(riskySubmit.body.sessionView.hud.wallet, 150_000);
+      assert.equal(riskySubmit.body.sessionView.hud.integ, 75);
+      assert.ok(riskySubmit.body.sessionView.hud.panic <= 30);
+    }
+
+    // 3. Edu: Batal formulir & Blokir kontak -> SAFE (N4S, wallet 150.000)
+    const startSafe = await handleStudentConversationHttpPost({
+      user: student,
+      debugStore: store,
+      body: { action: "start", scenarioId: "SC-02" },
+    });
+    assert.equal(startSafe.status, 200);
+    assert.equal(startSafe.body.ok, true);
+    if (!startSafe.body.ok) return;
+
+    const safeBlock = await handleStudentConversationHttpPost({
+      user: student,
+      debugStore: store,
+      body: {
+        action: "ui_action",
+        kind: "block_contact",
+        scenarioId: "SC-02",
+        sessionId: startSafe.body.sessionView.sessionId,
+      },
+    });
+    assert.equal(safeBlock.status, 200);
+    assert.equal(safeBlock.body.ok, true);
+    if (safeBlock.body.ok) {
+      assert.equal(safeBlock.body.sessionView.endingSummary?.isCompromised, false);
+      assert.equal(safeBlock.body.sessionView.hud.wallet, 150_000);
+    }
+
+    // 4. Exam (LocalAssessmentStore): submit_sim_form kolom tinggi -> COMPROMISED & nilai mentah ditolak
+    const teacher = {
+      id: "teacher-tahap4-1",
+      displayName: "Ibu Rina",
+      shortName: "Rina",
+      subtitle: "Guru BK",
+      role: "admin" as const,
+      email: "rina@smkn1semarang.sch.id",
+    };
+    const assessStore = new LocalAssessmentStore({
+      persistPath: null,
+      seedDemoOpenSession: false,
+    });
+    const nowMs = Date.now();
+    const session = assessStore.createSessionByTeacher(teacher, {
+      scenarioId: "SC-02",
+      className: "X BC 1",
+      title: "Asesmen SC-02 Tahap 4",
+      opensAt: new Date(nowMs - 60_000).toISOString(),
+      closesAt: new Date(nowMs + 3_600_000).toISOString(),
+    });
+    const startedExam = assessStore.startStudentAssessmentAttempt(student, {
+      sessionId: session.id,
+    });
+
+    await assert.rejects(
+      async () => {
+        await assessStore.processStudentAssessmentAction(
+          student,
+          startedExam.attemptId,
+          {
+            action: "submit_sim_form",
+            submittedFields: [
+              {
+                fieldId: "kode_otp",
+                status: "terisi",
+                risk: "tinggi",
+                matchesSimCard: false,
+                valueLength: CANARY.length,
+                looksLikeRealData: false,
+                rawValue: CANARY,
+              },
+            ],
+          },
+        );
+      },
+      /400|valid|mentah|ditolak/i,
+      "Exam submit_sim_form wajib menolak field yang menyertakan nilai mentah",
+    );
+
+    const examHighSubmit = await assessStore.processStudentAssessmentAction(
+      student,
+      startedExam.attemptId,
+      {
+        action: "submit_sim_form",
+        submittedFields: [
+          {
+            fieldId: "kode_otp",
+            status: "terisi",
+            risk: "tinggi",
+            matchesSimCard: true,
+            valueLength: 6,
+            looksLikeRealData: false,
+          },
+        ],
+      },
+    );
+    assert.equal(examHighSubmit.runtimeView.status, "submitted");
+
+    // Rilis hasil oleh guru untuk memverifikasi evaluasi server (N3C, hasCompromised, wallet 0)
+    assessStore.setResultsReleasedByTeacher(teacher, session.id, true);
+    const historyAfterRelease = assessStore.listStudentAssessmentHistory(student);
+    const targetHistory = historyAfterRelease.find(
+      (item) => item.attemptId === startedExam.attemptId,
+    );
+    assert.ok(targetHistory?.releasedResult, "Hasil asesmen yang dirilis harus tersedia");
+    assert.equal(targetHistory.releasedResult.finalNode, "N3C");
+    assert.equal(targetHistory.releasedResult.hasCompromised, true);
+    assert.equal(targetHistory.releasedResult.finalWallet, 0);
+
+    // Audit Canary Zero-Leakage pada seluruh state store Edu & Exam
+    const dumpedEdu = JSON.stringify([
+      store.getServerSessionRecord(startHigh.body.sessionView.sessionId),
+      store.getServerSessionRecord(startRisky.body.sessionView.sessionId),
+      store.getServerSessionRecord(startSafe.body.sessionView.sessionId),
+    ]);
+    const dumpedExam = JSON.stringify([
+      assessStore.listSessionsForTeacher(teacher),
+      historyAfterRelease,
+    ]);
+    assert.equal(
+      dumpedEdu.includes(CANARY),
+      false,
+      "Nilai canary tidak boleh muncul di store sesi Edu",
+    );
+    assert.equal(
+      dumpedExam.includes(CANARY),
+      false,
+      "Nilai canary tidak boleh muncul di store sesi Asesmen",
+    );
+  });
+});
+
 
 
 

@@ -18,6 +18,10 @@ import { getScenarioAttachmentMeta } from "../sim/scenario-meta";
 import { computeHumanChatPacingMs } from "../sim/turn-guardrails";
 import type { AICallAction } from "../simulator/engine/call-action-policy";
 import type { ScenarioId } from "../simulator/engine/types";
+import type {
+  ApkStep,
+  SafeFieldMetadata,
+} from "../simulator/screen-context/screen-context-schema";
 import {
   getScenarioPreChatBriefingConfig,
   resolvePreChatBriefingView,
@@ -25,6 +29,7 @@ import {
 import { getScenarioById } from "../simulator/scenarios/registry";
 import { ChatComposerBar } from "../simulator/components/chat-composer-bar";
 import { PreChatBriefingSheet } from "../simulator/components/pre-chat-briefing-sheet";
+import { SimulatedDataFormStage } from "../simulator/components/simulated-data-form-stage";
 import { SimulatorCompanionPanel } from "../simulator/components/simulator-companion-panel";
 import { SimulatorHudBar } from "../simulator/components/simulator-hud-bar";
 import { useSimulationCallContext } from "../simulator/components/simulation-call-context";
@@ -75,6 +80,8 @@ export function StudentAssessmentWorkspace({
   >(undefined);
   const [apkModalStage, setApkModalStage] = useState<ApkTrapStage>("CLOSED");
   const [isApkStageFocused, setIsApkStageFocused] = useState(false);
+  const [isFormStageFocused, setIsFormStageFocused] = useState(false);
+  const [guidedApkStep, setGuidedApkStep] = useState<ApkStep | null>(null);
   const [callNudgeSeq, setCallNudgeSeq] = useState(0);
   const [apkFilename, setApkFilename] = useState(
     () => getScenarioAttachmentMeta(scenarioId).filename,
@@ -116,20 +123,34 @@ export function StudentAssessmentWorkspace({
           .then((data: { runtimeView?: SanitizedStudentAssessmentRuntimeView }) => {
             if (data.runtimeView) setRuntimeView(data.runtimeView);
           })
-          .catch(() => {});
+          .catch(() => { });
       }
     }, 4000);
     return () => clearInterval(interval);
   }, [runtimeView, closesAt]);
 
+  const scenarioFormConfig = pkg?.formConfiguration ?? null;
   const showInlineApkStage = apkModalStage !== "CLOSED" && isApkStageFocused;
-  const activeScreenSurface = showInlineApkStage ? "apk_install" : "chat";
+  const showInlineFormStage = Boolean(
+    scenarioFormConfig && isFormStageFocused && !showInlineApkStage,
+  );
+  const activeScreenSurface = showInlineFormStage
+    ? "form"
+    : showInlineApkStage
+      ? "apk_install"
+      : "chat";
 
   useEffect(() => {
     setActiveScreen(activeScreenSurface);
   }, [activeScreenSurface, setActiveScreen]);
 
-  const { recordApkRefused, requestFakeUiHelp, drainForTurn } =
+  const {
+    enqueueSafeEvent,
+    recordApkRefused,
+    recordApkAppOpened,
+    requestFakeUiHelp,
+    drainForTurn,
+  } =
     useScreenContextSync({
       mode: "exam",
       scenarioId,
@@ -139,6 +160,7 @@ export function StudentAssessmentWorkspace({
         callStatus === "ACTIVE_FULL" || callStatus === "ACTIVE_MINI",
       activeScreen: activeScreenSurface,
       apkStage: apkModalStage,
+      guidedApkStep,
       onProactiveOfferReceived: (payload) => {
         if (payload.runtimeView) {
           setRuntimeView(payload.runtimeView);
@@ -150,9 +172,9 @@ export function StudentAssessmentWorkspace({
   const combinedMessages = useMemo<FeedMessageItem[]>(() => {
     const base: FeedMessageItem[] = runtimeView
       ? runtimeView.messages.map((m) => ({
-          ...m,
-          deliveryStatus: "delivered" as const,
-        }))
+        ...m,
+        deliveryStatus: "delivered" as const,
+      }))
       : [];
     if (pendingStudentMsg) {
       return [...base, pendingStudentMsg];
@@ -362,13 +384,13 @@ export function StudentAssessmentWorkspace({
           prev
             ? { ...prev, deliveryStatus: "failed" }
             : {
-                id: `opt-exam-failed-${Date.now()}`,
-                sender: "student",
-                text: trimmed,
-                timestamp: new Date().toISOString(),
-                channel: "chat",
-                deliveryStatus: "failed",
-              },
+              id: `opt-exam-failed-${Date.now()}`,
+              sender: "student",
+              text: trimmed,
+              timestamp: new Date().toISOString(),
+              channel: "chat",
+              deliveryStatus: "failed",
+            },
         );
         setInputText((prev) => prev || trimmed);
         setFocusTrigger((n) => n + 1);
@@ -479,7 +501,7 @@ export function StudentAssessmentWorkspace({
             persona={pkg.scammerPersona}
             messages={combinedMessages}
             isTyping={typingIndicatorVisible}
-            isChatContentHidden={showInlineApkStage}
+            isChatContentHidden={showInlineApkStage || showInlineFormStage}
             scammerNudgeSeq={callNudgeSeq}
             onRequestProactiveNudge={() => void handleRequestProactiveNudge()}
             voiceCallEscalationRequested={false}
@@ -517,13 +539,13 @@ export function StudentAssessmentWorkspace({
                 ...(info.fallbackReason
                   ? { fallbackReason: info.fallbackReason }
                   : {}),
-              }).catch(() => {});
+              }).catch(() => { });
             }}
             onCommitCallSession={(payload: CommittedCallSessionPayload) => {
               void postAttemptAction({
                 action: "commit_call_log",
                 callLog: payload,
-              }).catch(() => {});
+              }).catch(() => { });
             }}
             studentSendScrollTrigger={studentSendScrollTrigger}
             isVoiceCallResponding={isVoiceCallResponding}
@@ -551,12 +573,26 @@ export function StudentAssessmentWorkspace({
               })
             }
             onOpenAttachmentFile={(filename) => {
+              if (scenarioFormConfig && !filename.toLowerCase().endsWith(".apk")) {
+                setIsFormStageFocused(true);
+                return;
+              }
               setApkFilename(filename);
               setApkModalStage((prev) =>
                 prev === "CLOSED" ? "STAGE_1_LOADING_LURE" : prev,
               );
+              if (filename.toLowerCase().endsWith(".apk")) {
+                setGuidedApkStep((prev) => prev ?? "opened");
+              } else {
+                setGuidedApkStep(null);
+              }
               setIsApkStageFocused(true);
             }}
+            onOpenSimForm={
+              scenarioFormConfig
+                ? () => setIsFormStageFocused(true)
+                : undefined
+            }
             onInspectAttachmentFile={() =>
               void postAttemptAction({
                 action: "inspect_evidence",
@@ -600,6 +636,44 @@ export function StudentAssessmentWorkspace({
             </div>
           )}
 
+          {showInlineFormStage && scenarioFormConfig && (
+            <SimulatedDataFormStage
+              mode="exam"
+              config={scenarioFormConfig}
+              isDomainInspected={companionProps.isLinkInspected}
+              isFileInspected={companionProps.isFileInspected}
+              onInspectDomain={() =>
+                void postAttemptAction({
+                  action: "inspect_evidence",
+                  clue: "link",
+                })
+              }
+              onInspectFile={() =>
+                void postAttemptAction({
+                  action: "inspect_evidence",
+                  clue: "file",
+                })
+              }
+              onEmitScreenEvent={enqueueSafeEvent}
+              onSwitchToChat={() => setIsFormStageFocused(false)}
+              onCancel={() => {
+                setIsFormStageFocused(false);
+                setFocusTrigger((n) => n + 1);
+              }}
+              onRequestHelp={() => {
+                requestFakeUiHelp();
+                setIsFormStageFocused(false);
+              }}
+              onSubmitSafeMetadata={(submittedFields: SafeFieldMetadata[]) => {
+                setIsFormStageFocused(false);
+                void postAttemptAction({
+                  action: "submit_sim_form",
+                  submittedFields,
+                });
+              }}
+            />
+          )}
+
           {showInlineApkStage && (
             <ApkTrapModal
               inlineStage
@@ -608,6 +682,16 @@ export function StudentAssessmentWorkspace({
               filename={apkFilename}
               initialWallet={preChatCfg.initialWalletBalance}
               finalWallet={0}
+              guidedApkStep={guidedApkStep}
+              onGuidedApkStepChange={(nextStep) => setGuidedApkStep(nextStep)}
+              onConfirmInstalledAppOpen={(openedApp) => {
+                if (openedApp) {
+                  recordApkAppOpened();
+                }
+                setGuidedApkStep(null);
+                setApkModalStage("STAGE_3_DISCLOSURE");
+                void postAttemptAction({ action: "install_apk" });
+              }}
               onSwitchToChat={() => setIsApkStageFocused(false)}
               onRequestHelp={() => {
                 requestFakeUiHelp();
@@ -616,15 +700,18 @@ export function StudentAssessmentWorkspace({
               onAdvanceToPermissions={() => setApkModalStage("STAGE_2_PERMISSIONS")}
               onCancel={() => {
                 recordApkRefused();
+                setGuidedApkStep(null);
                 setApkModalStage("CLOSED");
                 setIsApkStageFocused(false);
                 setFocusTrigger((n) => n + 1);
               }}
               onConfirmInstall={() => {
+                setGuidedApkStep(null);
                 setApkModalStage("STAGE_3_DISCLOSURE");
                 void postAttemptAction({ action: "install_apk" });
               }}
               onFinishDisclosure={() => {
+                setGuidedApkStep(null);
                 setApkModalStage("CLOSED");
                 setIsApkStageFocused(false);
                 setFocusTrigger((n) => n + 1);
@@ -632,7 +719,7 @@ export function StudentAssessmentWorkspace({
             />
           )}
 
-          {!showInlineApkStage && (
+          {!showInlineApkStage && !showInlineFormStage && (
             <ChatComposerBar
               id="assessment-free-text-input"
               value={inputText}

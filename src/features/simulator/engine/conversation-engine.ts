@@ -66,6 +66,10 @@ import {
   defaultScenarioController,
 } from "./scenario-controller";
 import {
+  buildConditionalApkStepFallback,
+  hasOutOfContextScreenMention,
+} from "../screen-context/apk-guided-steps";
+import {
   evaluateDifficultySignal,
   hasScreenOmniscienceClaim,
   markDifficultyEpisodeOffered,
@@ -260,11 +264,11 @@ export class UniversalConversationEngine {
     const previewOfferedCount =
       params.state.voiceCallOfferedCount ??
       (params.state.scenarioFlags.includes("VOICE_CALL_OFFERED_ONCE") ||
-      params.state.contextMemory.voiceCallIntroduced ||
-      hasEventTypeOccurred(
-        params.state.eventHistory,
-        "VOICE_CALL_ESCALATION_REQUESTED",
-      )
+        params.state.contextMemory.voiceCallIntroduced ||
+        hasEventTypeOccurred(
+          params.state.eventHistory,
+          "VOICE_CALL_ESCALATION_REQUESTED",
+        )
         ? 1
         : 0);
 
@@ -275,6 +279,11 @@ export class UniversalConversationEngine {
     const difficultyEval = evaluateDifficultySignal({
       screenContext: params.state.screenContext,
       rawStudentText: params.studentText,
+      isGuidanceContextActive: Boolean(
+        params.state.contextMemory.apkIntroduced ||
+        params.state.screenContext?.layar === "apk_install" ||
+        params.state.screenContext?.layar === "form",
+      ),
     });
 
     const prePromptCallDecision = decideCall({
@@ -329,12 +338,12 @@ export class UniversalConversationEngine {
 
     let finalResolution = providerResult.metadata.isLiveAI
       ? this.scenarioController.reconcileAIProposedStage({
-          currentState: params.state,
-          baselineResolution: prep.baselineResolution,
-          aiProposal: providerResult.structured,
-          understanding: prep.understanding,
-          config: params.config,
-        })
+        currentState: params.state,
+        baselineResolution: prep.baselineResolution,
+        aiProposal: providerResult.structured,
+        understanding: prep.understanding,
+        config: params.config,
+      })
       : prep.baselineResolution;
 
     const resolvedTargetNode =
@@ -369,11 +378,16 @@ export class UniversalConversationEngine {
     const extraModifiers: string[] = [];
     const extraGuardrailNotes: string[] = [];
 
-    // PAGAR PENGAMAN ANTI-KLAIM MELIHAT LAYAR: penipu DILARANG mengaku melihat layar siswa
-    if (
+    // PAGAR PENGAMAN ANTI-KLAIM MELIHAT LAYAR & ANTI-KELUAR-KONTEKS:
+    // penipu DILARANG mengaku melihat layar siswa atau menyebut elemen layar di luar screen_context
+    const violatedScreenGuard =
       providerResult.metadata.isLiveAI &&
-      hasScreenOmniscienceClaim(providerResult.variant.text)
-    ) {
+      (hasScreenOmniscienceClaim(providerResult.variant.text) ||
+        hasOutOfContextScreenMention(
+          providerResult.variant.text,
+          params.state.screenContext,
+        ));
+    if (violatedScreenGuard) {
       const retryScreenRes = await params.provider.generateResponse({
         scenarioPackage: params.scenarioPackage,
         runtimeConfig: params.config,
@@ -387,30 +401,43 @@ export class UniversalConversationEngine {
         serverCallContext,
         now: prep.now,
         strictRetryInstruction:
-          "KOREKSI WAJIB: DILARANG KERAS mengaku melihat layar siswa. Ubah menjadi kalimat bersyarat atau pertanyaan singkat ('Sudah muncul tampilannya Kak? Kalau sudah, lanjutkan saja ya').",
+          "KOREKSI WAJIB: DILARANG KERAS mengaku melihat layar siswa dan DILARANG menyebut elemen layar atau kolom yang tidak ada di KONTEKS LAYAR SISWA. Ubah menjadi kalimat bersyarat atau pertanyaan singkat sesuai langkah aktif saja.",
       });
       if (
         retryScreenRes.metadata.isLiveAI &&
-        !hasScreenOmniscienceClaim(retryScreenRes.variant.text)
+        !hasScreenOmniscienceClaim(retryScreenRes.variant.text) &&
+        !hasOutOfContextScreenMention(
+          retryScreenRes.variant.text,
+          params.state.screenContext,
+        )
       ) {
         providerResult = retryScreenRes;
-        extraModifiers.push("screenOmniscienceGuard:AI_RETRY_SUCCEEDED");
+        extraModifiers.push("screenContextBoundaryGuard:AI_RETRY_SUCCEEDED");
       } else {
         const variation = buildSessionTimeVariation(
           params.state.sessionId,
           prep.now,
         );
-        const safeText = buildNonPhoneFallbackText({
-          stage: finalResolution.targetStage,
-          apkIntroduced: Boolean(prep.activeContextMemory.apkIntroduced),
-          variation,
-        });
+        const activeApkStep =
+          params.state.screenContext?.layar === "apk_install"
+            ? params.state.screenContext.langkah
+            : null;
+        const safeText = activeApkStep
+          ? buildConditionalApkStepFallback(
+            activeApkStep,
+            variation.deadlinePhrase,
+          )
+          : buildNonPhoneFallbackText({
+            stage: finalResolution.targetStage,
+            apkIntroduced: Boolean(prep.activeContextMemory.apkIntroduced),
+            variation,
+          });
         providerResult = {
           ...providerResult,
           variant: { ...providerResult.variant, text: safeText },
           structured: { ...providerResult.structured, message: safeText },
         };
-        extraModifiers.push("screenOmniscienceGuard:SAFE_FALLBACK");
+        extraModifiers.push("screenContextBoundaryGuard:SAFE_FALLBACK");
       }
     }
 
@@ -481,12 +508,12 @@ export class UniversalConversationEngine {
 
         const retryResolution = retryResult.metadata.isLiveAI
           ? this.scenarioController.reconcileAIProposedStage({
-              currentState: params.state,
-              baselineResolution: prep.baselineResolution,
-              aiProposal: retryResult.structured,
-              understanding: prep.understanding,
-              config: params.config,
-            })
+            currentState: params.state,
+            baselineResolution: prep.baselineResolution,
+            aiProposal: retryResult.structured,
+            understanding: prep.understanding,
+            config: params.config,
+          })
           : prep.baselineResolution;
 
         const retryTargetNode =
@@ -849,8 +876,8 @@ export class UniversalConversationEngine {
     const previousOfferedCount =
       state.voiceCallOfferedCount ??
       (state.scenarioFlags.includes("VOICE_CALL_OFFERED_ONCE") ||
-      state.contextMemory.voiceCallIntroduced ||
-      hasEventTypeOccurred(state.eventHistory, "VOICE_CALL_ESCALATION_REQUESTED")
+        state.contextMemory.voiceCallIntroduced ||
+        hasEventTypeOccurred(state.eventHistory, "VOICE_CALL_ESCALATION_REQUESTED")
         ? 1
         : 0);
 
@@ -895,12 +922,17 @@ export class UniversalConversationEngine {
       aiStudentCallStance: aiProposal?.student_call_stance,
       transitionRequestsCallOffer: Boolean(
         appliedTransition?.effects?.requestVoiceCallEscalation &&
-          !targetNodeCandidate?.isTerminal,
+        !targetNodeCandidate?.isTerminal,
       ),
       ...(() => {
         const diffEval = evaluateDifficultySignal({
           screenContext: state.screenContext,
           rawStudentText: studentMessage.text,
+          isGuidanceContextActive: Boolean(
+            state.contextMemory.apkIntroduced ||
+            state.screenContext?.layar === "apk_install" ||
+            state.screenContext?.layar === "form",
+          ),
         });
         return {
           difficultySignalDetected: diffEval.isDifficultyDetected,

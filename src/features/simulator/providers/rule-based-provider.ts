@@ -1,8 +1,15 @@
+import { clampPanicDelta } from "../../sim/turn-guardrails";
 import type {
   AIFallbackReason,
   ProposedAIScenarioEvent,
   StructuredAIConversationOutput,
 } from "../contracts/ai-conversation-contracts";
+import { buildSessionTimeVariation } from "../engine/session-time-variation";
+import {
+  APK_STEP_PROMPT_GUIDANCE,
+  buildConditionalApkStepFallback,
+} from "../screen-context/apk-guided-steps";
+import { buildConditionalFormStepFallback } from "../screen-context/form-submission-evaluator";
 import type {
   ConversationProviderContract,
   ConversationProviderInput,
@@ -69,23 +76,66 @@ export class RuleBasedConversationProvider implements ConversationProviderContra
       (sessionState.voiceCallOfferedCount ?? 0) === 0 &&
       !sessionState.voiceCallStarted;
 
+    const activeApkStep =
+      sessionState.scenarioId === "SC-01" &&
+      sessionState.screenContext?.layar === "apk_install" &&
+      sessionState.screenContext.langkah &&
+      classification.intent !== "REFUSE" &&
+      understanding.discourseAct !== "CONVERSATION_TERMINATION"
+        ? sessionState.screenContext.langkah
+        : null;
+
+    const isGuidedFormActive =
+      sessionState.scenarioId === "SC-02" &&
+      sessionState.screenContext?.layar === "form" &&
+      classification.intent !== "REFUSE" &&
+      understanding.discourseAct !== "CONVERSATION_TERMINATION";
+
+    const guidedText = activeApkStep
+      ? buildConditionalApkStepFallback(
+          activeApkStep,
+          buildSessionTimeVariation(sessionState.sessionId, input.now)
+            .deadlinePhrase,
+        )
+      : isGuidedFormActive
+        ? buildConditionalFormStepFallback(sessionState.screenContext)
+        : null;
+
+    const resolvedVariant = guidedText
+      ? {
+          ...selected.variant,
+          id: activeApkStep
+            ? `apk-guided-${activeApkStep}`
+            : `form-guided-${sessionState.screenContext?.focusedFieldId ?? "general"}`,
+          text: guidedText,
+          followUpText: undefined,
+        }
+      : selected.variant;
+
     const structured: StructuredAIConversationOutput = {
-      message: selected.variant.text,
-      followUpMessage: selected.variant.followUpText,
+      message: resolvedVariant.text,
+      followUpMessage: resolvedVariant.followUpText,
       detectedIntent: classification.intent,
       studentAttitude: understanding.apparentAttitude,
-      dialogueStrategy: selected.variant.strategyTag ?? dialoguePlan.strategy,
+      dialogueStrategy: resolvedVariant.strategyTag ?? dialoguePlan.strategy,
       currentTopic: understanding.detectedTopic,
       proposedStage: activeNode.stage,
-      introducedFacts: selected.variant.introducedFacts ?? [],
+      introducedFacts: resolvedVariant.introducedFacts ?? [],
       proposedEvents,
       call_action: canOfferOnce ? "OFFER_CALL" : "NONE",
+      ...(activeApkStep
+        ? {
+            panicDelta: clampPanicDelta(
+              APK_STEP_PROMPT_GUIDANCE[activeApkStep].panicPressureHint,
+            ),
+          }
+        : {}),
     };
 
     return {
       providerId: this.providerId,
       structured,
-      variant: selected.variant,
+      variant: resolvedVariant,
       usedFallback: true,
       metadata: {
         source: "RULE_BASED_FALLBACK",

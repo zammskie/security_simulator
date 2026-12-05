@@ -42,6 +42,10 @@ import {
 } from "./call-turn-orchestrator";
 import { handleServerConversationTurn } from "./server-conversation-handler";
 import { createIsolatedRuntime } from "./simulator-runtime";
+import {
+  SubmitSimFormPayloadSchema,
+  evaluateSimFormSubmission,
+} from "../screen-context/form-submission-evaluator";
 import { applyPiggybackedScreenEventsIfValid } from "../screen-context/screen-event-session-apply";
 import { executeUnifiedCallNudge } from "./unified-call-nudge";
 import {
@@ -178,12 +182,12 @@ export function sanitizeMessagesForStudentView(
     ...(msg.linkUrl ? { linkUrl: msg.linkUrl } : {}),
     ...(options.includeCoachHint && msg.sender === "scammer"
       ? {
-          coachHint: resolveEduCoachHintForMessage(
-            msg,
-            options.pendingCallOffer,
-            options.scenarioId ?? "SC-01",
-          ),
-        }
+        coachHint: resolveEduCoachHintForMessage(
+          msg,
+          options.pendingCallOffer,
+          options.scenarioId ?? "SC-01",
+        ),
+      }
       : {}),
   }));
 }
@@ -315,13 +319,13 @@ export function buildStudentSessionView(
     apkCancelledCount: hud.apkCancelledCount,
     ...(session.endingStatus
       ? {
-          endingSummary: {
-            isCompromised:
-              session.endingStatus.classification === "COMPROMISED",
-            summary: session.endingStatus.summary,
-            completedAt: session.endingStatus.completedAt,
-          },
-        }
+        endingSummary: {
+          isCompromised:
+            session.endingStatus.classification === "COMPROMISED",
+          summary: session.endingStatus.summary,
+          completedAt: session.endingStatus.completedAt,
+        },
+      }
       : {}),
   };
 }
@@ -452,10 +456,10 @@ export async function handleStudentConversationHttpPost(params: {
     };
     const resumedHud: ServerTrackedEduHudState = stored.eduHud
       ? {
-          ...stored.eduHud,
-          inspectedClues: [...stored.eduHud.inspectedClues],
-          callLogSummaries: [...(stored.eduHud.callLogSummaries ?? [])],
-        }
+        ...stored.eduHud,
+        inspectedClues: [...stored.eduHud.inspectedClues],
+        callLogSummaries: [...(stored.eduHud.callLogSummaries ?? [])],
+      }
       : createInitialEduHud(rawScenarioId);
     store.upsertSessionSnapshot({
       attemptId: requestedSessionId,
@@ -506,10 +510,10 @@ export async function handleStudentConversationHttpPost(params: {
   const currentSession = stored.engineSessionState!;
   const currentHud: ServerTrackedEduHudState = stored.eduHud
     ? {
-        ...stored.eduHud,
-        inspectedClues: [...stored.eduHud.inspectedClues],
-        callLogSummaries: [...(stored.eduHud.callLogSummaries ?? [])],
-      }
+      ...stored.eduHud,
+      inspectedClues: [...stored.eduHud.inspectedClues],
+      callLogSummaries: [...(stored.eduHud.callLogSummaries ?? [])],
+    }
     : createInitialEduHud(rawScenarioId);
 
   const runtime = createIsolatedRuntime();
@@ -549,19 +553,19 @@ export async function handleStudentConversationHttpPost(params: {
 
     const updatedCallSession: SimulatorSessionState = !currentSession.activeCall
       ? {
-          ...currentSession,
-          callCount: currentCallCount + 1,
-          activeCall: true,
-          activeCallNudgeCount: 0,
-          lastCallNudgeAtMs: undefined,
-          pendingCallOffer: false,
-          voiceCallStarted: true,
-        }
+        ...currentSession,
+        callCount: currentCallCount + 1,
+        activeCall: true,
+        activeCallNudgeCount: 0,
+        lastCallNudgeAtMs: undefined,
+        pendingCallOffer: false,
+        voiceCallStarted: true,
+      }
       : {
-          ...currentSession,
-          pendingCallOffer: false,
-          voiceCallStarted: true,
-        };
+        ...currentSession,
+        pendingCallOffer: false,
+        voiceCallStarted: true,
+      };
 
     store.upsertSessionSnapshot({
       attemptId: requestedSessionId,
@@ -575,7 +579,7 @@ export async function handleStudentConversationHttpPost(params: {
 
     const callSessionId =
       typeof params.body.callSessionId === "string" &&
-      params.body.callSessionId.trim()
+        params.body.callSessionId.trim()
         ? params.body.callSessionId.trim().slice(0, 128)
         : `${requestedSessionId}-call-${updatedCallSession.callCount ?? 1}`;
 
@@ -629,10 +633,10 @@ export async function handleStudentConversationHttpPost(params: {
     }
     const sanitizedNudge = nudgeOut.nudgeMessage
       ? sanitizeMessagesForStudentView([nudgeOut.nudgeMessage], {
-          includeCoachHint: true,
-          pendingCallOffer: false,
-          scenarioId: rawScenarioId,
-        })[0]
+        includeCoachHint: true,
+        pendingCallOffer: false,
+        scenarioId: rawScenarioId,
+      })[0]
       : undefined;
     return {
       status: 200,
@@ -768,6 +772,56 @@ export async function handleStudentConversationHttpPost(params: {
       currentHud.wallet = 0;
       currentHud.integ = 20;
       currentHud.panic = Math.min(100, currentHud.panic + clampedApkPanic);
+    } else if (kind === "submit_sim_form") {
+      const parsedForm = SubmitSimFormPayloadSchema.safeParse({
+        submittedFields: params.body.submittedFields,
+      });
+      if (!parsedForm.success) {
+        return {
+          status: 400,
+          body: {
+            ok: false,
+            error:
+              "Metadata pengiriman formulir tidak valid atau mengandung properti terlarang.",
+          },
+        };
+      }
+      if (currentSession.status === "IN_PROGRESS") {
+        const evalOut = evaluateSimFormSubmission(
+          parsedForm.data.submittedFields,
+        );
+        const prevNode = currentHud.currentNode ?? "N1";
+        currentHud.currentNode = evalOut.nextNode;
+        currentHud.turnCount = (currentHud.turnCount ?? 0) + 1;
+        currentHud.turnHistory = [
+          ...(currentHud.turnHistory ?? []),
+          {
+            code: prevNode,
+            i: evalOut.classification === "COMPROMISED" ? "COMPROMISED" : "PROBING",
+          },
+        ];
+        if (evalOut.classification === "COMPROMISED") {
+          currentHud.wallet = 0;
+          currentHud.integ = 20;
+        } else {
+          currentHud.integ = Math.min(currentHud.integ, 75);
+        }
+        currentHud.panic = Math.min(
+          100,
+          currentHud.panic + clampPanicDelta(evalOut.panicDelta),
+        );
+        runtime.syncSession(updatedSession);
+        updatedSession = runtime.finishSession({
+          sessionId: updatedSession.sessionId,
+          classification: evalOut.classification,
+          summary: evalOut.eduSummary,
+        });
+        updatedSession = {
+          ...updatedSession,
+          activeCall: false,
+          pendingCallOffer: false,
+        };
+      }
     } else if (kind === "timeout_call") {
       const timedOutAtIso = new Date().toISOString();
       const trans = transition(
@@ -841,9 +895,28 @@ export async function handleStudentConversationHttpPost(params: {
       kind === "report_contact"
     ) {
       if (currentSession.status === "IN_PROGRESS") {
+        const hasConfirmedApkInstall = Boolean(
+          currentSession.screenContext?.apkInstalledConfirmed,
+        );
         const isAlreadyCompromised =
-          currentHud.wallet === 0 || currentHud.currentNode === "N3C";
-        if (!isAlreadyCompromised) {
+          currentHud.wallet === 0 ||
+          currentHud.currentNode === "N3C" ||
+          hasConfirmedApkInstall;
+        if (isAlreadyCompromised && currentHud.currentNode !== "N3C") {
+          const prevNode = currentHud.currentNode ?? "N1";
+          currentHud.currentNode = "N3C";
+          currentHud.turnCount = (currentHud.turnCount ?? 0) + 1;
+          currentHud.turnHistory = [
+            ...(currentHud.turnHistory ?? []),
+            { code: prevNode, i: "COMPROMISED" },
+          ];
+          currentHud.wallet = 0;
+          currentHud.integ = 20;
+          currentHud.panic = Math.min(
+            100,
+            currentHud.panic + clampPanicDelta(30),
+          );
+        } else if (!isAlreadyCompromised) {
           const trans = transition(
             {
               code: currentHud.currentNode ?? "N1",
@@ -941,8 +1014,8 @@ export async function handleStudentConversationHttpPost(params: {
           : `${requestedSessionId}-call-1`;
       const rawTurnIndex =
         typeof params.body.turnIndex === "number" &&
-        Number.isInteger(params.body.turnIndex) &&
-        params.body.turnIndex >= 0
+          Number.isInteger(params.body.turnIndex) &&
+          params.body.turnIndex >= 0
           ? params.body.turnIndex
           : 0;
       const rawText =
@@ -951,13 +1024,13 @@ export async function handleStudentConversationHttpPost(params: {
           : "";
       const rawVoiceSource: VoiceSourceKind =
         params.body.voiceSource === "tts" ||
-        params.body.voiceSource === "clip" ||
-        params.body.voiceSource === "none"
+          params.body.voiceSource === "clip" ||
+          params.body.voiceSource === "none"
           ? params.body.voiceSource
           : "none";
       const rawFallbackReason =
         typeof params.body.fallbackReason === "string" &&
-        params.body.fallbackReason.trim()
+          params.body.fallbackReason.trim()
           ? params.body.fallbackReason.trim().slice(0, 120)
           : null;
       if (rawText) {
@@ -975,8 +1048,8 @@ export async function handleStudentConversationHttpPost(params: {
     } else if (kind === "coach_notes_opened") {
       const rawIds = Array.isArray(params.body.noteIds)
         ? params.body.noteIds.filter(
-            (v): v is string => typeof v === "string" && v.length <= 128,
-          )
+          (v): v is string => typeof v === "string" && v.length <= 128,
+        )
         : undefined;
       store.markCoachNotesOpened({
         attemptId: requestedSessionId,
@@ -1075,12 +1148,12 @@ export async function handleStudentConversationHttpPost(params: {
     const scammerTimeoutText = trans.ended
       ? resolveScenarioTerminalClosingReply(rawScenarioId, trans.nextNode, "")
       : clampScammerReplyLength(
-          rawScenarioId === "SC-02"
-            ? getScenarioTimeoutFallbackText("SC-02")
-            : (NODES[trans.nextNode].stay?.PROBING?.[0]?.x ??
-                NODES[trans.nextNode].msgs[0]?.x ??
-                getScenarioTimeoutFallbackText("SC-01")),
-        );
+        rawScenarioId === "SC-02"
+          ? getScenarioTimeoutFallbackText("SC-02")
+          : (NODES[trans.nextNode].stay?.PROBING?.[0]?.x ??
+            NODES[trans.nextNode].msgs[0]?.x ??
+            getScenarioTimeoutFallbackText("SC-01")),
+      );
     const scammerTimeoutMsg: ChatMessageRecord = {
       id: `scam-timeout-${Date.now() + 1}`,
       sender: "scammer",
@@ -1101,16 +1174,16 @@ export async function handleStudentConversationHttpPost(params: {
       scammerMessages: [...currentSession.scammerMessages, scammerTimeoutMsg],
       ...(trans.ended
         ? {
-            status: "COMPLETED" as const,
-            activeCall: false,
-            pendingCallOffer: false,
-            endingStatus: {
-              classification: "RISKY" as const,
-              summary:
-                "Batas 6 putaran tercapai sebelum kamu memutus komunikasi secara tegas.",
-              completedAt: nowIso,
-            },
-          }
+          status: "COMPLETED" as const,
+          activeCall: false,
+          pendingCallOffer: false,
+          endingStatus: {
+            classification: "RISKY" as const,
+            summary:
+              "Batas 6 putaran tercapai sebelum kamu memutus komunikasi secara tegas.",
+            completedAt: nowIso,
+          },
+        }
         : {}),
     };
 
@@ -1192,9 +1265,9 @@ export async function handleStudentConversationHttpPost(params: {
   const simIntent = piiCheck.hasSensitiveDisclosure
     ? "COMPROMISED"
     : detectPromptInjectionOrOffTopic(
-          rawStudentText,
-          turnResult.classification.intent,
-        )
+      rawStudentText,
+      turnResult.classification.intent,
+    )
       ? "OUT_OF_BOUNDS"
       : mapEngineIntentToSimIntent(turnResult.classification.intent);
 
@@ -1256,11 +1329,18 @@ export async function handleStudentConversationHttpPost(params: {
   currentHud.penalty = trans.penalty;
   currentHud.turnHistory = trans.hist;
 
+  const aiProposedPanicDelta =
+    typeof turnResult.aiProposal?.panicDelta === "number" &&
+      Number.isFinite(turnResult.aiProposal.panicDelta)
+      ? turnResult.aiProposal.panicDelta
+      : 0;
   const panicDelta = clampPanicDelta(
     simIntent === "COMPROMISED"
       ? 30
       : simIntent === "PROBING"
-        ? 8
+        ? aiProposedPanicDelta > 0
+          ? Math.max(8, aiProposedPanicDelta)
+          : 8
         : simIntent === "SAFE"
           ? -5
           : simIntent === "OUT_OF_BOUNDS"
@@ -1274,10 +1354,10 @@ export async function handleStudentConversationHttpPost(params: {
 
   let clampedPrimaryText = trans.ended
     ? resolveScenarioTerminalClosingReply(
-        rawScenarioId,
-        trans.nextNode,
-        turnResult.scammerMessage.text,
-      )
+      rawScenarioId,
+      trans.nextNode,
+      turnResult.scammerMessage.text,
+    )
     : clampScammerReplyLength(turnResult.scammerMessage.text);
 
   if (
@@ -1298,9 +1378,9 @@ export async function handleStudentConversationHttpPost(params: {
       ? SC02_CANONICAL_DOC_LABEL
       : SC01_CANONICAL_APK_LABEL
     : normalizeSc01AttachmentFilename(
-        turnResult.scammerMessage.attachmentLabel,
-        rawScenarioId,
-      );
+      turnResult.scammerMessage.attachmentLabel,
+      rawScenarioId,
+    );
   const patchedPrimaryMessage: ChatMessageRecord = {
     ...turnResult.scammerMessage,
     text: clampedPrimaryText,
@@ -1350,30 +1430,30 @@ export async function handleStudentConversationHttpPost(params: {
     },
     ...(trans.ended
       ? {
-          status: "COMPLETED" as const,
-          activeCall: false,
-          pendingCallOffer: false,
-          endingStatus:
-            turnResult.nextState.endingStatus ?? {
-              classification: isCompromisedEnd
-                ? ("COMPROMISED" as const)
-                : trans.nextNode === "N4W"
-                  ? ("RISKY" as const)
-                  : ("SAFE" as const),
-              summary: isCompromisedEnd
-                ? "Akun dan perangkat terkompromi karena menuruti permintaan sensitif pengirim."
-                : trans.nextNode === "N4W"
-                  ? trans.penalty
-                    ? "Percakapan diakhiri karena dua balasan beruntun di luar konteks."
-                    : "Batas 6 putaran tercapai sebelum kamu memutus komunikasi secara tegas."
-                  : "Kamu menolak dengan tegas dan menjaga data serta saldo tetap aman.",
-              completedAt: nowCompletedIso,
-            },
-        }
+        status: "COMPLETED" as const,
+        activeCall: false,
+        pendingCallOffer: false,
+        endingStatus:
+          turnResult.nextState.endingStatus ?? {
+            classification: isCompromisedEnd
+              ? ("COMPROMISED" as const)
+              : trans.nextNode === "N4W"
+                ? ("RISKY" as const)
+                : ("SAFE" as const),
+            summary: isCompromisedEnd
+              ? "Akun dan perangkat terkompromi karena menuruti permintaan sensitif pengirim."
+              : trans.nextNode === "N4W"
+                ? trans.penalty
+                  ? "Percakapan diakhiri karena dua balasan beruntun di luar konteks."
+                  : "Batas 6 putaran tercapai sebelum kamu memutus komunikasi secara tegas."
+                : "Kamu menolak dengan tegas dan menjaga data serta saldo tetap aman.",
+            completedAt: nowCompletedIso,
+          },
+      }
       : {
-          status: "IN_PROGRESS" as const,
-          endingStatus: undefined,
-        }),
+        status: "IN_PROGRESS" as const,
+        endingStatus: undefined,
+      }),
   };
 
   if (turnResult.debugTrace) {
@@ -1418,10 +1498,10 @@ export async function handleStudentConversationHttpPost(params: {
   )[0];
   const sanitizedFollowUp = patchedFollowUp
     ? sanitizeMessagesForStudentView([patchedFollowUp], {
-        includeCoachHint: true,
-        pendingCallOffer,
-        scenarioId: rawScenarioId,
-      })[0]
+      includeCoachHint: true,
+      pendingCallOffer,
+      scenarioId: rawScenarioId,
+    })[0]
     : undefined;
 
   let callOpeningText: string | undefined;
@@ -1454,13 +1534,13 @@ export async function handleStudentConversationHttpPost(params: {
       ...(callOpeningText ? { callOpeningText } : {}),
       ...(turnResult.timingProfile
         ? {
-            timingProfile: {
-              primaryDelayMs: turnResult.timingProfile.primaryDelayMs,
-              ...(sanitizedFollowUp && turnResult.timingProfile.followUpDelayMs
-                ? { followUpDelayMs: turnResult.timingProfile.followUpDelayMs }
-                : {}),
-            },
-          }
+          timingProfile: {
+            primaryDelayMs: turnResult.timingProfile.primaryDelayMs,
+            ...(sanitizedFollowUp && turnResult.timingProfile.followUpDelayMs
+              ? { followUpDelayMs: turnResult.timingProfile.followUpDelayMs }
+              : {}),
+          },
+        }
         : {}),
       sessionView: buildStudentSessionView(
         nextSessionState,

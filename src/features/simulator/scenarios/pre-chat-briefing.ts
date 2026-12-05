@@ -1,5 +1,6 @@
 import type { SimMode } from "../../sim/score";
 import type { PreChatBriefingConfig, PreChatBriefingIconKey, ScenarioPackage } from "../engine/types";
+import type { SimulationIdentityCardConfig } from "./form-config-types";
 import { sc01PreChatBriefing } from "./SC-01/pre-chat-config";
 
 export interface ResolvedPreChatBriefingItem {
@@ -19,6 +20,7 @@ export interface ResolvedPreChatBriefingView {
   neutralCardTitle: string;
   neutralCardDescription: string;
   levelBadgeLabel: string;
+  simulationCard?: SimulationIdentityCardConfig;
 }
 
 export function formatRupiahAmount(amount: number): string {
@@ -39,7 +41,7 @@ export function getScenarioPreChatBriefingConfig(
 }
 
 export function resolvePreChatBriefingView(
-  pkg: Pick<ScenarioPackage, "preChatBriefing"> | null | undefined,
+  pkg: Pick<ScenarioPackage, "preChatBriefing" | "formConfiguration"> | null | undefined,
   mode: SimMode,
 ): ResolvedPreChatBriefingView {
   const cfg = getScenarioPreChatBriefingConfig(pkg);
@@ -60,5 +62,8 @@ export function resolvePreChatBriefingView(
     neutralCardTitle: cfg.neutralCardTitle,
     neutralCardDescription: cfg.neutralCardDescription,
     levelBadgeLabel: cfg.levelBadgeLabel,
+    ...(pkg?.formConfiguration?.simulationCard
+      ? { simulationCard: pkg.formConfiguration.simulationCard }
+      : {}),
   };
 }

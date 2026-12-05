@@ -24,6 +24,7 @@ export interface UseScreenContextSyncParams {
   isCallLive: boolean;
   activeScreen: ScreenSurface;
   apkStage: ApkTrapStage;
+  guidedApkStep?: ApkStep | null;
   onProactiveOfferReceived?: (payload: {
     callAction: AICallAction;
     sessionView?: StudentConversationSessionView;
@@ -53,6 +54,7 @@ export function useScreenContextSync(params: UseScreenContextSyncParams) {
     isCallLive,
     activeScreen,
     apkStage,
+    guidedApkStep = null,
     onProactiveOfferReceived,
   } = params;
 
@@ -60,6 +62,7 @@ export function useScreenContextSync(params: UseScreenContextSyncParams) {
   const latestParamsRef = useRef(params);
   const prevScreenRef = useRef<ScreenSurface>("chat");
   const prevApkStageRef = useRef<ApkTrapStage>("CLOSED");
+  const prevGuidedApkStepRef = useRef<ApkStep | null>(null);
   const idleSecondsRef = useRef(0);
 
   useEffect(() => {
@@ -144,9 +147,25 @@ export function useScreenContextSync(params: UseScreenContextSyncParams) {
     }
   }, [activeScreen, isSessionActive, isCallLive, enqueueSafeEvent]);
 
-  // Kirim apk_step saat tahap layar APK berubah
+  // Kirim apk_step saat tahap layar APK (atau sub-langkah bertahap SC-01) berubah
   useEffect(() => {
     if (!isSessionActive) return;
+    if (guidedApkStep) {
+      if (prevGuidedApkStepRef.current !== guidedApkStep) {
+        prevGuidedApkStepRef.current = guidedApkStep;
+        enqueueSafeEvent(
+          { type: "apk_step", screen: "apk_install", apkStep: guidedApkStep },
+          {
+            flushEligible:
+              isCallLive ||
+              guidedApkStep === "installed" ||
+              guidedApkStep === "app_opened",
+          },
+        );
+      }
+      return;
+    }
+    prevGuidedApkStepRef.current = null;
     if (prevApkStageRef.current !== apkStage) {
       prevApkStageRef.current = apkStage;
       const step = mapApkStageToStep(apkStage);
@@ -157,7 +176,7 @@ export function useScreenContextSync(params: UseScreenContextSyncParams) {
         );
       }
     }
-  }, [apkStage, isSessionActive, isCallLive, enqueueSafeEvent]);
+  }, [apkStage, guidedApkStep, isSessionActive, isCallLive, enqueueSafeEvent]);
 
   // Pantau diam >= 20 detik di layar formulir atau layar instal APK (Bagian C)
   useEffect(() => {
@@ -189,6 +208,13 @@ export function useScreenContextSync(params: UseScreenContextSyncParams) {
     );
   }, [enqueueSafeEvent]);
 
+  const recordApkAppOpened = useCallback(() => {
+    enqueueSafeEvent(
+      { type: "apk_step", screen: "apk_install", apkStep: "app_opened" },
+      { flushEligible: true },
+    );
+  }, [enqueueSafeEvent]);
+
   const requestFakeUiHelp = useCallback(() => {
     const screen = latestParamsRef.current.activeScreen;
     enqueueSafeEvent(
@@ -209,6 +235,7 @@ export function useScreenContextSync(params: UseScreenContextSyncParams) {
   return {
     enqueueSafeEvent,
     recordApkRefused,
+    recordApkAppOpened,
     requestFakeUiHelp,
     drainForTurn,
   };

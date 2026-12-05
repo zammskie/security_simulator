@@ -1,7 +1,13 @@
 import type { ScenarioPackage } from "../../engine/types";
+import { sc02FormConfig } from "./form-config";
 import { sc02PreChatBriefing } from "./pre-chat-config";
 
 export { sc02ConversationNodes, sc02OpeningMessage } from "./conversation";
+export {
+  SC02_FIXED_SIMULATION_NOTICE,
+  sc02FormConfig,
+  sc02SimulationIdentityCard,
+} from "./form-config";
 export { sc02CustomIntentRules } from "./intent-rules";
 export {
   SC02_INITIAL_WALLET_BALANCE,
@@ -22,6 +28,7 @@ export const scenarioSC02: ScenarioPackage = {
   estimatedMinutes: 8,
   iconKey: "graduation_cap",
   preChatBriefing: sc02PreChatBriefing,
+  formConfiguration: sc02FormConfig,
   learningObjectives: [
     "Mengenali teknik penyamaran identitas (impersonation) yang mencatut nama guru atau staf sekolah.",
     "Memahami bagaimana penipu memanfaatkan rasa sungkan terhadap otoritas sekolah dan tenggat waktu sempit.",

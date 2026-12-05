@@ -223,6 +223,7 @@ export function SimulatorMessageFeed({
   mobileOptionsSlot,
   onInspectSenderProfile,
   onOpenAttachmentFile,
+  onOpenSimForm,
   onInspectAttachmentFile,
   onInspectLink,
   onRejectCall,
@@ -273,6 +274,7 @@ export function SimulatorMessageFeed({
   mobileOptionsSlot?: ReactNode;
   onInspectSenderProfile?: () => void;
   onOpenAttachmentFile?: (filename: string) => void;
+  onOpenSimForm?: () => void;
   onInspectAttachmentFile?: (filename: string) => void;
   onInspectLink?: () => void;
   onRejectCall?: () => void;
@@ -1339,6 +1341,19 @@ export function SimulatorMessageFeed({
                               </p>
                             </div>
                           </div>
+
+                          {onOpenSimForm && (
+                            <button
+                              type="button"
+                              data-open-sim-form-btn="true"
+                              disabled={!isSessionActive}
+                              onClick={onOpenSimForm}
+                              className="mt-2.5 inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-3 py-2 text-xs font-bold text-brand-ink transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-55"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>Buka Formulir</span>
+                            </button>
+                          )}
 
                           <button
                             type="button"

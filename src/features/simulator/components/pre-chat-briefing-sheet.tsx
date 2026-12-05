@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Shield, Smartphone, Wallet } from "lucide-react";
 import type { PreChatBriefingIconKey } from "../engine/types";
 import type { ResolvedPreChatBriefingView } from "../scenarios/pre-chat-briefing";
+import { SimulationDataCard } from "./simulation-data-card";
 
 function BriefingLineIcon({ icon }: { icon: PreChatBriefingIconKey }) {
   switch (icon) {
@@ -121,6 +122,10 @@ export function PreChatBriefingSheet({
         <div className="mt-5 rounded-2xl border border-line bg-surface-2 px-4 py-3">
           <p className="text-sm font-bold leading-snug text-fg">{view.goalText}</p>
         </div>
+
+        {view.simulationCard && (
+          <SimulationDataCard variant="briefing" config={view.simulationCard} />
+        )}
 
         <p className="mt-3.5 text-xs leading-relaxed text-fg-muted">
           {view.modeFootnote}

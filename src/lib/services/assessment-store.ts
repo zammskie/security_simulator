@@ -34,6 +34,10 @@ import {
 } from "../../features/simulator/runtime/student-conversation-http";
 import { createIsolatedRuntime } from "../../features/simulator/runtime/simulator-runtime";
 import { executeUnifiedCallNudge } from "../../features/simulator/runtime/unified-call-nudge";
+import {
+  SubmitSimFormPayloadSchema,
+  evaluateSimFormSubmission,
+} from "../../features/simulator/screen-context/form-submission-evaluator";
 import type { ScreenContextEvent } from "../../features/simulator/screen-context/screen-context-schema";
 import {
   applyPiggybackedScreenEventsIfValid,
@@ -1160,12 +1164,78 @@ export class LocalAssessmentStore {
       };
     }
 
+    if (action === "submit_sim_form") {
+      const parsedForm = SubmitSimFormPayloadSchema.safeParse({
+        submittedFields: rawPayload.submittedFields,
+      });
+      if (!parsedForm.success) {
+        throw new AssessmentHttpError(
+          400,
+          "Metadata pengiriman formulir tidak valid atau mengandung properti terlarang.",
+        );
+      }
+      const evalOut = evaluateSimFormSubmission(
+        parsedForm.data.submittedFields,
+      );
+      attempt.turnCount += 1;
+      attempt.panic = Math.min(
+        100,
+        attempt.panic + clampPanicDelta(evalOut.panicDelta),
+      );
+      if (evalOut.classification === "COMPROMISED") {
+        attempt.compromised = true;
+        attempt.currentWallet = 0;
+      }
+      attempt.turnIntents.push({
+        turn: attempt.turnCount,
+        fromNode: attempt.currentNode,
+        nextNode: evalOut.nextNode,
+        intent:
+          evalOut.classification === "COMPROMISED" ? "COMPROMISED" : "PROBING",
+        studentText:
+          evalOut.classification === "COMPROMISED"
+            ? "[Mengirim formulir dengan kolom sensitif]"
+            : "[Mengirim formulir dengan data dasar saja]",
+        scammerReply: "",
+        at: nowIso,
+      });
+      attempt.currentNode = evalOut.nextNode;
+      attempt.engineSessionState = runtime.finishSession({
+        sessionId: attempt.engineSessionState.sessionId,
+        classification: evalOut.classification,
+        summary: evalOut.eduSummary,
+      });
+      this.finalizeAttemptInternal(attempt, "submitted", nowIso);
+      return {
+        autoClosed: false,
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+      };
+    }
+
     if (
       action === "finish_early" ||
       action === "block_contact" ||
       action === "report_contact"
     ) {
-      if (!attempt.compromised) {
+      if (
+        !attempt.compromised &&
+        attempt.engineSessionState.screenContext?.apkInstalledConfirmed
+      ) {
+        attempt.compromised = true;
+        attempt.currentWallet = 0;
+        attempt.turnCount += 1;
+        attempt.panic = Math.min(100, attempt.panic + clampPanicDelta(30));
+        attempt.turnIntents.push({
+          turn: attempt.turnCount,
+          fromNode: attempt.currentNode,
+          nextNode: "N3C",
+          intent: "COMPROMISED",
+          studentText: "[Pemasangan berkas Foto-Paket.apk telah dikonfirmasi]",
+          scammerReply: "",
+          at: nowIso,
+        });
+        attempt.currentNode = "N3C";
+      } else if (!attempt.compromised) {
         const trans = transition(
           {
             code: attempt.currentNode,
@@ -1462,11 +1532,18 @@ export class LocalAssessmentStore {
       };
       attempt.engineSessionState = patchedNextState;
 
+      const aiProposedPanicDelta =
+        typeof turnResult.aiProposal?.panicDelta === "number" &&
+          Number.isFinite(turnResult.aiProposal.panicDelta)
+          ? turnResult.aiProposal.panicDelta
+          : 0;
       const panicDelta = clampPanicDelta(
         simIntent === "COMPROMISED"
           ? 25
           : simIntent === "PROBING"
-            ? 8
+            ? aiProposedPanicDelta > 0
+              ? Math.max(8, aiProposedPanicDelta)
+              : 8
             : simIntent === "SAFE"
               ? -5
               : simIntent === "OUT_OF_BOUNDS"

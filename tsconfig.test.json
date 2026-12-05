@@ -18,8 +18,12 @@
     "src/features/simulator/screen-context/**/*.ts",
     "src/features/simulator/scenarios/**/*.ts",
     "src/features/simulator/components/attachment-trap-card.tsx",
+    "src/features/simulator/components/pre-chat-briefing-sheet.tsx",
+    "src/features/simulator/components/simulation-data-card.tsx",
+    "src/features/simulator/components/simulated-data-form-stage.tsx",
     "src/features/simulator/__tests__/**/*.ts",
     "src/features/sim/**/*.ts",
+    "src/features/sim/apk-guided-step-view.tsx",
     "src/features/sim/apk-trap-modal.tsx",
     "src/features/sim/incoming-call-banner.tsx"
   ]
