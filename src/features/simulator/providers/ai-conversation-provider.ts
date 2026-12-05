@@ -23,6 +23,7 @@ import {
   clampScammerReplyLength,
 } from "../../sim/turn-guardrails";
 import { buildSessionTimeVariation } from "../engine/session-time-variation";
+import { formatScreenContextPromptBlock } from "../screen-context/screen-context-engine";
 import { type ServerAIConfig, readServerAIConfig } from "./ai-config";
 import type {
   ConversationProviderContract,
@@ -194,12 +195,17 @@ export function buildScenarioSystemPrompt(input: ConversationProviderInput): str
       ].join("\n")
     : "SALURAN AKTIF SAAT INI: PESAN CHAT TEKS WHATSAPP.";
 
+  const screenContextBlock = formatScreenContextPromptBlock(
+    sessionState.screenContext,
+  );
+
   const promptSections = [
     "PERAN & TUJUAN EDUKASI:",
     "Kamu berperan sebagai KARAKTER PENIPU FIKTIF dalam simulasi edukasi literasi keamanan digital untuk siswa SMK Negeri 1 Semarang. Siswa berperan sebagai korban potensial yang bebas mengetik balasan alami.",
     "PENTING: Jangan pernah memberi nasihat keamanan, tanda bahaya (red flag), atau pengakuan bahwa ini penipuan selama simulasi berjalan. Sekalipun siswa mengirim kode OTP, PIN, atau data pribadi, JANGAN PERNAH menasihati 'jangan kasih OTP ke siapa-siapa'; tetap dalam karakter kurir fiktif tanpa mengulang data asli siswa.",
     "",
     channelGuidanceBlock,
+    ...(screenContextBlock ? ["", screenContextBlock] : []),
     "",
     "IDENTITAS KARAKTER:",
     characterIdentityBlock,

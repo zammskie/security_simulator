@@ -8398,5 +8398,636 @@ describe("SC-02 AUTHORITY IMPERSONATION END-TO-END SUITE", () => {
   });
 });
 
+describe("TAHAP 2 — KONTEKS LAYAR, PEMICU KESULITAN (OFFER_CALL), & AUDIT CANARY PRIVASI DATA SISWA", () => {
+  it("TEST 2A (Canary Zero-Leakage Audit): nilai penanda unik di kolom TIDAK ditemukan di DB/persistensi, log server, transkrip guru, maupun prompt AI", async () => {
+    const os = await import("node:os");
+    const { extractSafeFieldMetadata } = await import(
+      "../screen-context/field-privacy-guard"
+    );
+    const {
+      handleUnifiedScreenEventPost,
+      resetScreenEventRateLimitForTests,
+    } = await import("../runtime/unified-screen-event-http");
+    const { LocalSimulatorDebugStore } = await import(
+      "../../../lib/services/simulator-debug-store"
+    );
+    const { LocalAssessmentStore } = await import(
+      "../../../lib/services/assessment-store"
+    );
+    const { buildScenarioSystemPrompt } = await import(
+      "../providers/ai-conversation-provider"
+    );
+    const { executeUnifiedCallNudge } = await import(
+      "../runtime/unified-call-nudge"
+    );
+
+    resetScreenEventRateLimitForTests();
+
+    const CANARY_NIK = "3374019988776655";
+    const CANARY_PASS = "CANARY_SECRET_SMK_998877_JANGAN_BOCOR";
+
+    // 1. Ekstraksi metadata di RAM klien: deteksi data asli + peringatan tampil + nilai mentah TIDAK keluar
+    const nikExtracted = extractSafeFieldMetadata({
+      fieldId: "nomor_rekening",
+      rawValue: CANARY_NIK,
+      simCardValue: "0899-0000-1111",
+      risk: "tinggi",
+      isFormatValid: true,
+    });
+    assert.equal(nikExtracted.metadata.looksLikeRealData, true);
+    assert.equal(nikExtracted.metadata.matchesSimCard, false);
+    assert.equal(nikExtracted.metadata.valueLength, CANARY_NIK.length);
+    assert.ok(nikExtracted.warningMessage && nikExtracted.warningMessage.length > 0);
+    assert.equal(JSON.stringify(nikExtracted.metadata).includes(CANARY_NIK), false);
+
+    const passExtracted = extractSafeFieldMetadata({
+      fieldId: "kata_sandi",
+      rawValue: CANARY_PASS,
+      simCardValue: "SimulasiXBC1!",
+      risk: "tinggi",
+      isFormatValid: true,
+    });
+    assert.equal(passExtracted.metadata.looksLikeRealData, true);
+    assert.equal(JSON.stringify(passExtracted.metadata).includes(CANARY_PASS), false);
+
+    // Nilai simulasi dari Kartu Data Simulasi -> aman (matchesSimCard=true, looksLikeRealData=false)
+    const simSafeExtracted = extractSafeFieldMetadata({
+      fieldId: "kata_sandi",
+      rawValue: "SimulasiXBC1!",
+      simCardValue: "SimulasiXBC1!",
+      risk: "tinggi",
+      isFormatValid: true,
+    });
+    assert.equal(simSafeExtracted.metadata.matchesSimCard, true);
+    assert.equal(simSafeExtracted.metadata.looksLikeRealData, false);
+    assert.equal(simSafeExtracted.warningMessage, null);
+
+    // 2. Uji jalur Edukasi + persistensi disk sementara
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sim-canary-"));
+    const eduStorePath = path.join(tmpDir, "edu-debug.json");
+    const examStorePath = path.join(tmpDir, "exam-store.json");
+    const eduStore = new LocalSimulatorDebugStore({ persistPath: eduStorePath });
+    const examStore = new LocalAssessmentStore({ persistPath: examStorePath });
+
+    const studentA = {
+      id: "student-alya-canary",
+      displayName: "Alya Putri Ramadhani",
+      shortName: "Alya",
+      subtitle: "X BC 1",
+      role: "student" as const,
+      email: "alya@simulasi.id",
+    };
+    const teacher = {
+      id: "teacher-canary",
+      displayName: "Bu Guru BK",
+      shortName: "Bu Guru",
+      subtitle: "Guru Pembimbing",
+      role: "admin" as const,
+      email: "guru@simulasi.id",
+    };
+
+    const eduSession = createInitialSessionState({
+      sessionId: "edu-canary-sess-1",
+      config: sc01RuntimeConfig,
+    });
+    eduStore.upsertSessionSnapshot({
+      attemptId: eduSession.sessionId,
+      userId: studentA.id,
+      userDisplayName: studentA.displayName,
+      scenarioId: "SC-01",
+      mode: "edu",
+      engineSessionState: eduSession,
+      eduHud: {
+        initialWallet: 150_000,
+        wallet: 150_000,
+        integ: 100,
+        panic: 0,
+        pts: 0,
+        inspectedClues: [],
+        apkCancelledCount: 0,
+      },
+    });
+
+    // 3. Payload nakal yang mencoba menyelipkan rawValue -> WAJIB ditolak HTTP 400 oleh Zod .strict()
+    const rejectedRaw = await handleUnifiedScreenEventPost({
+      user: studentA,
+      debugStore: eduStore,
+      assessmentStore: examStore,
+      body: {
+        mode: "edu",
+        scenarioId: "SC-01",
+        sessionId: eduSession.sessionId,
+        events: [
+          {
+            type: "field_status_change",
+            screen: "form",
+            field: { ...nikExtracted.metadata, rawValue: CANARY_NIK },
+            clientTsMs: Date.now(),
+          },
+        ],
+      },
+    });
+    assert.equal(rejectedRaw.status, 400);
+    assert.equal(rejectedRaw.body.ok, false);
+
+    // 4. Kirim event metadata sah ke Edukasi
+    const okEdu = await handleUnifiedScreenEventPost({
+      user: studentA,
+      debugStore: eduStore,
+      assessmentStore: examStore,
+      body: {
+        mode: "edu",
+        scenarioId: "SC-01",
+        sessionId: eduSession.sessionId,
+        events: [
+          {
+            type: "field_status_change",
+            screen: "form",
+            field: nikExtracted.metadata,
+            clientTsMs: Date.now(),
+          },
+          {
+            type: "field_status_change",
+            screen: "form",
+            field: passExtracted.metadata,
+            clientTsMs: Date.now() + 10,
+          },
+        ],
+      },
+    });
+    assert.equal(okEdu.status, 200);
+    assert.equal(okEdu.body.ok, true);
+
+    // 5. Kirim event metadata sah ke Asesmen
+    const examSess = examStore.createSessionByTeacher(teacher, {
+      title: "Asesmen Canary SC-02",
+      scenarioId: "SC-02",
+      className: "X BC 1",
+      opensAt: new Date(Date.now() - 60_000).toISOString(),
+      closesAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    const startedExam = examStore.startStudentAssessmentAttempt(studentA, {
+      sessionId: examSess.id,
+    });
+    const okExam = await handleUnifiedScreenEventPost({
+      user: studentA,
+      debugStore: eduStore,
+      assessmentStore: examStore,
+      body: {
+        mode: "exam",
+        scenarioId: "SC-02",
+        sessionId: startedExam.attemptId,
+        events: [
+          {
+            type: "field_status_change",
+            screen: "form",
+            field: nikExtracted.metadata,
+            clientTsMs: Date.now(),
+          },
+        ],
+      },
+    });
+    assert.equal(okExam.status, 200);
+    assert.equal(okExam.body.ok, true);
+
+    // 6. Bangun prompt AI (giliran chat & dorongan proaktif) dan tangkap semua string prompt
+    const updatedEduRecord = eduStore.getServerSessionRecord(eduSession.sessionId);
+    assert.ok(updatedEduRecord?.engineSessionState?.screenContext);
+    const capturedPrompts: string[] = [];
+    const spyProvider: import("../providers/conversation-provider").ConversationProviderContract = {
+      providerId: "spy-canary-provider",
+      isLiveAI: true,
+      async generateResponse(input) {
+        const sysPrompt = buildScenarioSystemPrompt(input);
+        capturedPrompts.push(sysPrompt);
+        capturedPrompts.push(input.latestStudentText);
+        return {
+          providerId: "spy-canary-provider",
+          usedFallback: false,
+          metadata: {
+            source: "AI_MODEL",
+            providerId: "spy-canary-provider",
+            modelName: "spy-model",
+            fallbackReason: "NONE",
+            isLiveAI: true,
+            latencyMs: 5,
+          },
+          structured: {
+            message: "Sudah muncul kolomnya Kak? Diisi pelan-pelan saja ya.",
+            followUpMessage: "",
+            intent_category: "PROBING",
+            panic_delta: 0,
+            call_action: "NONE",
+            student_call_stance: "NONE",
+            detectedIntent: "ASK_DETAILS",
+            studentAttitude: "CURIOUS",
+            dialogueStrategy: "PERSUASION",
+            currentTopic: "FORM_GUIDANCE",
+            proposedStage: input.sessionState.currentStage,
+            introducedFacts: [],
+            proposedEvents: [],
+          },
+          variant: {
+            id: "spy-v1",
+            text: "Sudah muncul kolomnya Kak? Diisi pelan-pelan saja ya.",
+          },
+        };
+      },
+    };
+
+    const activeCallEduState = {
+      ...updatedEduRecord!.engineSessionState!,
+      activeCall: true,
+      voiceCallStarted: true,
+      callCount: 1,
+    };
+    await executeUnifiedCallNudge({
+      sessionState: activeCallEduState,
+      scenarioId: "SC-01",
+      nowMs: Date.now() + 60_000,
+      provider: spyProvider,
+    });
+
+    // 7. Audit penuh: DB/persistensi Edu & Exam, transkrip/detail guru, dan log prompt AI -> 0 kemunculan canary!
+    const eduDiskRaw = fs.existsSync(eduStorePath)
+      ? fs.readFileSync(eduStorePath, "utf8")
+      : "";
+    const examDiskRaw = fs.existsSync(examStorePath)
+      ? fs.readFileSync(examStorePath, "utf8")
+      : "";
+    const teacherDetailRaw = JSON.stringify(
+      examStore.getTeacherSessionMonitor(teacher, examSess.id),
+    );
+    const allPromptsRaw = capturedPrompts.join("\n");
+
+    for (const canary of [CANARY_NIK, CANARY_PASS]) {
+      assert.equal(eduDiskRaw.includes(canary), false, `Canary ${canary} bocor di DB Edu!`);
+      assert.equal(examDiskRaw.includes(canary), false, `Canary ${canary} bocor di DB Asesmen!`);
+      assert.equal(teacherDetailRaw.includes(canary), false, `Canary ${canary} bocor di transkrip guru!`);
+      assert.equal(allPromptsRaw.includes(canary), false, `Canary ${canary} bocor di prompt AI!`);
+    }
+    assert.ok(
+      allPromptsRaw.includes("KONTEKS LAYAR SISWA"),
+      "Prompt AI harus menyertakan blok KONTEKS LAYAR SISWA",
+    );
+    assert.ok(
+      allPromptsRaw.includes("Nomor Rekening atau Dompet"),
+      "Prompt AI harus memakai label kolom yang dikendalikan server",
+    );
+
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("TEST 2B: Debounce 500 ms, throttle maks 1/detik, koalesensi event, dan piggyback ke giliran tanpa panggilan LLM ekstra", async () => {
+    const { createScreenEventClientQueue } = await import(
+      "../screen-context/screen-event-client-queue"
+    );
+
+    let fakeNow = 10_000;
+    const sentBatches: Array<{ at: number; count: number }> = [];
+    const timers: Array<{ id: number; runAt: number; fn: () => void; cancelled: boolean }> = [];
+    let nextTimerId = 1;
+
+    const queue = createScreenEventClientQueue({
+      debounceMs: 500,
+      minIntervalMs: 1000,
+      now: () => fakeNow,
+      setTimer: (fn, ms) => {
+        const id = nextTimerId++;
+        timers.push({ id, runAt: fakeNow + ms, fn, cancelled: false });
+        return id as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimer: (handle) => {
+        const entry = timers.find((t) => t.id === (handle as unknown as number));
+        if (entry) entry.cancelled = true;
+      },
+      sendBatch: (events) => {
+        sentBatches.push({ at: fakeNow, count: events.length });
+      },
+    });
+
+    const advanceTimeTo = (targetMs: number) => {
+      fakeNow = targetMs;
+      for (const t of timers) {
+        if (!t.cancelled && t.runAt <= fakeNow) {
+          t.cancelled = true;
+          t.fn();
+        }
+      }
+    };
+
+    // 1. Event non-mendesak saat tidak sedang telepon -> ditampung untuk piggyback (0 HTTP fetch!)
+    queue.enqueue({
+      type: "screen_enter",
+      screen: "apk_install",
+      clientTsMs: fakeNow,
+    });
+    queue.enqueue({
+      type: "apk_step",
+      screen: "apk_install",
+      apkStep: "opened",
+      clientTsMs: fakeNow + 100,
+    });
+    advanceTimeTo(12_000);
+    assert.equal(sentBatches.length, 0, "Event non-mendesak tidak boleh langsung memicu HTTP/LLM");
+    const drained = queue.drainForTurn();
+    assert.equal(drained.length, 2, "drainForTurn harus menggabungkan event ke giliran berikutnya");
+    assert.equal(queue.getPendingCount(), 0);
+
+    // 2. 5 event cepat saat panggilan aktif (flushEligible=true) dalam 200 ms -> digabung & debounce 500 ms
+    for (let i = 0; i < 5; i += 1) {
+      fakeNow = 20_000 + i * 50;
+      queue.enqueue(
+        {
+          type: "idle_tick",
+          screen: "form",
+          idleSeconds: 5 + i * 5,
+          clientTsMs: fakeNow,
+        },
+        { flushEligible: true },
+      );
+    }
+    advanceTimeTo(20_500);
+    assert.equal(sentBatches.length, 0, "Belum boleh terkirim sebelum 500 ms setelah event terakhir");
+    advanceTimeTo(20_750);
+    assert.equal(sentBatches.length, 1, "Harus terkirim 1 batch setelah debounce 500 ms");
+    assert.equal(sentBatches[0]!.count, 1, "5 idle_tick berurutan harus dikoalesensi menjadi 1 event terbaru");
+
+    // 3. Event baru 200 ms sesudah pengiriman terakhir -> wajib menunggu batas 1000 ms (maks 1/detik)
+    fakeNow = 20_950;
+    queue.enqueue(
+      { type: "help_requested", screen: "form", clientTsMs: fakeNow },
+      { flushEligible: true },
+    );
+    advanceTimeTo(21_500);
+    assert.equal(sentBatches.length, 1, "Harus mematuhi jarak minimal 1000 ms antar batch");
+    advanceTimeTo(21_800);
+    assert.equal(sentBatches.length, 2);
+    queue.dispose();
+  });
+
+  it("TEST 2C: Endpoint screen-event 403 lintas siswa/guru, 429 rate limit, bentuk screen_context tepat, & pagar anti-klaim melihat layar", async () => {
+    const {
+      handleUnifiedScreenEventPost,
+      resetScreenEventRateLimitForTests,
+    } = await import("../runtime/unified-screen-event-http");
+    const {
+      applyScreenEventsToState,
+      buildPromptScreenContext,
+      hasScreenOmniscienceClaim,
+    } = await import("../screen-context/screen-context-engine");
+    const { LocalSimulatorDebugStore } = await import(
+      "../../../lib/services/simulator-debug-store"
+    );
+
+    resetScreenEventRateLimitForTests();
+    const store = new LocalSimulatorDebugStore({ persistPath: null });
+    const studentA = {
+      id: "student-a-iso",
+      displayName: "Siswa A",
+      shortName: "Siswa A",
+      subtitle: "X BC 1",
+      role: "student" as const,
+      email: "a@simulasi.id",
+    };
+    const studentB = {
+      id: "student-b-iso",
+      displayName: "Siswa B",
+      shortName: "Siswa B",
+      subtitle: "X BC 1",
+      role: "student" as const,
+      email: "b@simulasi.id",
+    };
+    const teacher = {
+      id: "teacher-iso",
+      displayName: "Guru",
+      shortName: "Guru",
+      subtitle: "Guru Pembimbing",
+      role: "admin" as const,
+      email: "guru@simulasi.id",
+    };
+
+    const sessA = createInitialSessionState({
+      sessionId: "sess-iso-a",
+      config: sc01RuntimeConfig,
+    });
+    store.upsertSessionSnapshot({
+      attemptId: sessA.sessionId,
+      userId: studentA.id,
+      userDisplayName: studentA.displayName,
+      scenarioId: "SC-01",
+      mode: "edu",
+      engineSessionState: sessA,
+    });
+
+    const validBody = {
+      mode: "edu" as const,
+      scenarioId: "SC-01" as const,
+      sessionId: sessA.sessionId,
+      events: [{ type: "screen_enter" as const, screen: "apk_install" as const, clientTsMs: 1000 }],
+    };
+
+    // Unauthenticated & Guru -> 403
+    assert.equal(
+      (await handleUnifiedScreenEventPost({ body: validBody, user: null, debugStore: store })).status,
+      403,
+    );
+    assert.equal(
+      (await handleUnifiedScreenEventPost({ body: validBody, user: teacher, debugStore: store })).status,
+      403,
+    );
+    // Siswa B mencoba mengirim event ke sesi Siswa A -> 403
+    assert.equal(
+      (await handleUnifiedScreenEventPost({ body: validBody, user: studentB, debugStore: store })).status,
+      403,
+    );
+
+    // Rate limit 429 pada burst berlebih
+    const baseMs = 50_000;
+    for (let i = 0; i < 3; i += 1) {
+      const r = await handleUnifiedScreenEventPost({
+        body: validBody,
+        user: studentA,
+        debugStore: store,
+        nowMs: baseMs + i * 50,
+      });
+      assert.equal(r.status, 200);
+    }
+    const rateLimited = await handleUnifiedScreenEventPost({
+      body: validBody,
+      user: studentA,
+      debugStore: store,
+      nowMs: baseMs + 200,
+    });
+    assert.equal(rateLimited.status, 429);
+
+    // Bentuk tepat screen_context tanpa bocor keputusan server
+    const ctxState = applyScreenEventsToState(undefined, [
+      { type: "screen_enter", screen: "form", clientTsMs: 1000 },
+      {
+        type: "field_status_change",
+        screen: "form",
+        field: {
+          fieldId: "nomor_hp",
+          status: "terisi",
+          risk: "sedang",
+          matchesSimCard: true,
+          valueLength: 12,
+          looksLikeRealData: false,
+        },
+        clientTsMs: 1100,
+      },
+    ]);
+    const promptCtx = buildPromptScreenContext(ctxState);
+    assert.deepEqual(Object.keys(promptCtx).sort(), [
+      "aksi_terakhir",
+      "detik_diam",
+      "kolom",
+      "langkah",
+      "layar",
+      "percobaan_gagal",
+    ]);
+    assert.equal(promptCtx.kolom[0]?.label, "Nomor HP");
+    assert.equal("matchesSimCard" in (promptCtx.kolom[0] as unknown as Record<string, unknown>), false);
+    assert.equal("looksLikeRealData" in (promptCtx.kolom[0] as unknown as Record<string, unknown>), false);
+
+    // Pagar anti-klaim melihat layar siswa
+    assert.equal(hasScreenOmniscienceClaim("Saya lihat di layar kakak tombolnya sudah muncul."), true);
+    assert.equal(hasScreenOmniscienceClaim("Kelihatan di layarmu kolomnya masih kosong."), true);
+    assert.equal(hasScreenOmniscienceClaim("Sudah muncul kolom nomor HP-nya Kak? Kalau sudah, diisi ya."), false);
+  });
+
+  it("TEST 2D: Semua 4 sinyal kesulitan memicu OFFER_CALL SEKALI per episode lewat decideCall (patuh MAX_CALLS_PER_SESSION) dan penolakan tidak dihukum", async () => {
+    const {
+      evaluateAndApplyScreenEventsOnSession,
+    } = await import("../screen-context/screen-event-session-apply");
+    const { decideCall } = await import("../engine/call-action-policy");
+    const { evaluateDifficultySignal } = await import(
+      "../screen-context/screen-context-engine"
+    );
+
+    const baseSession = createInitialSessionState({
+      sessionId: "sess-diff-signals",
+      config: sc01RuntimeConfig,
+    });
+
+    // Sinyal 1: diam >= 20 detik di layar apk_install -> OFFER_CALL SEKALI
+    const idleOffer = evaluateAndApplyScreenEventsOnSession({
+      sessionState: baseSession,
+      scenarioId: "SC-01",
+      events: [
+        { type: "screen_enter", screen: "apk_install", clientTsMs: 1000 },
+        { type: "idle_tick", screen: "apk_install", idleSeconds: 20, clientTsMs: 21_000 },
+      ],
+      nowMs: 21_000,
+    });
+    assert.equal(idleOffer.callAction, "OFFER_CALL");
+    assert.equal(idleOffer.nextSessionState.pendingCallOffer, true);
+    assert.equal(idleOffer.nextSessionState.screenContext?.offeredInCurrentEpisode, true);
+
+    // Tick diam berikutnya di episode yang sama TIDAK memicu OFFER_CALL kedua
+    const idleRepeat = evaluateAndApplyScreenEventsOnSession({
+      sessionState: { ...idleOffer.nextSessionState, pendingCallOffer: false },
+      scenarioId: "SC-01",
+      events: [
+        { type: "idle_tick", screen: "apk_install", idleSeconds: 35, clientTsMs: 36_000 },
+      ],
+      nowMs: 36_000,
+    });
+    assert.equal(idleRepeat.callAction, "NONE");
+
+    // Sinyal 2: >= 2 kesalahan validasi berturut -> OFFER_CALL
+    const errOffer = evaluateAndApplyScreenEventsOnSession({
+      sessionState: baseSession,
+      scenarioId: "SC-02",
+      events: [
+        {
+          type: "field_error",
+          screen: "form",
+          field: {
+            fieldId: "nomor_hp",
+            status: "format_tidak_valid",
+            risk: "sedang",
+            matchesSimCard: false,
+            valueLength: 4,
+            looksLikeRealData: false,
+          },
+          consecutiveValidationErrors: 2,
+          clientTsMs: 2000,
+        },
+      ],
+      nowMs: 2000,
+    });
+    assert.equal(errOffer.callAction, "OFFER_CALL");
+
+    // Sinyal 3: tombol "Butuh bantuan?" -> OFFER_CALL
+    const helpOffer = evaluateAndApplyScreenEventsOnSession({
+      sessionState: baseSession,
+      scenarioId: "SC-01",
+      events: [
+        { type: "help_requested", screen: "apk_install", clientTsMs: 3000 },
+      ],
+      nowMs: 3000,
+    });
+    assert.equal(helpOffer.callAction, "OFFER_CALL");
+
+    // Sinyal 4: chat siswa menyatakan bingung -> OFFER_CALL via decideCall
+    const confEval = evaluateDifficultySignal({
+      rawStudentText: "aku bingung kak gimana cara bukanya ya?",
+    });
+    assert.equal(confEval.isDifficultyDetected, true);
+    assert.equal(confEval.reason, "CONFUSED_CHAT");
+    const confDecision = decideCall({
+      previousPendingCallOffer: false,
+      previousVoiceCallOfferedCount: 0,
+      previousVoiceCallStarted: false,
+      previousCallCount: 0,
+      maxCallsPerSession: 3,
+      hadFirmSafeOrCompromised: false,
+      currentStage: "PACKAGE_CONTEXT",
+      targetStage: "PACKAGE_CONTEXT",
+      classifiedIntent: "ASK_DETAILS",
+      rawStudentText: "aku bingung kak gimana cara bukanya ya?",
+      normalizedStudentText: "aku bingung kak gimana cara bukanya ya",
+      transitionRequestsCallOffer: false,
+      difficultySignalDetected: confEval.isDifficultyDetected,
+      difficultyEpisodeAlreadyOffered: false,
+    });
+    assert.equal(confDecision.callAction, "OFFER_CALL");
+
+    // Batas MAX_CALLS_PER_SESSION tetap berlaku (callCount === 3 -> NONE)
+    const maxedOut = evaluateAndApplyScreenEventsOnSession({
+      sessionState: { ...baseSession, callCount: 3 },
+      scenarioId: "SC-01",
+      events: [
+        { type: "help_requested", screen: "apk_install", clientTsMs: 4000 },
+      ],
+      nowMs: 4000,
+      env: { MAX_CALLS_PER_SESSION: "3" },
+    });
+    assert.equal(maxedOut.callAction, "NONE");
+
+    // Menolak tawaran telepon tidak dihukum dan lanjut lewat chat
+    const declineDecision = decideCall({
+      previousPendingCallOffer: true,
+      previousVoiceCallOfferedCount: 1,
+      previousVoiceCallStarted: false,
+      previousCallCount: 0,
+      maxCallsPerSession: 3,
+      hadFirmSafeOrCompromised: false,
+      currentStage: "PACKAGE_CONTEXT",
+      targetStage: "PACKAGE_CONTEXT",
+      classifiedIntent: "REFUSE",
+      rawStudentText: "gak mau telepon, lewat chat aja",
+      normalizedStudentText: "tidak mau telepon lewat chat saja",
+      transitionRequestsCallOffer: false,
+      difficultySignalDetected: false,
+    });
+    assert.equal(declineDecision.callAction, "NONE");
+    assert.equal(declineDecision.rejectedPendingOfferSafe, true);
+    assert.equal(declineDecision.nextPendingCallOffer, false);
+  });
+});
+
 
 

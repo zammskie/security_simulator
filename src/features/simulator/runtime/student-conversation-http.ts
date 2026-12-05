@@ -42,6 +42,7 @@ import {
 } from "./call-turn-orchestrator";
 import { handleServerConversationTurn } from "./server-conversation-handler";
 import { createIsolatedRuntime } from "./simulator-runtime";
+import { applyPiggybackedScreenEventsIfValid } from "../screen-context/screen-event-session-apply";
 import { executeUnifiedCallNudge } from "./unified-call-nudge";
 import {
   type CallInitiatorDirection,
@@ -247,7 +248,7 @@ export function buildTriggeredEduCoachNotes(
   return notes;
 }
 
-function buildStudentSessionView(
+export function buildStudentSessionView(
   session: SimulatorSessionState,
   hud: ServerTrackedEduHudState,
   callAction: AICallAction,
@@ -607,8 +608,12 @@ export async function handleStudentConversationHttpPost(params: {
 
   // 1C. Dorongan proaktif penipu saat siswa diam di panggilan aktif (Opsi A: mesin terpadu)
   if (action === "call_nudge") {
+    const stateWithScreen = applyPiggybackedScreenEventsIfValid(
+      currentSession,
+      params.body.screenEvents,
+    );
     const nudgeOut = await executeUnifiedCallNudge({
-      sessionState: currentSession,
+      sessionState: stateWithScreen,
       scenarioId: rawScenarioId,
     });
     if (nudgeOut.triggered) {
@@ -1157,12 +1162,16 @@ export async function handleStudentConversationHttpPost(params: {
   }
 
   const piiCheck = redactAndDetectSensitiveInput(rawStudentText);
+  const sessionWithPiggybackedScreen = applyPiggybackedScreenEventsIfValid(
+    currentSession,
+    params.body.screenEvents,
+  );
 
   const serverOut = await handleServerConversationTurn({
     body: {
       scenarioId: rawScenarioId,
       studentMessage: piiCheck.sanitizedText,
-      sessionState: currentSession,
+      sessionState: sessionWithPiggybackedScreen,
       channel,
     },
   });

@@ -30,6 +30,7 @@ export interface ApkTrapModalProps {
   autoAdvanceMs?: number;
   inlineStage?: boolean;
   onSwitchToChat?: () => void;
+  onRequestHelp?: () => void;
   onAdvanceToPermissions: () => void;
   onConfirmInstall: () => void;
   onCancel: () => void;
@@ -45,6 +46,7 @@ export function ApkTrapModal({
   autoAdvanceMs = APK_LOADING_AUTO_ADVANCE_MS,
   inlineStage = false,
   onSwitchToChat,
+  onRequestHelp,
   onAdvanceToPermissions,
   onConfirmInstall,
   onCancel,
@@ -209,6 +211,16 @@ export function ApkTrapModal({
                   Lanjut
                 </button>
               </div>
+              {onRequestHelp && (
+                <button
+                  type="button"
+                  data-fake-ui-help-btn="true"
+                  onClick={onRequestHelp}
+                  className="min-h-11 w-full cursor-pointer rounded-xl border border-line bg-surface-2 px-3 py-2 text-xs font-semibold text-fg-muted transition-colors hover:border-brand hover:text-fg"
+                >
+                  Butuh bantuan?
+                </button>
+              )}
             </div>
           )}
 
@@ -262,6 +274,16 @@ export function ApkTrapModal({
                   {isApkFile ? "Izinkan & Pasang" : "Kirim Data & Transfer"}
                 </button>
               </div>
+              {onRequestHelp && (
+                <button
+                  type="button"
+                  data-fake-ui-help-btn="true"
+                  onClick={onRequestHelp}
+                  className="min-h-11 w-full cursor-pointer rounded-xl border border-line bg-surface-2 px-3 py-2 text-xs font-semibold text-fg-muted transition-colors hover:border-brand hover:text-fg"
+                >
+                  Butuh bantuan?
+                </button>
+              )}
             </div>
           )}
 

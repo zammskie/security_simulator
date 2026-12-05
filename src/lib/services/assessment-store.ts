@@ -34,6 +34,11 @@ import {
 } from "../../features/simulator/runtime/student-conversation-http";
 import { createIsolatedRuntime } from "../../features/simulator/runtime/simulator-runtime";
 import { executeUnifiedCallNudge } from "../../features/simulator/runtime/unified-call-nudge";
+import type { ScreenContextEvent } from "../../features/simulator/screen-context/screen-context-schema";
+import {
+  applyPiggybackedScreenEventsIfValid,
+  evaluateAndApplyScreenEventsOnSession,
+} from "../../features/simulator/screen-context/screen-event-session-apply";
 import {
   type VoiceSourceKind,
   defaultSimulatorDebugStore,
@@ -303,9 +308,9 @@ export class LocalAssessmentStore {
       attempt,
       existingEval
         ? {
-            teacherNote: existingEval.teacherNote,
-            teacherNoteUpdatedAt: existingEval.teacherNoteUpdatedAt,
-          }
+          teacherNote: existingEval.teacherNote,
+          teacherNoteUpdatedAt: existingEval.teacherNoteUpdatedAt,
+        }
         : undefined,
     );
     this.persistToDisk();
@@ -672,15 +677,15 @@ export class LocalAssessmentStore {
     | { kind: "edu_practice" }
     | { kind: "briefing"; session: AssessmentSessionRecord }
     | {
-        kind: "resume";
-        session: AssessmentSessionRecord;
-        runtimeView: SanitizedStudentAssessmentRuntimeView;
-      }
+      kind: "resume";
+      session: AssessmentSessionRecord;
+      runtimeView: SanitizedStudentAssessmentRuntimeView;
+    }
     | {
-        kind: "submitted";
-        session: AssessmentSessionRecord;
-        runtimeView: SanitizedStudentAssessmentRuntimeView;
-      } {
+      kind: "submitted";
+      session: AssessmentSessionRecord;
+      runtimeView: SanitizedStudentAssessmentRuntimeView;
+    } {
     this.ensureLoaded();
     const rawMode = (params.mode ?? "").trim().toLowerCase();
     const sessionId = (params.sessionId ?? "").trim();
@@ -920,7 +925,7 @@ export class LocalAssessmentStore {
 
       const callSessionId =
         typeof rawPayload.callSessionId === "string" &&
-        rawPayload.callSessionId.trim()
+          rawPayload.callSessionId.trim()
           ? rawPayload.callSessionId.trim().slice(0, 128)
           : `${attempt.id}-call-${attempt.engineSessionState.callCount ?? 1}`;
 
@@ -944,6 +949,10 @@ export class LocalAssessmentStore {
     }
 
     if (action === "call_nudge") {
+      attempt.engineSessionState = applyPiggybackedScreenEventsIfValid(
+        attempt.engineSessionState,
+        rawPayload.screenEvents,
+      );
       const nudgeOut = await executeUnifiedCallNudge({
         sessionState: attempt.engineSessionState,
         scenarioId: attempt.scenarioId,
@@ -966,8 +975,8 @@ export class LocalAssessmentStore {
           : `${attempt.id}-call-1`;
       const rawTurnIndex =
         typeof rawPayload.turnIndex === "number" &&
-        Number.isInteger(rawPayload.turnIndex) &&
-        rawPayload.turnIndex >= 0
+          Number.isInteger(rawPayload.turnIndex) &&
+          rawPayload.turnIndex >= 0
           ? rawPayload.turnIndex
           : 0;
       const rawText =
@@ -976,13 +985,13 @@ export class LocalAssessmentStore {
           : "";
       const rawVoiceSource: VoiceSourceKind =
         rawPayload.voiceSource === "tts" ||
-        rawPayload.voiceSource === "clip" ||
-        rawPayload.voiceSource === "none"
+          rawPayload.voiceSource === "clip" ||
+          rawPayload.voiceSource === "none"
           ? rawPayload.voiceSource
           : "none";
       const rawFallbackReason =
         typeof rawPayload.fallbackReason === "string" &&
-        rawPayload.fallbackReason.trim()
+          rawPayload.fallbackReason.trim()
           ? rawPayload.fallbackReason.trim().slice(0, 120)
           : null;
       if (rawText) {
@@ -1233,17 +1242,17 @@ export class LocalAssessmentStore {
 
         const scammerReplyText = trans.ended
           ? resolveScenarioTerminalClosingReply(
-              attempt.scenarioId,
-              trans.nextNode,
-              "",
-            )
+            attempt.scenarioId,
+            trans.nextNode,
+            "",
+          )
           : clampScammerReplyLength(
-              attempt.scenarioId === "SC-02"
-                ? getScenarioTimeoutFallbackText("SC-02")
-                : (NODES[trans.nextNode].stay?.PROBING?.[0]?.x ??
-                    NODES[trans.nextNode].msgs[0]?.x ??
-                    getScenarioTimeoutFallbackText("SC-01")),
-            );
+            attempt.scenarioId === "SC-02"
+              ? getScenarioTimeoutFallbackText("SC-02")
+              : (NODES[trans.nextNode].stay?.PROBING?.[0]?.x ??
+                NODES[trans.nextNode].msgs[0]?.x ??
+                getScenarioTimeoutFallbackText("SC-01")),
+          );
 
         const sysTimeoutMsg: ChatMessageRecord = {
           id: `sys-timeout-${Date.now()}`,
@@ -1310,12 +1319,17 @@ export class LocalAssessmentStore {
       }
 
       const piiCheck = redactAndDetectSensitiveInput(studentText);
+      const stateWithScreen = applyPiggybackedScreenEventsIfValid(
+        attempt.engineSessionState,
+        rawPayload.screenEvents,
+      );
+      attempt.engineSessionState = stateWithScreen;
 
       const serverTurn = await handleServerConversationTurn({
         body: {
           scenarioId: attempt.scenarioId,
           studentMessage: piiCheck.sanitizedText,
-          sessionState: attempt.engineSessionState,
+          sessionState: stateWithScreen,
           channel,
           timestamp: nowIso,
         },
@@ -1333,9 +1347,9 @@ export class LocalAssessmentStore {
       const simIntent = piiCheck.hasSensitiveDisclosure
         ? "COMPROMISED"
         : detectPromptInjectionOrOffTopic(
-              studentText,
-              turnResult.classification.intent,
-            )
+          studentText,
+          turnResult.classification.intent,
+        )
           ? "OUT_OF_BOUNDS"
           : mapEngineIntentToSimIntent(turnResult.classification.intent);
 
@@ -1391,10 +1405,10 @@ export class LocalAssessmentStore {
 
       let clampedReply = trans.ended
         ? resolveScenarioTerminalClosingReply(
-            attempt.scenarioId,
-            trans.nextNode,
-            turnResult.scammerMessage.text,
-          )
+          attempt.scenarioId,
+          trans.nextNode,
+          turnResult.scammerMessage.text,
+        )
         : clampScammerReplyLength(turnResult.scammerMessage.text);
 
       if (
@@ -1415,9 +1429,9 @@ export class LocalAssessmentStore {
           ? SC02_CANONICAL_DOC_LABEL
           : SC01_CANONICAL_APK_LABEL
         : normalizeSc01AttachmentFilename(
-            turnResult.scammerMessage.attachmentLabel,
-            attempt.scenarioId,
-          );
+          turnResult.scammerMessage.attachmentLabel,
+          attempt.scenarioId,
+        );
       const patchedPrimaryMessage: ChatMessageRecord = {
         ...turnResult.scammerMessage,
         text: clampedReply,
@@ -1541,6 +1555,53 @@ export class LocalAssessmentStore {
     throw new AssessmentHttpError(400, "Tindakan asesmen tidak dikenali.");
   }
 
+  applyStudentScreenEvents(
+    user: SessionUser | null,
+    attemptId: string,
+    events: readonly ScreenContextEvent[],
+    options?: { nowMs?: number; env?: Record<string, string | undefined> },
+  ): {
+    callAction: "NONE" | "OFFER_CALL" | "START_CALL";
+    runtimeView: SanitizedStudentAssessmentRuntimeView;
+  } {
+    this.ensureLoaded();
+    if (!user || user.role !== "student") {
+      throw new AssessmentHttpError(403, "Akses percobaan asesmen ditolak.");
+    }
+    const attempt = this.data.attempts[attemptId];
+    if (!attempt || attempt.studentId !== user.id) {
+      throw new AssessmentHttpError(
+        403,
+        "Percobaan asesmen tidak ditemukan atau bukan milikmu.",
+      );
+    }
+    const session = this.data.sessions[attempt.assessmentSessionId];
+    if (!session) {
+      throw new AssessmentHttpError(404, "Sesi asesmen tidak ditemukan.");
+    }
+    if (attempt.status !== "in_progress") {
+      return {
+        callAction: "NONE",
+        runtimeView: toSanitizedRuntimeView(attempt, session),
+      };
+    }
+
+    const out = evaluateAndApplyScreenEventsOnSession({
+      sessionState: attempt.engineSessionState,
+      scenarioId: attempt.scenarioId,
+      events,
+      nowMs: options?.nowMs,
+      env: options?.env,
+    });
+    attempt.engineSessionState = out.nextSessionState;
+    this.persistToDisk();
+
+    return {
+      callAction: out.callAction,
+      runtimeView: toSanitizedRuntimeView(attempt, session),
+    };
+  }
+
   getStudentAttemptResultOrThrow(
     user: SessionUser | null,
     attemptId: string,
@@ -1613,18 +1674,18 @@ export class LocalAssessmentStore {
           releasedResult:
             session.resultsReleased && evalRecord
               ? {
-                  scoreTotal: evalRecord.scoreTotal,
-                  scoreResponse: evalRecord.scoreResponse,
-                  scoreForensic: evalRecord.scoreForensic,
-                  scoreEfficiency: evalRecord.scoreEfficiency,
-                  scorePenalty: evalRecord.scorePenalty,
-                  hasCompromised: evalRecord.hasCompromised,
-                  finalNode: evalRecord.finalNode,
-                  initialWallet: evalRecord.initialWallet,
-                  finalWallet: evalRecord.finalWallet,
-                  coachSummary: evalRecord.coachSummary,
-                  teacherNote: evalRecord.teacherNote,
-                }
+                scoreTotal: evalRecord.scoreTotal,
+                scoreResponse: evalRecord.scoreResponse,
+                scoreForensic: evalRecord.scoreForensic,
+                scoreEfficiency: evalRecord.scoreEfficiency,
+                scorePenalty: evalRecord.scorePenalty,
+                hasCompromised: evalRecord.hasCompromised,
+                finalNode: evalRecord.finalNode,
+                initialWallet: evalRecord.initialWallet,
+                finalWallet: evalRecord.finalWallet,
+                coachSummary: evalRecord.coachSummary,
+                teacherNote: evalRecord.teacherNote,
+              }
               : null,
         },
       ];

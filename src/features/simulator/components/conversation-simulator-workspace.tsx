@@ -45,6 +45,7 @@ import { reportEduAttempt } from "./report-edu-attempt";
 import { SimulatorCompanionPanel } from "./simulator-companion-panel";
 import { SimulatorHudBar } from "./simulator-hud-bar";
 import { useSimulationCallContext } from "./simulation-call-context";
+import { useScreenContextSync } from "./use-screen-context-sync";
 import {
   type FeedMessageItem,
   SimulatorMessageFeed,
@@ -111,7 +112,7 @@ export function ConversationSimulatorWorkspace({
   const [focusTrigger, setFocusTrigger] = useState(0);
   const [studentSendScrollTrigger, setStudentSendScrollTrigger] = useState(0);
 
-  const { miniSnapshot, setActiveScreen, resetCallUiState } =
+  const { miniSnapshot, callStatus, setActiveScreen, resetCallUiState } =
     useSimulationCallContext();
 
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -296,10 +297,29 @@ export function ConversationSimulatorWorkspace({
 
   const isApkStageOpen = apkTrap.modalStage !== "CLOSED";
   const showInlineApkStage = isApkStageOpen && isApkStageFocused;
+  const activeScreenSurface = showInlineApkStage ? "apk_install" : "chat";
 
   useEffect(() => {
-    setActiveScreen(showInlineApkStage ? "apk_install" : "chat");
-  }, [showInlineApkStage, setActiveScreen]);
+    setActiveScreen(activeScreenSurface);
+  }, [activeScreenSurface, setActiveScreen]);
+
+  const { recordApkRefused, requestFakeUiHelp, drainForTurn } =
+    useScreenContextSync({
+      mode: "edu",
+      scenarioId,
+      sessionId: sessionView?.sessionId ?? null,
+      isSessionActive: sessionView?.uiStatus === "IN_PROGRESS",
+      isCallLive:
+        callStatus === "ACTIVE_FULL" || callStatus === "ACTIVE_MINI",
+      activeScreen: activeScreenSurface,
+      apkStage: apkTrap.modalStage,
+      onProactiveOfferReceived: (payload) => {
+        if (payload.sessionView) {
+          applySessionViewUpdate(payload.sessionView);
+        }
+        setLastCallAction(payload.callAction);
+      },
+    });
 
   const combinedMessages = useMemo<FeedMessageItem[]>(() => {
     const base: FeedMessageItem[] = sessionView
@@ -428,6 +448,7 @@ export function ConversationSimulatorWorkspace({
       (m) => m.channel === "voice_call" && m.sender === "scammer",
     ).length;
     try {
+      const pendingScreenEvents = drainForTurn();
       const res = await fetch("/api/simulator/conversation", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -435,6 +456,9 @@ export function ConversationSimulatorWorkspace({
           action: "call_nudge",
           scenarioId,
           sessionId: sessionView.sessionId,
+          ...(pendingScreenEvents.length > 0
+            ? { screenEvents: pendingScreenEvents }
+            : {}),
         }),
       });
       const data = (await res.json()) as
@@ -573,6 +597,7 @@ export function ConversationSimulatorWorkspace({
 
     void (async () => {
       try {
+        const pendingScreenEvents = drainForTurn();
         const res = await fetch("/api/simulator/conversation", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -583,6 +608,9 @@ export function ConversationSimulatorWorkspace({
             studentMessage: trimmed,
             channel,
             ...(timeout ? { timeout: true } : {}),
+            ...(pendingScreenEvents.length > 0
+              ? { screenEvents: pendingScreenEvents }
+              : {}),
           }),
           signal: abortController.signal,
         });
@@ -747,6 +775,7 @@ export function ConversationSimulatorWorkspace({
 
   function handleCancelApkModal() {
     const cancelledStage = apkTrap.modalStage;
+    recordApkRefused();
     setApkTrap((prev) => cancelApkTrapBeforeDisclosure(prev));
     setIsApkStageFocused(false);
     void postUiAction(
@@ -1087,6 +1116,10 @@ export function ConversationSimulatorWorkspace({
               initialWallet={apkTrap.initialWallet}
               finalWallet={sessionView?.hud.wallet ?? apkTrap.hud.wallet}
               onSwitchToChat={() => setIsApkStageFocused(false)}
+              onRequestHelp={() => {
+                requestFakeUiHelp();
+                setIsApkStageFocused(false);
+              }}
               onAdvanceToPermissions={() =>
                 setApkTrap((prev) => advanceApkTrapToPermissions(prev))
               }

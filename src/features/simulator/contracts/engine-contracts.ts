@@ -280,6 +280,8 @@ export interface SimulatorSessionState {
   activeCallNudgeCount?: number;
   /** Waktu (epoch ms) dorongan proaktif terakhir pada panggilan aktif (jarak min NUDGE_MIN_INTERVAL_SEC, default 25 dtk). */
   lastCallNudgeAtMs?: number;
+  /** Metadata konteks layar ringkas tanpa data mentah siswa (Bagian B & C). */
+  screenContext?: import("../screen-context/screen-context-engine").ScreenContextAggregateState;
   /** Menandai apakah sesi sedang dijeda sementara oleh siswa dan dapat dilanjutkan kembali. */
   isPaused?: boolean;
   /** Ringkasan panggilan terakhir yang telah selesai untuk konteks internal prompt AI di server. */

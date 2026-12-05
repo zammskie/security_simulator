@@ -211,6 +211,10 @@ export interface DecideCallInput {
   aiProposedCallAction?: AICallAction;
   aiStudentCallStance?: StudentCallStance;
   transitionRequestsCallOffer: boolean;
+  /** Sinyal kesulitan siswa pada episode saat ini (Bagian C: diam >=20d, >=2 salah validasi, Butuh bantuan, atau chat bingung). */
+  difficultySignalDetected?: boolean;
+  /** True bila tawaran telepon sudah dikeluarkan pada episode kesulitan saat ini. */
+  difficultyEpisodeAlreadyOffered?: boolean;
 }
 
 export interface DecideCallResult {
@@ -226,6 +230,7 @@ export interface DecideCallResult {
   rejectedPendingOfferSafe: boolean;
   ignoredPendingOffer: boolean;
   alreadyStartedIdempotent: boolean;
+  offeredForDifficultyEpisode?: boolean;
   disallowedReason: CallDisallowedReason;
   canStartCallNow: boolean;
 }
@@ -412,6 +417,32 @@ export function decideCall(input: DecideCallInput): DecideCallResult {
       alreadyStartedIdempotent: false,
       disallowedReason: canStillStartCall ? "NONE" : "MAX_CALLS_REACHED",
       canStartCallNow: false,
+    };
+  }
+
+  // 4B. Pemicu "siswa kesulitan" (Bagian C): tawarkan telepon SEKALI per episode kesulitan (tetap patuh MAX_CALLS_PER_SESSION)
+  if (
+    input.difficultySignalDetected &&
+    !input.difficultyEpisodeAlreadyOffered &&
+    canStillStartCall
+  ) {
+    nextOfferedCount += 1;
+    return {
+      callAction: "OFFER_CALL",
+      studentStance,
+      nextPendingCallOffer: true,
+      nextVoiceCallOfferedCount: nextOfferedCount,
+      nextVoiceCallStarted: nextStartedBase,
+      nextCallCount: prevCallCount,
+      nextCallSequence: prevCallSeq,
+      nextActiveCall: false,
+      acceptedPendingOffer: false,
+      rejectedPendingOfferSafe: false,
+      ignoredPendingOffer: false,
+      alreadyStartedIdempotent: false,
+      offeredForDifficultyEpisode: true,
+      disallowedReason: "NONE",
+      canStartCallNow: true,
     };
   }
 
@@ -616,6 +647,23 @@ export function buildServerCallContextForPrompt(params: {
         `- Status: Panggilan terakhir selesai pukul ${formatWibClockShort(lastCompletedCall.endedAt)} WIB (${lastCompletedCall.answered ? `durasi ${lastCompletedCall.durationSeconds} detik` : "tidak dijawab"}). Panggilan terpakai: ${callCount}/${maxCallsPerSession}.`,
         `- Keputusan server giliran ini: \`call_action = "${preDecision.callAction}"\`.`,
         "- DILARANG KERAS menulis janji atau klaim sedang menelepon/memanggil/menyambungkan suara karena panggilan TIDAK dimulai pada giliran ini.",
+      ].join("\n"),
+    };
+  }
+
+  if (preDecision.callAction === "OFFER_CALL") {
+    return {
+      stateKind: "NO_CALL_YET",
+      decidedCallAction: "OFFER_CALL",
+      callCount,
+      maxCallsPerSession,
+      canOfferOnce: true,
+      promptBlock: [
+        "CALL_CONTEXT SERVER (OTORITATIF — WAJIB DIPATUHI):",
+        `- Status: Siswa tampak memerlukan panduan (panggilan terpakai ${callCount}/${maxCallsPerSession}).`,
+        "- Keputusan server giliran ini: `call_action = \"OFFER_CALL\"`.",
+        "- Tulis SATU kalimat singkat yang sopan menawarkan telepon lewat WA untuk memandu pelan-pelan (contoh: 'Kalau agak bingung, boleh saya telepon sebentar lewat WA biar saya bantu pandu?').",
+        "- DILARANG mengklaim sedang menelepon/memanggil sekarang karena ini baru tawaran (`OFFER_CALL`).",
       ].join("\n"),
     };
   }

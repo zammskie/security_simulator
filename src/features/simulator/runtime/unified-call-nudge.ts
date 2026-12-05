@@ -20,13 +20,11 @@ import {
   getRuntimeScenarioConfig,
   getScenarioById,
 } from "../scenarios/registry";
+import { hasScreenOmniscienceClaim } from "../screen-context/screen-context-engine";
 import { prewarmServerVoiceCacheForTurn } from "./call-turn-orchestrator";
 
 export const DEFAULT_NUDGE_MIN_INTERVAL_SEC = 25;
 export const DEFAULT_NUDGE_MAX_PER_CALL = 4;
-
-const SCREEN_OMNISCIENCE_RE =
-  /\b(saya\s+(bisa\s+)?lihat\s+(di\s+)?layar(mu|nya|kakak)?|kelihatan\s+di\s+layar\s+saya|saya\s+pantau\s+layar|saya\s+mengamati\s+layar|tampak\s+di\s+layar\s+hp\s+kakak)\b/i;
 
 export function readNudgeMinIntervalSec(
   env: Record<string, string | undefined> = process.env,
@@ -235,7 +233,7 @@ export async function executeUnifiedCallNudge(params: {
       const passesGuardrails =
         candidate.length >= 16 &&
         !hasUnbackedCallPromiseInText(candidate, "NONE") &&
-        !SCREEN_OMNISCIENCE_RE.test(candidate);
+        !hasScreenOmniscienceClaim(candidate);
       if (aiRes.metadata.isLiveAI && passesGuardrails) {
         finalText = candidate;
       }

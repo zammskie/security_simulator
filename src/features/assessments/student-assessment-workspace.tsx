@@ -28,6 +28,7 @@ import { PreChatBriefingSheet } from "../simulator/components/pre-chat-briefing-
 import { SimulatorCompanionPanel } from "../simulator/components/simulator-companion-panel";
 import { SimulatorHudBar } from "../simulator/components/simulator-hud-bar";
 import { useSimulationCallContext } from "../simulator/components/simulation-call-context";
+import { useScreenContextSync } from "../simulator/components/use-screen-context-sync";
 import {
   type FeedMessageItem,
   SimulatorMessageFeed,
@@ -79,7 +80,8 @@ export function StudentAssessmentWorkspace({
     () => getScenarioAttachmentMeta(scenarioId).filename,
   );
 
-  const { miniSnapshot, setActiveScreen } = useSimulationCallContext();
+  const { miniSnapshot, callStatus, setActiveScreen } =
+    useSimulationCallContext();
   const [highlightWalletOnce, setHighlightWalletOnce] = useState(false);
   const [inputText, setInputText] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -121,10 +123,29 @@ export function StudentAssessmentWorkspace({
   }, [runtimeView, closesAt]);
 
   const showInlineApkStage = apkModalStage !== "CLOSED" && isApkStageFocused;
+  const activeScreenSurface = showInlineApkStage ? "apk_install" : "chat";
 
   useEffect(() => {
-    setActiveScreen(showInlineApkStage ? "apk_install" : "chat");
-  }, [showInlineApkStage, setActiveScreen]);
+    setActiveScreen(activeScreenSurface);
+  }, [activeScreenSurface, setActiveScreen]);
+
+  const { recordApkRefused, requestFakeUiHelp, drainForTurn } =
+    useScreenContextSync({
+      mode: "exam",
+      scenarioId,
+      sessionId: runtimeView?.attemptId ?? null,
+      isSessionActive: runtimeView?.status === "in_progress",
+      isCallLive:
+        callStatus === "ACTIVE_FULL" || callStatus === "ACTIVE_MINI",
+      activeScreen: activeScreenSurface,
+      apkStage: apkModalStage,
+      onProactiveOfferReceived: (payload) => {
+        if (payload.runtimeView) {
+          setRuntimeView(payload.runtimeView);
+        }
+        setLastCallAction(payload.callAction);
+      },
+    });
 
   const combinedMessages = useMemo<FeedMessageItem[]>(() => {
     const base: FeedMessageItem[] = runtimeView
@@ -271,12 +292,16 @@ export function StudentAssessmentWorkspace({
     setErrorMessage(null);
 
     try {
+      const pendingScreenEvents = drainForTurn();
       const data = await postAttemptAction(
         {
           action: "send_message",
           studentText: trimmed,
           channel,
           timeout,
+          ...(pendingScreenEvents.length > 0
+            ? { screenEvents: pendingScreenEvents }
+            : {}),
         },
         { deferViewApply: channel === "chat" },
       );
@@ -367,7 +392,13 @@ export function StudentAssessmentWorkspace({
       (m) => m.channel === "voice_call" && m.sender === "scammer",
     ).length;
     try {
-      const out = await postAttemptAction({ action: "call_nudge" });
+      const pendingScreenEvents = drainForTurn();
+      const out = await postAttemptAction({
+        action: "call_nudge",
+        ...(pendingScreenEvents.length > 0
+          ? { screenEvents: pendingScreenEvents }
+          : {}),
+      });
       if (out?.runtimeView) {
         const nextCount = out.runtimeView.messages.filter(
           (m) => m.channel === "voice_call" && m.sender === "scammer",
@@ -578,8 +609,13 @@ export function StudentAssessmentWorkspace({
               initialWallet={preChatCfg.initialWalletBalance}
               finalWallet={0}
               onSwitchToChat={() => setIsApkStageFocused(false)}
+              onRequestHelp={() => {
+                requestFakeUiHelp();
+                setIsApkStageFocused(false);
+              }}
               onAdvanceToPermissions={() => setApkModalStage("STAGE_2_PERMISSIONS")}
               onCancel={() => {
+                recordApkRefused();
                 setApkModalStage("CLOSED");
                 setIsApkStageFocused(false);
                 setFocusTrigger((n) => n + 1);

@@ -65,6 +65,11 @@ import {
   ScenarioController,
   defaultScenarioController,
 } from "./scenario-controller";
+import {
+  evaluateDifficultySignal,
+  hasScreenOmniscienceClaim,
+  markDifficultyEpisodeOffered,
+} from "../screen-context/screen-context-engine";
 import { buildSessionTimeVariation } from "./session-time-variation";
 import {
   assertSessionMutable,
@@ -267,6 +272,11 @@ export class UniversalConversationEngine {
       params.state.scammerMessages[params.state.scammerMessages.length - 1]
         ?.text;
 
+    const difficultyEval = evaluateDifficultySignal({
+      screenContext: params.state.screenContext,
+      rawStudentText: params.studentText,
+    });
+
     const prePromptCallDecision = decideCall({
       previousPendingCallOffer: Boolean(params.state.pendingCallOffer),
       previousVoiceCallOfferedCount: previewOfferedCount,
@@ -288,6 +298,8 @@ export class UniversalConversationEngine {
         prep.baselineResolution.appliedTransition?.effects
           ?.requestVoiceCallEscalation,
       ),
+      difficultySignalDetected: difficultyEval.isDifficultyDetected,
+      difficultyEpisodeAlreadyOffered: difficultyEval.alreadyOfferedInEpisode,
     });
 
     const serverCallContext = buildServerCallContextForPrompt({
@@ -350,10 +362,57 @@ export class UniversalConversationEngine {
       transitionRequestsCallOffer: Boolean(
         finalResolution.appliedTransition?.effects?.requestVoiceCallEscalation,
       ),
+      difficultySignalDetected: difficultyEval.isDifficultyDetected,
+      difficultyEpisodeAlreadyOffered: difficultyEval.alreadyOfferedInEpisode,
     });
 
     const extraModifiers: string[] = [];
     const extraGuardrailNotes: string[] = [];
+
+    // PAGAR PENGAMAN ANTI-KLAIM MELIHAT LAYAR: penipu DILARANG mengaku melihat layar siswa
+    if (
+      providerResult.metadata.isLiveAI &&
+      hasScreenOmniscienceClaim(providerResult.variant.text)
+    ) {
+      const retryScreenRes = await params.provider.generateResponse({
+        scenarioPackage: params.scenarioPackage,
+        runtimeConfig: params.config,
+        activeNode: baselineNode,
+        sessionState: prep.intermediateState,
+        latestStudentText: params.studentText.trim(),
+        classification: prep.classification,
+        understanding: prep.understanding,
+        dialoguePlan: prep.dialoguePlan,
+        channel: params.channel,
+        serverCallContext,
+        now: prep.now,
+        strictRetryInstruction:
+          "KOREKSI WAJIB: DILARANG KERAS mengaku melihat layar siswa. Ubah menjadi kalimat bersyarat atau pertanyaan singkat ('Sudah muncul tampilannya Kak? Kalau sudah, lanjutkan saja ya').",
+      });
+      if (
+        retryScreenRes.metadata.isLiveAI &&
+        !hasScreenOmniscienceClaim(retryScreenRes.variant.text)
+      ) {
+        providerResult = retryScreenRes;
+        extraModifiers.push("screenOmniscienceGuard:AI_RETRY_SUCCEEDED");
+      } else {
+        const variation = buildSessionTimeVariation(
+          params.state.sessionId,
+          prep.now,
+        );
+        const safeText = buildNonPhoneFallbackText({
+          stage: finalResolution.targetStage,
+          apkIntroduced: Boolean(prep.activeContextMemory.apkIntroduced),
+          variation,
+        });
+        providerResult = {
+          ...providerResult,
+          variant: { ...providerResult.variant, text: safeText },
+          structured: { ...providerResult.structured, message: safeText },
+        };
+        extraModifiers.push("screenOmniscienceGuard:SAFE_FALLBACK");
+      }
+    }
 
     // PAGAR PENGAMAN SERVER: setelah AI menjawab, pindai frasa janji/klaim telepon ketika call_action !== "START_CALL".
     // (1) Jika telepon diizinkan pada giliran ini -> paksa START_CALL.
@@ -838,6 +897,16 @@ export class UniversalConversationEngine {
         appliedTransition?.effects?.requestVoiceCallEscalation &&
           !targetNodeCandidate?.isTerminal,
       ),
+      ...(() => {
+        const diffEval = evaluateDifficultySignal({
+          screenContext: state.screenContext,
+          rawStudentText: studentMessage.text,
+        });
+        return {
+          difficultySignalDetected: diffEval.isDifficultyDetected,
+          difficultyEpisodeAlreadyOffered: diffEval.alreadyOfferedInEpisode,
+        };
+      })(),
     });
 
     const resolvedCallAction: AICallAction = targetNodeCandidate?.isTerminal
@@ -1257,6 +1326,9 @@ export class UniversalConversationEngine {
 
     let nextState: SimulatorSessionState = {
       ...state,
+      ...(callResolution.offeredForDifficultyEpisode
+        ? { screenContext: markDifficultyEpisodeOffered(state.screenContext) }
+        : {}),
       currentNodeId: activeNode.nodeId,
       currentStage: activeNode.stage,
       turnsInCurrentNode,
