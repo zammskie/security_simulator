@@ -105,7 +105,7 @@ export function readVoiceReadyTimeoutMs(
   ) {
     return Math.round(rawVoiceTimeout);
   }
-  return 6000;
+  return 15000;
 }
 
 export function readCallOpeningAiTimeoutMs(
@@ -187,9 +187,13 @@ export async function generateContextualCallOpeningText(params: {
     if (useNativeGemini) {
       const candidateModels = Array.from(
         new Set(
-          [aiCfg.model, "gemini-2.5-flash-lite", "gemini-2.5-flash"].filter(
-            Boolean,
-          ),
+          [
+            aiCfg.model,
+            "gemini-3.5-flash-lite",
+            "gemini-flash-lite-latest",
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
+          ].filter(Boolean),
         ),
       );
       for (const modelName of candidateModels) {

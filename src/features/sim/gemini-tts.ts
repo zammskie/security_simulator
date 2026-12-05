@@ -7,19 +7,25 @@
  * - Keluaran audio berupa `audio/wav` (`RIFF....WAVE`) atau PCM mentah 16-bit 24.000 Hz yang dibungkus ke `audio/wav`.
  */
 
-export const DEFAULT_GEMINI_VOICE_MODEL = "gemini-2.5-flash-preview-tts";
+export const DEFAULT_GEMINI_VOICE_MODEL = "gemini-3.8-flash-lite-tts";
 
 export const GEMINI_FALLBACK_TTS_MODELS: readonly string[] = [
-  "gemini-2.5-flash-preview-tts",
-  "gemini-3.8-flash-tts",
-  "gemini-3.1-flash-tts-preview",
   "gemini-3.8-flash-lite-tts",
+  "gemini-3.8-flash-tts",
+  "gemini-2.5-flash-preview-tts",
+  "gemini-3.1-flash-tts-preview",
 ];
+
+const SLOW_LEGACY_PREVIEW_TTS_MODELS: ReadonlySet<string> = new Set([
+  "gemini-2.5-flash-preview-tts",
+  "gemini-3.1-flash-tts-preview",
+]);
 
 interface GeminiTtsRuntimeCache {
   verifiedWorkingModel: string | null;
   unavailableModels: Set<string>;
   quotaExhaustedUntilMs: Map<string, number>;
+  slowModelsUntilMs: Map<string, number>;
   modelsRequiringNoLanguageCode: Set<string>;
 }
 
@@ -32,8 +38,12 @@ function getGeminiTtsRuntimeCache(): GeminiTtsRuntimeCache {
       verifiedWorkingModel: null,
       unavailableModels: new Set<string>(),
       quotaExhaustedUntilMs: new Map<string, number>(),
+      slowModelsUntilMs: new Map<string, number>(),
       modelsRequiringNoLanguageCode: new Set<string>(),
     };
+  }
+  if (!g.__geminiTtsRuntimeCache.slowModelsUntilMs) {
+    g.__geminiTtsRuntimeCache.slowModelsUntilMs = new Map<string, number>();
   }
   return g.__geminiTtsRuntimeCache;
 }
@@ -225,22 +235,28 @@ export async function synthesizeGeminiSpeechToWav(params: {
   const rtCache = getGeminiTtsRuntimeCache();
   const nowMs = Date.now();
 
-  // Saat berjalan nyata di server, utamakan model yang sudah terbukti HTTP 200,
-  // lewati model 404 serta model yang sedang habis kuota (429) agar suara Puck langsung siap ~2,5 detik.
+  // Saat berjalan nyata di server, utamakan model produksi cepat (gemini-3.8-flash-lite-tts / gemini-3.8-flash-tts)
+  // di atas model preview lama yang lambat (~29-140 detik), dan lewati model 404 / sedang cooldown 429 / lambat.
+  const orderedLiveCandidates = SLOW_LEGACY_PREVIEW_TTS_MODELS.has(params.model)
+    ? [
+        ...(rtCache.verifiedWorkingModel ? [rtCache.verifiedWorkingModel] : []),
+        ...GEMINI_FALLBACK_TTS_MODELS,
+        params.model,
+      ]
+    : [
+        ...(rtCache.verifiedWorkingModel ? [rtCache.verifiedWorkingModel] : []),
+        params.model,
+        ...GEMINI_FALLBACK_TTS_MODELS,
+      ];
+
   const modelsToTry = isMockedFetch
     ? [params.model]
-    : Array.from(
-        new Set([
-          ...(rtCache.verifiedWorkingModel
-            ? [rtCache.verifiedWorkingModel]
-            : []),
-          params.model,
-          ...GEMINI_FALLBACK_TTS_MODELS,
-        ]),
-      ).filter((m) => {
+    : Array.from(new Set(orderedLiveCandidates)).filter((m) => {
         if (rtCache.unavailableModels.has(m)) return false;
         const cooldownUntil = rtCache.quotaExhaustedUntilMs.get(m);
         if (cooldownUntil !== undefined && cooldownUntil > nowMs) return false;
+        const slowUntil = rtCache.slowModelsUntilMs.get(m);
+        if (slowUntil !== undefined && slowUntil > nowMs) return false;
         return true;
       });
 
@@ -282,7 +298,7 @@ export async function synthesizeGeminiSpeechToWav(params: {
     const onParentAbort = () => attemptCtrl.abort();
     params.signal?.addEventListener("abort", onParentAbort, { once: true });
     const perModelTimer = !isMockedFetch
-      ? setTimeout(() => attemptCtrl.abort(), 9500)
+      ? setTimeout(() => attemptCtrl.abort(), 7500)
       : null;
 
     let response: Response;
@@ -332,6 +348,10 @@ export async function synthesizeGeminiSpeechToWav(params: {
       if (params.signal?.aborted || isMockedFetch) {
         throw err;
       }
+      rtCache.slowModelsUntilMs.set(candidateModel, Date.now() + 10 * 60_000);
+      if (rtCache.verifiedWorkingModel === candidateModel) {
+        rtCache.verifiedWorkingModel = null;
+      }
       lastStatus = 504;
       lastErrorText = "Model TTS melewati batas waktu percobaan.";
       continue;
@@ -353,21 +373,17 @@ export async function synthesizeGeminiSpeechToWav(params: {
         } else if (response.status === 429) {
           rtCache.quotaExhaustedUntilMs.set(
             candidateModel,
-            Date.now() + 6 * 60 * 60_000,
+            Date.now() + 45_000,
           );
           if (rtCache.verifiedWorkingModel === candidateModel) {
             rtCache.verifiedWorkingModel = null;
           }
         }
       }
-      if (
-        response.status === 429 ||
-        response.status === 404 ||
-        response.status === 503
-      ) {
-        continue;
+      if (response.status === 401 || response.status === 403) {
+        break;
       }
-      break;
+      continue;
     }
 
     const json = (await response.json()) as GeminiInlineAudioResponse;

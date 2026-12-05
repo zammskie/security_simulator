@@ -5,6 +5,8 @@ import {
   defaultAssessmentStore,
 } from "@/lib/services/assessment-store";
 
+export const maxDuration = 30;
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ attemptId: string }> },

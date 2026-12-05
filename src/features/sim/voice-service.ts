@@ -130,7 +130,7 @@ export function readServerVoiceConfig(
     Number.isFinite(rawTimeout) && rawTimeout >= 1000 && rawTimeout <= 60000
       ? rawTimeout
       : provider === "gemini"
-        ? 6000
+        ? 15000
         : VOICE_TIMEOUT_MS;
 
   return {

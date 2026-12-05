@@ -10,7 +10,7 @@ export interface ScenarioVoiceProfile {
   voiceId: string;
 }
 
-export const SC02_DEFAULT_GEMINI_VOICE = "Puck";
+export const SC02_DEFAULT_GEMINI_VOICE = "Kore";
 
 export const SC02_DEFAULT_VOICE_STYLE =
   "Ucapkan dalam bahasa Indonesia dengan logat orang Indonesia sehari-hari, suara perempuan dewasa admin ruang staf sekolah, nada sopan, resmi, tegas, dan sedikit terburu-buru seperti sedang mengejar tenggat rekap data.";

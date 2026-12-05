@@ -18,11 +18,13 @@ export async function selectPreviewRoleAction(formData: FormData): Promise<void>
   const rawStudentId = formData.get("studentId");
   const studentId = typeof rawStudentId === "string" && rawStudentId ? rawStudentId : "s-01";
 
+  const isProd = process.env.NODE_ENV === "production";
   const store = await cookies();
   store.set(PREVIEW_ROLE_COOKIE, role, {
     path: "/",
     httpOnly: true,
     sameSite: "lax",
+    secure: isProd,
     maxAge: 60 * 60 * 12,
   });
   if (role === "student") {
@@ -30,6 +32,7 @@ export async function selectPreviewRoleAction(formData: FormData): Promise<void>
       path: "/",
       httpOnly: true,
       sameSite: "lax",
+      secure: isProd,
       maxAge: 60 * 60 * 12,
     });
     redirect("/student/dashboard");

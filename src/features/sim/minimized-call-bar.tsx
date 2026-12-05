@@ -1,7 +1,6 @@
 "use client";
 
-import type { KeyboardEvent } from "react";
-import { Maximize2, Phone, PhoneOff, Send } from "lucide-react";
+import { Maximize2, Mic, Phone, PhoneOff } from "lucide-react";
 import type { LiveMiniCallSnapshot } from "../simulator/components/simulation-call-context";
 import { formatCallDuration } from "./call-speech-recognition";
 
@@ -17,19 +16,12 @@ export function MinimizedCallBar({ variant, snapshot }: MinimizedCallBarProps) {
     ? "Menghubungkan suara..."
     : snapshot.syncedVisibleText.trim() || "Panggilan sedang berlangsung";
 
-  const isSendDisabled =
-    snapshot.isSubmittingReply ||
-    snapshot.isScammerResponding ||
-    snapshot.replyText.trim().length === 0;
+  const isMicDisabled =
+    snapshot.isSubmittingReply || snapshot.isScammerResponding;
 
-  function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key !== "Enter") return;
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    e.preventDefault();
-    if (!isSendDisabled) {
-      snapshot?.onSendReply();
-    }
-  }
+  const micStatusLine = snapshot.isListeningMic
+    ? snapshot.liveMicTranscript.trim() || "Mendengarkan suaramu..."
+    : snapshot.micErrorNote || "Jawab telepon dengan suara";
 
   if (variant === "mobile-bar") {
     return (
@@ -83,30 +75,36 @@ export function MinimizedCallBar({ variant, snapshot }: MinimizedCallBarProps) {
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <input
-            type="text"
-            maxLength={200}
-            enterKeyHint="send"
-            autoComplete="off"
-            spellCheck={false}
-            data-mini-call-input="true"
-            value={snapshot.replyText}
-            onChange={(e) => snapshot.onReplyTextChange(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Balas di telepon..."
-            aria-label="Balas ucapan di telepon"
-            className="min-h-11 min-w-0 flex-1 rounded-xl bg-call-bg/90 px-3 text-xs text-call-fg placeholder:text-call-muted focus:outline-2 focus:outline-accent"
-          />
+        <div className="flex items-center justify-between gap-2 rounded-xl bg-call-bg/90 px-2.5 py-1 text-call-fg">
+          <p
+            aria-live="polite"
+            className="min-w-0 flex-1 truncate text-xs text-call-muted"
+            title={micStatusLine}
+          >
+            {micStatusLine}
+          </p>
           <button
             type="button"
-            data-mini-call-send-btn="true"
-            disabled={isSendDisabled}
-            onClick={snapshot.onSendReply}
-            aria-label="Kirim jawaban telepon"
-            className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-accent text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-default disabled:opacity-50"
+            data-mini-call-mic-btn="true"
+            disabled={isMicDisabled}
+            aria-pressed={snapshot.isListeningMic}
+            onClick={snapshot.onToggleMicSpeak}
+            aria-label="Tekan untuk Bicara (Mikrofon)"
+            className={
+              snapshot.isListeningMic
+                ? "inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-bold text-accent-ink transition-opacity hover:opacity-95"
+                : "inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-call-fg/20 bg-call-surface px-3 text-xs font-bold text-call-fg transition-colors hover:bg-call-surface-hover disabled:cursor-default disabled:opacity-50"
+            }
           >
-            <Send className="h-4 w-4" aria-hidden="true" />
+            <Mic
+              className={
+                snapshot.isListeningMic
+                  ? "h-4 w-4 animate-pulse motion-reduce:animate-none"
+                  : "h-4 w-4"
+              }
+              aria-hidden="true"
+            />
+            <span>{snapshot.isListeningMic ? "Kirim Suara" : "Bicara"}</span>
           </button>
         </div>
       </div>
@@ -166,31 +164,41 @@ export function MinimizedCallBar({ variant, snapshot }: MinimizedCallBarProps) {
         {captionLine}
       </p>
 
-      <div className="flex items-center gap-1.5">
-        <input
-          type="text"
-          maxLength={200}
-          enterKeyHint="send"
-          autoComplete="off"
-          spellCheck={false}
-          data-mini-call-input="true"
-          value={snapshot.replyText}
-          onChange={(e) => snapshot.onReplyTextChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="Balas di telepon..."
-          aria-label="Balas ucapan di telepon"
-          className="min-h-11 min-w-0 flex-1 rounded-xl bg-call-surface px-3 text-xs text-call-fg placeholder:text-call-muted focus:outline-2 focus:outline-accent"
-        />
+      <div className="flex flex-col gap-1.5">
         <button
           type="button"
-          data-mini-call-send-btn="true"
-          disabled={isSendDisabled}
-          onClick={snapshot.onSendReply}
-          aria-label="Kirim jawaban telepon"
-          className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-accent text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-default disabled:opacity-50"
+          data-mini-call-mic-btn="true"
+          disabled={isMicDisabled}
+          aria-pressed={snapshot.isListeningMic}
+          onClick={snapshot.onToggleMicSpeak}
+          aria-label="Tekan untuk Bicara (Mikrofon)"
+          className={
+            snapshot.isListeningMic
+              ? "inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-accent px-3 text-xs font-bold text-accent-ink transition-opacity hover:opacity-95"
+              : "inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-call-fg/20 bg-call-surface px-3 text-xs font-bold text-call-fg transition-colors hover:bg-call-surface-hover disabled:cursor-default disabled:opacity-50"
+          }
         >
-          <Send className="h-4 w-4" aria-hidden="true" />
+          <Mic
+            className={
+              snapshot.isListeningMic
+                ? "h-4 w-4 animate-pulse motion-reduce:animate-none"
+                : "h-4 w-4"
+            }
+            aria-hidden="true"
+          />
+          <span>
+            {snapshot.isListeningMic
+              ? "Selesai & Kirim Suara"
+              : "Tekan untuk Bicara"}
+          </span>
         </button>
+        <p
+          aria-live="polite"
+          className="truncate text-center text-[11px] text-call-muted"
+          title={micStatusLine}
+        >
+          {micStatusLine}
+        </p>
       </div>
     </div>
   );

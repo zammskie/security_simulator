@@ -33,9 +33,10 @@ export interface LiveMiniCallSnapshot {
   secondsLeft: number;
   timerActive: boolean;
   isTimerPausedByScreen: boolean;
-  replyText: string;
-  onReplyTextChange: (next: string) => void;
-  onSendReply: () => void;
+  isListeningMic: boolean;
+  liveMicTranscript: string;
+  micErrorNote: string | null;
+  onToggleMicSpeak: () => void;
   onExpand: () => void;
   onHangup: () => void;
 }

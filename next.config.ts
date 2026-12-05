@@ -4,7 +4,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  cleanDistDir: false,
+  cleanDistDir: Boolean(process.env.VERCEL),
   experimental: {
     cpus: 1,
   },

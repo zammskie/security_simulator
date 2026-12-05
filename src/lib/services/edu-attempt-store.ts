@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { resolveRuntimeCachePath } from "../runtime-cache-path";
 import { isScenarioPlayable } from "../../features/simulator/scenarios/registry";
 import type { ScenarioId } from "../../types";
 
@@ -59,12 +60,7 @@ export class LocalEduAttemptStore {
   private lastMtimeMs = -1;
 
   constructor(options?: { persistPath?: string | null }) {
-    const defaultPath = path.join(
-      process.cwd(),
-      ".next",
-      "cache",
-      "edu-attempts-local.json",
-    );
+    const defaultPath = resolveRuntimeCachePath("edu-attempts-local.json");
     this.persistPath =
       options && "persistPath" in options
         ? (options.persistPath ?? null)
@@ -232,4 +228,10 @@ export class LocalEduAttemptStore {
   }
 }
 
-export const defaultEduAttemptStore = new LocalEduAttemptStore();
+const globalEduStoreHolder = globalThis as typeof globalThis & {
+  __defaultEduAttemptStore?: LocalEduAttemptStore;
+};
+
+export const defaultEduAttemptStore: LocalEduAttemptStore =
+  globalEduStoreHolder.__defaultEduAttemptStore ??
+  (globalEduStoreHolder.__defaultEduAttemptStore = new LocalEduAttemptStore());

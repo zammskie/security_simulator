@@ -12,6 +12,8 @@ import {
 import { defaultAssessmentStore } from "@/lib/services/assessment-store";
 import { defaultSimulatorDebugStore } from "@/lib/services/simulator-debug-store";
 
+export const maxDuration = 30;
+
 const VOICE_RATE_WINDOW_MS = 60_000;
 const VOICE_RATE_MAX_REQUESTS = 25;
 const voiceRateBuckets = new Map<string, number[]>();

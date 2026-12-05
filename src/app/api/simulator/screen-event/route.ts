@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getActiveSessionUser } from "@/features/auth/session";
 import { handleUnifiedScreenEventPost } from "@/features/simulator/runtime/unified-screen-event-http";
 
+export const maxDuration = 30;
+
 export async function POST(request: Request) {
   let body: unknown;
   try {

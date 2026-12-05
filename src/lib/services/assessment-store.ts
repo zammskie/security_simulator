@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { resolveRuntimeCachePath } from "../runtime-cache-path";
 import { NODES } from "../../features/sim/nodes";
 import {
   SC02_CANONICAL_DOC_LABEL,
@@ -164,12 +165,7 @@ export class LocalAssessmentStore {
     persistPath?: string | null;
     seedDemoOpenSession?: boolean;
   }) {
-    const defaultPath = path.join(
-      process.cwd(),
-      ".next",
-      "cache",
-      "assessments-local.json",
-    );
+    const defaultPath = resolveRuntimeCachePath("assessments-local.json");
     this.persistPath =
       options && "persistPath" in options
         ? (options.persistPath ?? null)
@@ -1801,4 +1797,11 @@ export class LocalAssessmentStore {
   }
 }
 
-export const defaultAssessmentStore = new LocalAssessmentStore();
+const globalAssessmentStoreHolder = globalThis as typeof globalThis & {
+  __defaultAssessmentStore?: LocalAssessmentStore;
+};
+
+export const defaultAssessmentStore: LocalAssessmentStore =
+  globalAssessmentStoreHolder.__defaultAssessmentStore ??
+  (globalAssessmentStoreHolder.__defaultAssessmentStore =
+    new LocalAssessmentStore());

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { resolveRuntimeCachePath } from "../runtime-cache-path";
 import type { TurnDebugTrace } from "../../features/simulator/contracts/ai-conversation-contracts";
 import type {
   IntentClassificationResult,
@@ -155,10 +156,7 @@ interface PersistedDebugStorePayload {
   records: Record<string, StoredAttemptDebugRecord>;
 }
 
-const DEFAULT_PERSIST_PATH = path.resolve(
-  process.cwd(),
-  ".next",
-  "cache",
+const DEFAULT_PERSIST_PATH = resolveRuntimeCachePath(
   "simulator-debug-store-v1.json",
 );
 
@@ -570,4 +568,11 @@ export class LocalSimulatorDebugStore {
   }
 }
 
-export const defaultSimulatorDebugStore = new LocalSimulatorDebugStore();
+const globalDebugStoreHolder = globalThis as typeof globalThis & {
+  __defaultSimulatorDebugStore?: LocalSimulatorDebugStore;
+};
+
+export const defaultSimulatorDebugStore: LocalSimulatorDebugStore =
+  globalDebugStoreHolder.__defaultSimulatorDebugStore ??
+  (globalDebugStoreHolder.__defaultSimulatorDebugStore =
+    new LocalSimulatorDebugStore());

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getActiveSessionUser } from "@/features/auth/session";
 import { handleStudentConversationHttpPost } from "@/features/simulator/runtime/student-conversation-http";
 
+export const maxDuration = 30;
+
 export async function GET() {
   return NextResponse.json({
     ok: true,

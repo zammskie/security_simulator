@@ -732,7 +732,10 @@ class CallAudioSingletonCoordinator {
     }
   }
 
-  acquirePersistentBrowserAudio(src: string): AudioElementLike {
+  acquirePersistentBrowserAudio(
+    src: string,
+    externalGraph?: { ctx: AudioContext; destination: AudioNode },
+  ): AudioElementLike {
     if (!this.persistentBrowserAudio) {
       const el = new Audio();
       el.preload = "auto";
@@ -743,24 +746,31 @@ class CallAudioSingletonCoordinator {
 
     if (!this.bandpassConnected && typeof window !== "undefined") {
       try {
-        const AudioCtxCtor =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext;
-        if (AudioCtxCtor && typeof AudioCtxCtor === "function") {
-          const ctx = new AudioCtxCtor();
-          const source = ctx.createMediaElementSource(el);
-          const hp = ctx.createBiquadFilter();
-          hp.type = "highpass";
-          hp.frequency.value = TELEPHONE_BANDPASS_LOW_HZ;
-          const lp = ctx.createBiquadFilter();
-          lp.type = "lowpass";
-          lp.frequency.value = TELEPHONE_BANDPASS_HIGH_HZ;
-          source.connect(hp);
-          hp.connect(lp);
-          lp.connect(ctx.destination);
-          this.bandpassCtx = ctx;
+        if (externalGraph?.ctx && externalGraph?.destination) {
+          const source = externalGraph.ctx.createMediaElementSource(el);
+          source.connect(externalGraph.destination);
+          this.bandpassCtx = externalGraph.ctx;
           this.bandpassConnected = true;
+        } else {
+          const AudioCtxCtor =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext })
+              .webkitAudioContext;
+          if (AudioCtxCtor && typeof AudioCtxCtor === "function") {
+            const ctx = new AudioCtxCtor();
+            const source = ctx.createMediaElementSource(el);
+            const hp = ctx.createBiquadFilter();
+            hp.type = "highpass";
+            hp.frequency.value = TELEPHONE_BANDPASS_LOW_HZ;
+            const lp = ctx.createBiquadFilter();
+            lp.type = "lowpass";
+            lp.frequency.value = TELEPHONE_BANDPASS_HIGH_HZ;
+            source.connect(hp);
+            hp.connect(lp);
+            lp.connect(ctx.destination);
+            this.bandpassCtx = ctx;
+            this.bandpassConnected = true;
+          }
         }
       } catch {
         // Fallback aman ke keluaran audio elemen native bila WebAudio tidak tersedia
@@ -783,6 +793,16 @@ class CallAudioSingletonCoordinator {
     }
     el.src = src;
     return el as unknown as AudioElementLike;
+  }
+
+  async resumeAudioContextIfNeeded(): Promise<void> {
+    if (this.bandpassCtx && this.bandpassCtx.state === "suspended") {
+      try {
+        await this.bandpassCtx.resume();
+      } catch {
+        // Abaikan bila browser menolak resume di luar gestur
+      }
+    }
   }
 
   getCurrentToken(): number {
@@ -1303,6 +1323,7 @@ export async function playClipWithCaptionFallback(params: {
       }
 
       await waitForAudioReadyBeforePlay(audio, token, readyTimeoutMs, signal);
+      await callAudioSingletonCoordinator.resumeAudioContextIfNeeded();
       await audio.play();
 
       if (!callAudioSingletonCoordinator.isTokenCurrent(token)) {
@@ -1863,7 +1884,7 @@ export async function playVoiceTurnWithOrderedFallback(params: {
             const contentType =
               response.headers.get("content-type") || "audio/wav";
             const remainingReadyMs = Math.max(
-              250,
+              3000,
               timeoutMs - (Date.now() - fetchStartedMs),
             );
             clearTimeout(timer);
@@ -2094,13 +2115,8 @@ export class TelephoneCallAudioPlayer {
   startRingtone(): void {
     this.stopRingtone();
     if (this.answered) return;
-    const pulse = () => {
-      if (this.answered || this.muted) return;
-      const ctx = this.ensureContext();
-      if (!ctx || !this.masterGain) return;
-      if (ctx.state === "suspended") {
-        void ctx.resume();
-      }
+    const schedulePulse = (ctx: AudioContext) => {
+      if (this.answered || this.muted || !this.masterGain) return;
       try {
         const now = ctx.currentTime;
         // Dua ketukan dering berurutan (0.00–0.40 dtk dan 0.52–0.92 dtk) agar terdengar jelas seperti telepon masuk
@@ -2132,8 +2148,83 @@ export class TelephoneCallAudioPlayer {
         // Abaikan bila browser menahan autoplay sebelum interaksi pertama
       }
     };
-    pulse();
+    const pulse = () => {
+      if (this.answered || this.muted) return;
+      const ctx = this.ensureContext();
+      if (!ctx || !this.masterGain) return;
+      if (ctx.state === "suspended") {
+        void ctx
+          .resume()
+          .then(() => {
+            if (!this.answered && !this.muted && this.ringTimer !== null) {
+              schedulePulse(ctx);
+            }
+          })
+          .catch(() => {
+            // Abaikan bila browser menahan autoplay sebelum interaksi pertama
+          });
+        return;
+      }
+      schedulePulse(ctx);
+    };
     this.ringTimer = setInterval(pulse, 2500);
+    pulse();
+  }
+
+  /** Nada sambung panggilan keluar khas telepon/WhatsApp ("Tuut... tuut...") saat status "Memanggil...". */
+  startOutgoingRingbackTone(): void {
+    this.stopRingtone();
+    if (this.answered) return;
+    const scheduleTone = (ctx: AudioContext) => {
+      if (this.answered || this.muted || !this.masterGain) return;
+      try {
+        const now = ctx.currentTime;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.18, now + 0.03);
+        g.gain.setValueAtTime(0.16, now + 0.72);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+        g.connect(this.masterGain);
+
+        for (const [freq, weight] of [
+          [425, 0.75],
+          [450, 0.25],
+        ] as const) {
+          const osc = ctx.createOscillator();
+          const subGain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now);
+          subGain.gain.setValueAtTime(weight, now);
+          osc.connect(subGain);
+          subGain.connect(g);
+          osc.start(now);
+          osc.stop(now + 0.86);
+        }
+      } catch {
+        // Abaikan bila browser menahan autoplay
+      }
+    };
+    const pulse = () => {
+      if (this.answered || this.muted) return;
+      const ctx = this.ensureContext();
+      if (!ctx || !this.masterGain) return;
+      if (ctx.state === "suspended") {
+        void ctx
+          .resume()
+          .then(() => {
+            if (!this.answered && !this.muted && this.ringTimer !== null) {
+              scheduleTone(ctx);
+            }
+          })
+          .catch(() => {
+            // Abaikan
+          });
+        return;
+      }
+      scheduleTone(ctx);
+    };
+    this.ringTimer = setInterval(pulse, 1500);
+    pulse();
   }
 
   /** Pre-warm sintesis suara di server selagi telepon berdering supaya begitu diangkat langsung berbunyi. */
@@ -2296,6 +2387,7 @@ export class TelephoneCallAudioPlayer {
     if (ctx && ctx.state === "suspended") {
       void ctx.resume();
     }
+    void callAudioSingletonCoordinator.resumeAudioContextIfNeeded();
   }
 
   /** Menghentikan suara penipu yang sedang diputar dan membatalkan fetch suara yang sedang berjalan. */
@@ -2372,21 +2464,18 @@ export class TelephoneCallAudioPlayer {
     const defaultFactory =
       typeof Audio !== "undefined"
         ? (src: string) => {
-            const el = new Audio(src);
-            this.activeAudio = el;
             const audioCtx = this.ensureContext();
-            if (audioCtx && this.bandpassFilter) {
-              try {
-                if (audioCtx.state === "suspended") {
-                  void audioCtx.resume();
-                }
-                const mediaSource = audioCtx.createMediaElementSource(el);
-                mediaSource.connect(this.bandpassFilter);
-              } catch {
-                // Fallback ke output elemen audio langsung bila createMediaElementSource tidak tersedia
-              }
+            if (audioCtx && audioCtx.state === "suspended") {
+              void audioCtx.resume();
             }
-            return el as unknown as AudioElementLike;
+            const el = callAudioSingletonCoordinator.acquirePersistentBrowserAudio(
+              src,
+              audioCtx && this.bandpassFilter
+                ? { ctx: audioCtx, destination: this.bandpassFilter }
+                : undefined,
+            );
+            this.activeAudio = el as unknown as HTMLAudioElement;
+            return el;
           }
         : undefined;
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect } from "react";
+import { getCallAudioSingleton } from "./call-audio";
 import { buildIncomingCallBannerView } from "./call-trigger";
 import type { SimMode } from "./score";
 
@@ -19,6 +21,19 @@ export function IncomingCallBanner({
   onRejectCall,
 }: IncomingCallBannerProps) {
   const view = buildIncomingCallBannerView(mode, callerName);
+
+  useEffect(() => {
+    if (isCallModalOpen) return undefined;
+    const player = getCallAudioSingleton();
+    if (!player.isAnswered) {
+      player.startRingtone();
+    }
+    return () => {
+      if (!player.isAnswered) {
+        player.stopRingtone();
+      }
+    };
+  }, [isCallModalOpen]);
 
   return (
     <div

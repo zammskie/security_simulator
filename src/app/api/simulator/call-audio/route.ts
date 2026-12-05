@@ -169,8 +169,13 @@ export async function GET(request: Request) {
   const text = (searchParams.get("text") ?? "").trim();
   const voiceIdx = Number(searchParams.get("v") ?? "0");
   const fallbackFile = path.resolve(process.cwd(), "public/audio/call/n2b-entry-1.wav");
-
-  if (!text) {
+  const respondFallbackOr404 = () => {
+    if (!fs.existsSync(fallbackFile)) {
+      return NextResponse.json(
+        { ok: false, error: "Audio cadangan tidak tersedia di server ini." },
+        { status: 404 },
+      );
+    }
     const buf = fs.readFileSync(fallbackFile);
     return new NextResponse(buf, {
       status: 200,
@@ -179,6 +184,10 @@ export async function GET(request: Request) {
         "Cache-Control": "no-store",
       },
     });
+  };
+
+  if (!text || process.platform !== "win32") {
+    return respondFallbackOr404();
   }
 
   const phonetic = toIndonesianPhonetic(text);
@@ -222,13 +231,6 @@ export async function GET(request: Request) {
       },
     });
   } catch {
-    const buf = fs.readFileSync(fallbackFile);
-    return new NextResponse(buf, {
-      status: 200,
-      headers: {
-        "Content-Type": "audio/wav",
-        "Cache-Control": "no-store",
-      },
-    });
+    return respondFallbackOr404();
   }
 }

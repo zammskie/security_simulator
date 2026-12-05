@@ -1,8 +1,6 @@
 "use client";
 
 import {
-  type KeyboardEvent,
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -13,7 +11,6 @@ import {
   Minimize2,
   Phone,
   PhoneOff,
-  Send,
   SlidersHorizontal,
   Volume2,
   VolumeX,
@@ -40,8 +37,21 @@ export const INITIAL_PHONE_PICKUP_GREETING =
   "Halo Kak, ini Andi yang tadi chat soal paket COD yang kehujanan. Tolong dicek dulu berkas foto kondisi paketnya di ruang chat ya Kak.";
 
 const UNANSWERED_RING_TIMEOUT_SECONDS = 20;
-const OUTGOING_DIAL_DURATION_MS = 1250;
+const OUTGOING_DIAL_DURATION_MS = 2600;
 const DEFAULT_LIVE_VOICE_TIMEOUT_MS = 14000;
+const MIC_SILENCE_AUTO_SEND_MS = 1600;
+
+function computeCallerInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter((p) => /[A-Za-z0-9]/.test(p));
+  if (parts.length >= 2) {
+    return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
+  }
+  const single = parts[0] ?? "PK";
+  return single.slice(0, 2).toUpperCase();
+}
 
 type CallTurnUiPhase = "connecting" | "speaking" | "waiting_reply";
 
@@ -200,10 +210,8 @@ export function IncomingCallPlayer({
 
   const playerRef = useRef<TelephoneCallAudioPlayer | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognitionInstance | null>(null);
+  const micSilenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spokenBufferRef = useRef("");
-  const singleLineInputRef = useRef<HTMLInputElement | null>(null);
-  const multiLineInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const pendingPhoneCursorRef = useRef<number | null>(null);
   const startedAtIsoRef = useRef<string>(
     callStartedAtIso || new Date().toISOString(),
   );
@@ -292,7 +300,6 @@ export function IncomingCallPlayer({
   const [volume, setVolume] = useState(0.9);
   const [secondsLeft, setSecondsLeft] = useState(CALL_ANSWER_TIMEOUT_SECONDS);
   const [timerActive, setTimerActive] = useState(false);
-  const [replyText, setReplyText] = useState("");
 
   useEffect(() => {
     answeredRef.current = answered;
@@ -371,7 +378,15 @@ export function IncomingCallPlayer({
     });
   }
 
+  function clearMicSilenceTimer() {
+    if (micSilenceTimerRef.current) {
+      clearTimeout(micSilenceTimerRef.current);
+      micSilenceTimerRef.current = null;
+    }
+  }
+
   function stopMicRecognition() {
+    clearMicSilenceTimer();
     if (recognitionRef.current) {
       const rec = recognitionRef.current;
       recognitionRef.current = null;
@@ -387,66 +402,6 @@ export function IncomingCallPlayer({
     setIsListeningMic(false);
   }
 
-  const isPhoneMultiline = replyText.includes("\n");
-
-  const bindSingleLinePhoneRef = useCallback((el: HTMLInputElement | null) => {
-    singleLineInputRef.current = el;
-    if (el) el.setAttribute("writingsuggestions", "false");
-  }, []);
-
-  const bindMultiLinePhoneRef = useCallback(
-    (el: HTMLTextAreaElement | null) => {
-      multiLineInputRef.current = el;
-      if (el) el.setAttribute("writingsuggestions", "false");
-    },
-    [],
-  );
-
-  function focusPhoneInputWithoutScroll() {
-    const el = isPhoneMultiline
-      ? multiLineInputRef.current
-      : singleLineInputRef.current;
-    if (!el || closeLockRef.current) return;
-    try {
-      el.focus({ preventScroll: true });
-    } catch {
-      el.focus();
-    }
-  }
-
-  useEffect(() => {
-    if (!isPhoneMultiline) return;
-    const el = multiLineInputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    const nextH = Math.min(76, Math.max(44, el.scrollHeight));
-    el.style.height = `${nextH}px`;
-    el.style.overflowY = el.scrollHeight > 76 ? "auto" : "hidden";
-  }, [replyText, isPhoneMultiline]);
-
-  useEffect(() => {
-    if (isClosing) return;
-    const el = isPhoneMultiline
-      ? multiLineInputRef.current
-      : singleLineInputRef.current;
-    if (!el || pendingPhoneCursorRef.current === null) return;
-    const pos = pendingPhoneCursorRef.current;
-    pendingPhoneCursorRef.current = null;
-    try {
-      el.focus({ preventScroll: true });
-      el.setSelectionRange(pos, pos);
-    } catch {
-      el.focus();
-    }
-  }, [isPhoneMultiline, isClosing]);
-
-  useEffect(() => {
-    if (answered && viewMode === "full" && !isClosing && !isScammerResponding) {
-      focusPhoneInputWithoutScroll();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answered, viewMode, isClosing, isScammerResponding, timerActive]);
-
   function dispatchSpokenTurn(rawTranscript: string) {
     const trimmed = rawTranscript.trim().slice(0, 200);
     if (
@@ -457,7 +412,6 @@ export function IncomingCallPlayer({
       closeLockRef.current ||
       isClosing
     ) {
-      focusPhoneInputWithoutScroll();
       return;
     }
 
@@ -484,8 +438,6 @@ export function IncomingCallPlayer({
     setLastStudentSpoken(trimmed);
     setLiveMicTranscript("");
     spokenBufferRef.current = "";
-    setReplyText("");
-    focusPhoneInputWithoutScroll();
 
     onSubmitReply(trimmed);
   }
@@ -502,6 +454,9 @@ export function IncomingCallPlayer({
         setIsOutgoingDialing(false);
         setIsAnswerPending(true);
         playerRef.current?.unlockOnUserGesture();
+        playerRef.current?.stopRingtone();
+        playerRef.current?.playConnectTone();
+        playerRef.current?.startLineNoiseLoop();
         setAnswered(true);
       }, delayMs);
       return () => clearTimeout(t);
@@ -563,8 +518,12 @@ export function IncomingCallPlayer({
 
     const initTimer = setTimeout(() => {
       mountedAndActive = true;
-      if (autoAnswer || answerLockRef.current) {
+      if (isStudentInitiatedAutoDial) {
         player.unlockOnUserGesture();
+        player.startOutgoingRingbackTone();
+      } else if (autoAnswer || answerLockRef.current) {
+        player.unlockOnUserGesture();
+        player.stopRingtone();
         player.startLineNoiseLoop();
       } else if (!player.isAnswered) {
         player.startRingtone();
@@ -897,14 +856,7 @@ export function IncomingCallPlayer({
 
     if (isListeningMic) {
       const captured = spokenBufferRef.current.trim() || liveMicTranscript.trim();
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {
-          // Abaikan
-        }
-      }
-      setIsListeningMic(false);
+      stopMicRecognition();
       if (captured) {
         dispatchSpokenTurn(captured);
       }
@@ -914,9 +866,8 @@ export function IncomingCallPlayer({
     const SpeechCtor = getSpeechRecognitionConstructor();
     if (!SpeechCtor) {
       setMicErrorNote(
-        "Browser belum mendukung mikrofon langsung. Silakan ketik jawabanmu di kolom telepon di bawah.",
+        "Browser ini belum mendukung mikrofon telepon (gunakan Chrome atau Edge), atau tutup telepon untuk lanjut lewat chat.",
       );
-      setTimeout(() => focusPhoneInputWithoutScroll(), 0);
       return;
     }
 
@@ -928,49 +879,53 @@ export function IncomingCallPlayer({
     try {
       const rec = new SpeechCtor();
       rec.lang = "id-ID";
-      rec.continuous = false;
+      rec.continuous = true;
       rec.interimResults = true;
 
       rec.onresult = (ev) => {
         let combined = "";
-        let hasFinal = false;
         for (let i = 0; i < ev.results.length; i += 1) {
           const res = ev.results[i];
           const piece = res?.[0]?.transcript ?? "";
           combined += piece;
-          if (res?.isFinal) {
-            hasFinal = true;
-          }
         }
         const cleaned = combined.trim();
         spokenBufferRef.current = cleaned;
         setLiveMicTranscript(cleaned);
-        if (hasFinal && cleaned) {
-          recognitionRef.current = null;
-          setIsListeningMic(false);
-          dispatchSpokenTurn(cleaned);
+
+        clearMicSilenceTimer();
+        if (cleaned) {
+          micSilenceTimerRef.current = setTimeout(() => {
+            const finalText = spokenBufferRef.current.trim();
+            stopMicRecognition();
+            if (finalText && !submitLockRef.current && !closeLockRef.current) {
+              dispatchSpokenTurn(finalText);
+            }
+          }, MIC_SILENCE_AUTO_SEND_MS);
         }
       };
 
       rec.onerror = (ev) => {
+        clearMicSilenceTimer();
         recognitionRef.current = null;
         setIsListeningMic(false);
         if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
           setMicErrorNote(
-            "Izin mikrofon belum diberikan. Kamu bisa langsung mengetik jawaban di bawah.",
+            "Izin mikrofon belum diaktifkan. Izinkan mikrofon di browser untuk menjawab telepon, atau tutup telepon untuk membalas lewat chat.",
           );
         } else if (ev.error !== "aborted") {
           setMicErrorNote(
-            "Suara belum tertangkap jelas. Coba tekan mikrofon lagi atau ketik di bawah.",
+            "Suara belum terdengar jelas. Tekan tombol Bicara lalu ucapkan jawabanmu kembali.",
           );
         }
       };
 
       rec.onend = () => {
+        clearMicSilenceTimer();
         const leftover = spokenBufferRef.current.trim();
         recognitionRef.current = null;
         setIsListeningMic(false);
-        if (leftover && !submitLockRef.current) {
+        if (leftover && !submitLockRef.current && !closeLockRef.current) {
           dispatchSpokenTurn(leftover);
         }
       };
@@ -980,33 +935,10 @@ export function IncomingCallPlayer({
       rec.start();
     } catch {
       setIsListeningMic(false);
-      setMicErrorNote("Gagal membuka mikrofon. Gunakan kolom ketik di bawah.");
-    }
-  }
-
-  function handlePhoneSingleLineKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key !== "Enter") return;
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    e.preventDefault();
-    if (e.shiftKey) {
-      const start = e.currentTarget.selectionStart ?? replyText.length;
-      const end = e.currentTarget.selectionEnd ?? replyText.length;
-      const nextVal = `${replyText.slice(0, start)}\n${replyText.slice(end)}`.slice(
-        0,
-        500,
+      setMicErrorNote(
+        "Gagal mengaktifkan mikrofon. Pastikan izin mikrofon browser aktif atau tutup telepon untuk lanjut lewat chat.",
       );
-      pendingPhoneCursorRef.current = Math.min(start + 1, nextVal.length);
-      setReplyText(nextVal);
-      return;
     }
-    dispatchSpokenTurn(replyText);
-  }
-
-  function handlePhoneMultiLineKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key !== "Enter" || e.shiftKey) return;
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-    e.preventDefault();
-    dispatchSpokenTurn(replyText);
   }
 
   const isWaitingAudioStart =
@@ -1014,24 +946,20 @@ export function IncomingCallPlayer({
     (callTurnIndex === 0 && scammerNudgeSeq === 0 && isOpeningTextLoading) ||
     (callTurnPhase === "connecting" && syncedVisibleText.length === 0);
 
-  const isSendDisabled =
-    isSubmittingReply ||
-    isScammerResponding ||
-    isClosing ||
-    replyText.trim().length === 0;
+  const isMicButtonDisabled =
+    isSubmittingReply || isScammerResponding || isClosing;
 
+  const callerInitials = computeCallerInitials(callerName);
   const isMinimized = answered && viewMode === "mini";
 
-  const dispatchRef = useRef(dispatchSpokenTurn);
+  const toggleMicRef = useRef(handleToggleMicSpeak);
   const hangupRef = useRef(handleHangupClick);
   const expandRef = useRef(onExpand);
-  const replyTextRef = useRef(replyText);
 
   useEffect(() => {
-    dispatchRef.current = dispatchSpokenTurn;
+    toggleMicRef.current = handleToggleMicSpeak;
     hangupRef.current = handleHangupClick;
     expandRef.current = onExpand;
-    replyTextRef.current = replyText;
   });
 
   useEffect(() => {
@@ -1050,9 +978,10 @@ export function IncomingCallPlayer({
       secondsLeft,
       timerActive,
       isTimerPausedByScreen: isScreenInteractingRecently,
-      replyText,
-      onReplyTextChange: (next) => setReplyText(next),
-      onSendReply: () => dispatchRef.current(replyTextRef.current),
+      isListeningMic,
+      liveMicTranscript,
+      micErrorNote,
+      onToggleMicSpeak: () => toggleMicRef.current(),
       onExpand: () => expandRef.current?.(),
       onHangup: () => hangupRef.current(),
     });
@@ -1070,7 +999,9 @@ export function IncomingCallPlayer({
     secondsLeft,
     timerActive,
     isScreenInteractingRecently,
-    replyText,
+    isListeningMic,
+    liveMicTranscript,
+    micErrorNote,
   ]);
 
   useEffect(() => {
@@ -1179,7 +1110,7 @@ export function IncomingCallPlayer({
               <div className="relative flex h-24 w-24 items-center justify-center rounded-full border border-call-fg/15">
                 <div className="flex h-20 w-20 items-center justify-center rounded-full border border-call-fg/20">
                   <div className="flex h-16 w-16 animate-pulse items-center justify-center rounded-full bg-accent font-display text-xl font-bold text-accent-ink motion-reduce:animate-none">
-                    KK
+                    {callerInitials}
                   </div>
                 </div>
               </div>
@@ -1206,7 +1137,7 @@ export function IncomingCallPlayer({
                     />
                   )}
                   <div className="flex h-10 w-10 items-center justify-center rounded-full bg-accent font-display text-sm font-bold text-accent-ink">
-                    KK
+                    {callerInitials}
                   </div>
                 </div>
                 <div className="min-w-0 text-left">
@@ -1340,73 +1271,47 @@ export function IncomingCallPlayer({
                 </div>
               )}
 
-              {/* Kolom Ketik Jawaban di Telepon */}
+              {/* Kontrol Jawab Khusus Suara di Telepon (Tanpa Kolom Ketik) */}
               <div
                 role="group"
-                aria-label="Kolom jawaban di telepon"
-                className="composer cform flex items-end gap-2 pt-0.5"
+                aria-label="Jawab panggilan menggunakan suara"
+                data-call-voice-only-cta="true"
+                className="flex flex-col gap-1.5 pt-0.5"
               >
-                {isPhoneMultiline ? (
-                  <textarea
-                    ref={bindMultiLinePhoneRef}
-                    rows={2}
-                    maxLength={200}
-                    enterKeyHint="send"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    data-ms-editor="false"
-                    data-gramm="false"
-                    data-enable-grammarly="false"
-                    data-form-type="other"
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    onKeyDown={handlePhoneMultiLineKeyDown}
-                    disabled={isClosing}
-                    placeholder="Ketik jawabanmu di telepon"
-                    aria-label="Ketik jawabanmu di telepon"
-                    className="chat-scroll min-h-11 min-w-0 flex-1 resize-none rounded-[20px] bg-call-surface px-3.5 py-2.5 text-sm leading-snug text-call-fg placeholder:text-call-muted focus:outline-2 focus:outline-accent"
-                  />
-                ) : (
-                  <input
-                    ref={bindSingleLinePhoneRef}
-                    type="text"
-                    maxLength={200}
-                    enterKeyHint="send"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    data-ms-editor="false"
-                    data-gramm="false"
-                    data-enable-grammarly="false"
-                    data-form-type="other"
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    onKeyDown={handlePhoneSingleLineKeyDown}
-                    disabled={isClosing}
-                    placeholder="Ketik jawabanmu di telepon"
-                    aria-label="Ketik jawabanmu di telepon"
-                    className="min-h-11 min-w-0 flex-1 rounded-[20px] bg-call-surface px-3.5 py-2.5 text-sm leading-snug text-call-fg placeholder:text-call-muted focus:outline-2 focus:outline-accent"
-                  />
-                )}
                 <button
                   type="button"
-                  aria-disabled={isSendDisabled}
-                  disabled={isClosing}
-                  onClick={() => dispatchSpokenTurn(replyText)}
-                  onPointerDown={(e) => e.preventDefault()}
-                  onMouseDown={(e) => e.preventDefault()}
-                  aria-label="Kirim jawaban telepon"
+                  onClick={handleToggleMicSpeak}
+                  disabled={isMicButtonDisabled}
+                  aria-pressed={isListeningMic}
+                  aria-label="Tekan untuk Bicara (Mikrofon)"
+                  title="Tekan untuk Bicara (Mikrofon)"
                   className={
-                    !isSendDisabled
-                      ? "btn primary inline-flex h-11 min-h-11 w-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-accent-ink transition-opacity hover:opacity-90"
-                      : "btn inline-flex h-11 min-h-11 w-11 min-w-11 shrink-0 cursor-default items-center justify-center rounded-full border border-call-fg/15 bg-call-surface text-call-muted"
+                    isListeningMic
+                      ? "inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-accent px-4 py-2.5 text-sm font-bold text-accent-ink shadow-md transition-opacity hover:opacity-95"
+                      : "inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-call-fg/20 bg-call-surface px-4 py-2.5 text-sm font-bold text-call-fg transition-colors hover:bg-call-surface-hover disabled:cursor-default disabled:opacity-50"
                   }
                 >
-                  <Send className="h-4 w-4" aria-hidden="true" />
+                  <Mic
+                    className={
+                      isListeningMic
+                        ? "h-4.5 w-4.5 animate-pulse motion-reduce:animate-none"
+                        : "h-4.5 w-4.5"
+                    }
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {isListeningMic
+                      ? "Selesai & Kirim Suara"
+                      : isScammerResponding || isSubmittingReply
+                        ? "Menunggu balasan suara..."
+                        : "Tekan untuk Bicara"}
+                  </span>
                 </button>
+                <p className="text-center text-[11px] text-call-muted">
+                  {isListeningMic
+                    ? "Berbicaralah dengan jelas, jawaban terkirim otomatis saat kamu berhenti bicara."
+                    : "Selama di telepon, jawab menggunakan suara (mikrofon)."}
+                </p>
               </div>
             </div>
           )}

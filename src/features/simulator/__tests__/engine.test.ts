@@ -8172,7 +8172,8 @@ describe("SC-02 AUTHORITY IMPERSONATION END-TO-END SUITE", () => {
     assert.equal(sc01Voice.ok, true);
     assert.equal(sc02Voice.ok, true);
     assert.equal(seenVoices[0], "Puck");
-    assert.equal(seenVoices[1], "Puck");
+    assert.equal(seenVoices[1], "Kore");
+    assert.notEqual(seenVoices[0], seenVoices[1]);
     assert.notEqual(seenStyles[0], seenStyles[1]);
     assert.equal(/petugas gudang/i.test(seenStyles[1] ?? ""), false);
   });
@@ -9687,6 +9688,190 @@ describe("Tahap 4 — Formulir Data SC-02 Berbasis Konfigurasi, Kartu Data Simul
       dumpedExam.includes(CANARY),
       false,
       "Nilai canary tidak boleh muncul di store sesi Asesmen",
+    );
+  });
+
+  it("Regresi Suara Telepon: model TTS produksi cepat (gemini-3.8-flash-lite-tts) diprioritaskan & TelephoneCallAudioPlayer memakai 1 elemen Audio persisten lintas giliran", async () => {
+    const {
+      DEFAULT_GEMINI_VOICE_MODEL,
+      GEMINI_FALLBACK_TTS_MODELS,
+    } = await import("../../sim/gemini-tts");
+    const {
+      TelephoneCallAudioPlayer,
+      getPersistentAudioInstanceCountForTests,
+      resetPersistentAudioForTests,
+    } = await import("../../sim/call-audio");
+
+    assert.equal(DEFAULT_GEMINI_VOICE_MODEL, "gemini-3.8-flash-lite-tts");
+    assert.equal(GEMINI_FALLBACK_TTS_MODELS[0], "gemini-3.8-flash-lite-tts");
+    assert.equal(GEMINI_FALLBACK_TTS_MODELS[1], "gemini-3.8-flash-tts");
+
+    resetPersistentAudioForTests();
+    const g = globalThis as unknown as { Audio?: unknown };
+    const prevAudio = g.Audio;
+    let createdCount = 0;
+    class FakePersistentBrowserAudio {
+      src = "";
+      preload = "auto";
+      volume = 1;
+      muted = false;
+      currentTime = 0;
+      readyState = 4;
+      duration = 2.0;
+      constructor(src?: string) {
+        createdCount += 1;
+        if (src) this.src = src;
+      }
+      play = async () => {};
+      pause = () => {};
+      load = () => {};
+      addEventListener = () => {};
+      removeEventListener = () => {};
+    }
+
+    try {
+      g.Audio = FakePersistentBrowserAudio;
+      const player = new TelephoneCallAudioPlayer();
+      const wavHeader = new Uint8Array(64);
+      wavHeader.set([0x52, 0x49, 0x46, 0x46], 0);
+      wavHeader.set([0x57, 0x41, 0x56, 0x45], 8);
+      const mockVoiceFetch = async () =>
+        new Response(wavHeader, {
+          status: 200,
+          headers: { "content-type": "audio/wav" },
+        });
+
+      const r1 = await player.answerAndPlayTurnClip({
+        node: "N2B",
+        intent: "ENTRY",
+        when: "open",
+        aiReplyText: "Halo Kak, ini Andi dari gudang ekspedisi.",
+        sessionId: "sess-persistent-audio-1",
+        voiceConfigured: true,
+        disableRecordedClipFallback: true,
+        voiceFetchFn: mockVoiceFetch,
+      });
+      const r2 = await player.answerAndPlayTurnClip({
+        node: "N2B",
+        intent: "PROBING",
+        aiReplyText: "Iya Kak, paketnya masih di meja sortir Semarang.",
+        sessionId: "sess-persistent-audio-1",
+        voiceConfigured: true,
+        disableRecordedClipFallback: true,
+        voiceFetchFn: mockVoiceFetch,
+      });
+
+      assert.equal(r1.audioPlayed, true);
+      assert.equal(r2.audioPlayed, true);
+      assert.equal(getPersistentAudioInstanceCountForTests(), 1);
+      assert.equal(createdCount, 1);
+      assert.equal(typeof player.startOutgoingRingbackTone, "function");
+      player.hangup();
+    } finally {
+      g.Audio = prevAudio;
+      resetPersistentAudioForTests();
+    }
+
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { IncomingCallPlayer } = await import("../../sim/incoming-call-player");
+    const sc02CallHtml = renderToStaticMarkup(
+      React.createElement(IncomingCallPlayer, {
+        node: "N2B",
+        callerName: "Bagian Kesiswaan",
+        callerNumber: "+62 813-8801-4429",
+        onReject: () => {},
+        onHangup: () => {},
+        onSubmitReply: () => {},
+        onTimeout: () => {},
+      }),
+    );
+    assert.ok(
+      sc02CallHtml.includes(">BK<"),
+      "Avatar telepon SC-02 harus menampilkan inisial dinamis BK",
+    );
+
+    // Pastikan telepon layar penuh (answered) & mini bar khusus suara (tanpa input ketik teks)
+    const { MinimizedCallBar } = await import("../../sim/minimized-call-bar");
+    const answeredVoiceOnlyHtml = renderToStaticMarkup(
+      React.createElement(IncomingCallPlayer, {
+        node: "N2B",
+        autoAnswer: true,
+        callerName: "Bagian Kesiswaan",
+        callerNumber: "+62 813-8801-4429",
+        onReject: () => {},
+        onHangup: () => {},
+        onSubmitReply: () => {},
+        onTimeout: () => {},
+      }),
+    );
+    assert.ok(
+      answeredVoiceOnlyHtml.includes('data-call-voice-only-cta="true"'),
+      "Layar telepon terhubung wajib menampilkan tombol jawab suara utama",
+    );
+    assert.equal(
+      answeredVoiceOnlyHtml.includes('type="text"'),
+      false,
+      "Layar telepon tidak boleh memiliki kolom input teks",
+    );
+    assert.equal(
+      answeredVoiceOnlyHtml.includes("<textarea"),
+      false,
+      "Layar telepon tidak boleh memiliki textarea ketik",
+    );
+
+    const miniSnapshotMock = {
+      callerName: "Bagian Kesiswaan",
+      elapsedCallSeconds: 12,
+      syncedVisibleText: "Coba cek kolom nama lengkapnya ya.",
+      isWaitingAudioStart: false,
+      isScammerResponding: false,
+      isSubmittingReply: false,
+      secondsLeft: 18,
+      timerActive: true,
+      isTimerPausedByScreen: false,
+      isListeningMic: false,
+      liveMicTranscript: "",
+      micErrorNote: null,
+      onToggleMicSpeak: () => {},
+      onExpand: () => {},
+      onHangup: () => {},
+    };
+    for (const variant of ["mobile-bar", "desktop-card"] as const) {
+      const miniHtml = renderToStaticMarkup(
+        React.createElement(MinimizedCallBar, {
+          variant,
+          snapshot: miniSnapshotMock,
+        }),
+      );
+      assert.ok(
+        miniHtml.includes('data-mini-call-mic-btn="true"'),
+        `MinimizedCallBar (${variant}) wajib memiliki tombol mikrofon`,
+      );
+      assert.equal(
+        miniHtml.includes('type="text"'),
+        false,
+        `MinimizedCallBar (${variant}) tidak boleh memiliki kolom input teks`,
+      );
+    }
+
+    // Kesiapan Vercel Serverless: cache lokal diarahkan ke os.tmpdir() saat VERCEL=1
+    const os = await import("node:os");
+    const {
+      isServerlessReadOnlyRoot,
+      resolveRuntimeCachePath,
+    } = await import("../../../lib/runtime-cache-path");
+    assert.equal(isServerlessReadOnlyRoot({}), false);
+    assert.equal(isServerlessReadOnlyRoot({ VERCEL: "1" }), true);
+    assert.ok(
+      resolveRuntimeCachePath("test.json", {}).includes(".next"),
+      "Mode lokal memakai .next/cache",
+    );
+    assert.ok(
+      resolveRuntimeCachePath("test.json", { VERCEL: "1" }).startsWith(
+        os.tmpdir(),
+      ),
+      "Mode Vercel Serverless wajib memakai os.tmpdir()",
     );
   });
 });

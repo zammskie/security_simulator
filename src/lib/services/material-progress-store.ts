@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { resolveRuntimeCachePath } from "../runtime-cache-path";
 import { MATERIAL_READS } from "../../data/history";
 import { getMaterialCardDeck } from "../../data/materials/cards";
 import {
@@ -92,12 +93,7 @@ export class LocalMaterialProgressStore {
   private lastMtimeMs = -1;
 
   constructor(options?: { persistPath?: string | null; seedFromMockReads?: boolean }) {
-    const defaultPath = path.join(
-      process.cwd(),
-      ".next",
-      "cache",
-      "material-progress-local.json",
-    );
+    const defaultPath = resolveRuntimeCachePath("material-progress-local.json");
     this.persistPath =
       options && "persistPath" in options ? (options.persistPath ?? null) : defaultPath;
     this.seedFromMockReads = options?.seedFromMockReads ?? false;
@@ -500,4 +496,11 @@ export class LocalMaterialProgressStore {
   }
 }
 
-export const defaultMaterialProgressStore = new LocalMaterialProgressStore();
+const globalMaterialStoreHolder = globalThis as typeof globalThis & {
+  __defaultMaterialProgressStore?: LocalMaterialProgressStore;
+};
+
+export const defaultMaterialProgressStore: LocalMaterialProgressStore =
+  globalMaterialStoreHolder.__defaultMaterialProgressStore ??
+  (globalMaterialStoreHolder.__defaultMaterialProgressStore =
+    new LocalMaterialProgressStore());
